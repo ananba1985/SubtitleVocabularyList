@@ -99,7 +99,7 @@ export function LibraryView({
   return (
     <div className="library-view">
       {!detailOpen && (
-        <div className="toolbar library-toolbar">
+        <div className="toolbar library-toolbar library-filter-bar">
           <input
             ref={searchInput}
             type="search"
@@ -156,6 +156,13 @@ export function LibraryView({
           <p className="empty" role="status">
             正在读取词条…
           </p>
+        )}
+        {load === "ready" && entries.length > 0 && (
+          <div className="library-columns" aria-hidden="true">
+            <span>词条</span>
+            <span>释义</span>
+            <span>例句与收录</span>
+          </div>
         )}
         {load === "error" && (
           <div className="error banner" role="alert">

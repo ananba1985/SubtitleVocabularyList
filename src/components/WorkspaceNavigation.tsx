@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import brandIcon from "../assets/icon.svg";
 
 export const workspaceLabels = {
   library: "我的单词本",
@@ -83,9 +84,7 @@ export function WorkspaceNavigation({
   return (
     <aside className="sidebar">
       <div className="brand">
-        <span className="brand-mark" aria-hidden="true">
-          SV
-        </span>
+        <img className="brand-mark" src={brandIcon} alt="" />
         <span aria-label="SubtitleVocabularyList">
           Subtitle
           <br />

@@ -1,0 +1,45 @@
+:root {
+  color-scheme: light;
+  --ui-font: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --ui-ink: #262626;
+  --ui-muted: #626262;
+  --ui-paper: #fff;
+  --ui-surface: #f7f7f7;
+  --ui-hover: #f2f2f2;
+  --ui-selected: #e8e8e8;
+  --ui-line: #dedede;
+  --ui-row-line: #ececec;
+  --ui-selection-line: #9a9ca4;
+  --ui-action: #232323;
+  --ui-action-hover: #383838;
+  --ui-link: #324b6d;
+  --ui-focus: #335d91;
+  --ui-control-height: 2.57rem;
+  --ui-touch-height: 44px;
+  --ui-radius: 9px;
+  --ui-panel-radius: 10px;
+  --ui-gap: 8px;
+
+  --ui-success: #28613d;
+  --ui-success-surface: #eff7f1;
+  --ui-error: #94312f;
+  --ui-error-surface: #fcf0ef;
+  --ui-warning: #795416;
+  --ui-warning-surface: #fbf3e6;
+  --ui-info: #345279;
+  --ui-info-surface: #eef3f9;
+
+  --ui-media: #16171b;
+  --ui-media-line: #2d2f35;
+  --ui-media-text: #e2e3e8;
+  --ui-scrim: #15161a66;
+  --ui-shadow: #16171b25;
+  --ui-editor-tint: #f2f2f355;
+  --ui-frame-outline: #2f6fb8;
+  --ui-frame-fill: #2f6fb824;
+
+  font: 14px / 1.5 var(--ui-font);
+  font-synthesis: none;
+  color: var(--ui-ink);
+  background: var(--ui-paper);
+}

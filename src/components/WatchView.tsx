@@ -60,7 +60,6 @@ export function WatchView({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const [options, setOptions] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
   const [query, setQuery] = useState<
     (WatchRequest & { revision: number; playerSession: string }) | null
   >(null);
@@ -70,6 +69,7 @@ export function WatchView({
     revision: number;
     range: WatchClipRange;
   } | null>(null);
+  const controls = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLDivElement>(null),
     request = useRef(0);
   const refresh = useCallback(async () => {
@@ -322,6 +322,7 @@ export function WatchView({
     };
     const observer = new ResizeObserver(update);
     observer.observe(element);
+    if (controls.current) observer.observe(controls.current);
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
     document.addEventListener("visibilitychange", update);
@@ -334,7 +335,7 @@ export function WatchView({
       window.removeEventListener("scroll", update, true);
       document.removeEventListener("visibilitychange", update);
     };
-  }, [!!state?.path, collectionOpen, sourcePickerOpen, options, moreOpen]);
+  }, [!!state?.path, collectionOpen]);
   const start = async (path?: string, sourceId?: string) => {
     setBusy(true);
     setError("");
@@ -485,249 +486,251 @@ export function WatchView({
   };
   return (
     <section className="watch-view">
-      <div className="watch-toolbar">
-        <button
-          className="primary"
-          disabled={busy}
-          onClick={() => void chooseVideo().catch((e) => setError(message(e)))}
-        >
-          {busy ? "正在打开…" : state?.loaded ? "添加视频" : "打开视频"}
-        </button>
-        {!!selectionSources.length && (
+      <div className="watch-controls" ref={controls}>
+        <div className="watch-toolbar">
           <button
-            aria-expanded={sourcePickerOpen}
-            aria-controls="watch-source-picker"
-            onClick={() => setSourcePickerOpen((value) => !value)}
-          >
-            {sourcePickerOpen
-              ? "收起选择"
-              : state?.path
-                ? "切换剧集"
-                : "选择已导入剧集"}
-          </button>
-        )}
-        {!state?.loaded && !!state?.playback.playlist.length && (
-          <button
-            disabled={busy}
-            onClick={() => void playlistChange("restore")}
-          >
-            继续上次列表
-          </button>
-        )}
-        {!state?.loaded && !state?.playback.playlist.length && progress && (
-          <button
+            className="primary"
             disabled={busy}
             onClick={() =>
-              void start(progress.path, progress.sourceId ?? undefined)
+              void chooseVideo().catch((e) => setError(message(e)))
             }
           >
-            继续上次观看 · {time(progress.position * 1000)}
+            {busy ? "正在打开…" : state?.loaded ? "添加视频" : "打开视频"}
           </button>
-        )}
-        <button
-          disabled={busy || !state?.path}
-          onClick={() => void control("close")}
-          title="停止并关闭当前视频，保留播放列表和观看进度"
-        >
-          ■ 停止播放
-        </button>
-        <details
-          className="watch-more"
-          onToggle={(event) => {
-            const open = event.currentTarget.open;
-            setMoreOpen(open);
-            if (!open) setOptions(false);
-          }}
-        >
-          <summary>更多控制</summary>
-          <div className="watch-more-panel">
-            <div className="watch-playback-controls">
-              <button
-                aria-label="上一集"
-                disabled={
-                  busy || !state?.loaded || (state.playlistIndex ?? 0) <= 0
-                }
-                onClick={() => void playlistChange("previous")}
-              >
-                上一集
-              </button>
-              <button
-                aria-label="下一集"
-                disabled={
-                  busy ||
-                  !state?.loaded ||
-                  state.playlistIndex === null ||
-                  state.playlistIndex >= state.playback.playlist.length - 1
-                }
-                onClick={() => void playlistChange("next")}
-              >
-                下一集
-              </button>
-              <label>
-                倍速{" "}
-                <select
-                  aria-label="播放倍速"
-                  value={state?.playback.preferences.speed ?? 1}
-                  onChange={(e) =>
-                    void control("speed", Number(e.target.value))
+          {!!selectionSources.length && (
+            <button
+              aria-expanded={sourcePickerOpen}
+              aria-controls="watch-source-picker"
+              onClick={() => setSourcePickerOpen((value) => !value)}
+            >
+              {sourcePickerOpen
+                ? "收起选择"
+                : state?.path
+                  ? "切换剧集"
+                  : "选择已导入剧集"}
+            </button>
+          )}
+          {!state?.loaded && !!state?.playback.playlist.length && (
+            <button
+              disabled={busy}
+              onClick={() => void playlistChange("restore")}
+            >
+              继续上次列表
+            </button>
+          )}
+          {!state?.loaded && !state?.playback.playlist.length && progress && (
+            <button
+              disabled={busy}
+              onClick={() =>
+                void start(progress.path, progress.sourceId ?? undefined)
+              }
+            >
+              继续上次观看 · {time(progress.position * 1000)}
+            </button>
+          )}
+          <button
+            disabled={busy || !state?.path}
+            onClick={() => void control("close")}
+            title="停止并关闭当前视频，保留播放列表和观看进度"
+          >
+            ■ 停止播放
+          </button>
+          <details
+            className="watch-more"
+            onToggle={(event) => {
+              if (!event.currentTarget.open) setOptions(false);
+            }}
+          >
+            <summary>更多控制</summary>
+            <div className="watch-more-panel">
+              <div className="watch-playback-controls">
+                <button
+                  aria-label="上一集"
+                  disabled={
+                    busy || !state?.loaded || (state.playlistIndex ?? 0) <= 0
                   }
+                  onClick={() => void playlistChange("previous")}
                 >
-                  {[
-                    ...new Set([
-                      0.5,
-                      0.75,
-                      1,
-                      1.25,
-                      1.5,
-                      1.75,
-                      2,
-                      3,
-                      4,
-                      state?.playback.preferences.speed ?? 1,
-                    ]),
-                  ]
-                    .sort((a, b) => a - b)
-                    .map((speed) => (
-                      <option key={speed} value={speed}>
-                        {Number(speed.toFixed(2))}×
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label className="check-label">
-                <input
-                  type="checkbox"
-                  checked={state?.playback.preferences.autoNext ?? true}
-                  onChange={(e) =>
-                    void control("auto_next", e.target.checked ? 1 : 0)
+                  上一集
+                </button>
+                <button
+                  aria-label="下一集"
+                  disabled={
+                    busy ||
+                    !state?.loaded ||
+                    state.playlistIndex === null ||
+                    state.playlistIndex >= state.playback.playlist.length - 1
                   }
-                />
-                自动连播
-              </label>
+                  onClick={() => void playlistChange("next")}
+                >
+                  下一集
+                </button>
+                <label>
+                  倍速{" "}
+                  <select
+                    aria-label="播放倍速"
+                    value={state?.playback.preferences.speed ?? 1}
+                    onChange={(e) =>
+                      void control("speed", Number(e.target.value))
+                    }
+                  >
+                    {[
+                      ...new Set([
+                        0.5,
+                        0.75,
+                        1,
+                        1.25,
+                        1.5,
+                        1.75,
+                        2,
+                        3,
+                        4,
+                        state?.playback.preferences.speed ?? 1,
+                      ]),
+                    ]
+                      .sort((a, b) => a - b)
+                      .map((speed) => (
+                        <option key={speed} value={speed}>
+                          {Number(speed.toFixed(2))}×
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={state?.playback.preferences.autoNext ?? true}
+                    onChange={(e) =>
+                      void control("auto_next", e.target.checked ? 1 : 0)
+                    }
+                  />
+                  自动连播
+                </label>
+              </div>
+              <button
+                disabled={!state?.loaded}
+                onClick={() => void control("menu")}
+              >
+                ⚙ 播放器设置
+              </button>
+              <button
+                className="text-button"
+                aria-expanded={options}
+                onClick={() => setOptions((v) => !v)}
+              >
+                学习设置
+              </button>
             </div>
+          </details>
+          <button
+            onClick={async () => {
+              const window = getCurrentWindow();
+              await window.setFullscreen(!(await window.isFullscreen()));
+            }}
+          >
+            {fullscreen ? "退出全屏" : "全屏"}
+          </button>
+        </div>
+        {!!selectionSources.length && sourcePickerOpen && (
+          <div id="watch-source-picker" className="watch-source-picker">
+            <SourcePicker
+              sources={selectionSources}
+              sourceId={selected}
+              onSelect={setSelected}
+              autoSelectFirst={false}
+              showCandidateCount={false}
+              action={
+                <button
+                  className="primary"
+                  disabled={busy || !selected}
+                  onClick={() => void start(undefined, selected)}
+                >
+                  {busy ? "正在打开…" : "打开剧集"}
+                </button>
+              }
+            />
+          </div>
+        )}
+        {state?.path && state.importStatus?.message && (
+          <p role="status" className="muted">
+            {state.importStatus.message}
+          </p>
+        )}
+        {(error || state?.error) && (
+          <p role="alert" className="error">
+            {error || state?.error}
+          </p>
+        )}
+        {options && (
+          <div className="watch-options">
+            <SubtitleSettings
+              key={state?.loaded ? (state.sourceId ?? "") : selected}
+              sourceId={state?.loaded ? (state.sourceId ?? "") : selected}
+              onChanged={async () => {
+                await control("refresh_subtitles");
+              }}
+            />
+            <PreparedEpisodeSharing
+              key={`shared:${state?.loaded ? (state.sourceId ?? "") : selected}`}
+              sourceId={state?.loaded ? (state.sourceId ?? "") : selected}
+            />
+            <label className="check-label">
+              <input
+                type="checkbox"
+                checked={settings?.watchAutoCollect ?? true}
+                disabled={!settings}
+                onChange={async (e) => {
+                  if (!settings) return;
+                  try {
+                    const next = await call("settings_update", {
+                      settings: {
+                        ...settings,
+                        watchAutoCollect: e.target.checked,
+                      },
+                    });
+                    onSettings(next);
+                    await control("configure");
+                  } catch (error) {
+                    setError(message(error));
+                  }
+                }}
+              />
+              译文显示后自动收录整句
+            </label>
+            <label>
+              等待秒数{" "}
+              <input
+                type="number"
+                min="1"
+                value={settings?.watchCollectDelaySeconds ?? 5}
+                disabled={!settings}
+                onChange={(e) =>
+                  onSettings({
+                    ...settings!,
+                    watchCollectDelaySeconds: Number(e.target.value),
+                  })
+                }
+                onBlur={async () => {
+                  if (!settings) return;
+                  try {
+                    const next = await call("settings_update", { settings });
+                    onSettings(next);
+                    await control("configure");
+                  } catch (error) {
+                    setError(message(error));
+                  }
+                }}
+              />
+            </label>
             <button
               disabled={!state?.loaded}
-              onClick={() => void control("menu")}
+              onClick={() => void control("subtitle_dialog")}
             >
-              ⚙ 播放器设置
-            </button>
-            <button
-              className="text-button"
-              aria-expanded={options}
-              onClick={() => setOptions((v) => !v)}
-            >
-              学习设置
+              加载外置字幕
             </button>
           </div>
-        </details>
-        <button
-          onClick={async () => {
-            const window = getCurrentWindow();
-            await window.setFullscreen(!(await window.isFullscreen()));
-          }}
-        >
-          {fullscreen ? "退出全屏" : "全屏"}
-        </button>
+        )}
       </div>
-      {!!selectionSources.length && sourcePickerOpen && (
-        <div id="watch-source-picker" className="watch-source-picker">
-          <SourcePicker
-            sources={selectionSources}
-            sourceId={selected}
-            onSelect={setSelected}
-            autoSelectFirst={false}
-            showCandidateCount={false}
-            action={
-              <button
-                className="primary"
-                disabled={busy || !selected}
-                onClick={() => void start(undefined, selected)}
-              >
-                {busy ? "正在打开…" : "打开剧集"}
-              </button>
-            }
-          />
-        </div>
-      )}
-      {state?.path && state.importStatus?.message && (
-        <p role="status" className="muted">
-          {state.importStatus.message}
-        </p>
-      )}
-      {(error || state?.error) && (
-        <p role="alert" className="error">
-          {error || state?.error}
-        </p>
-      )}
-      {options && (
-        <div className="watch-options">
-          <SubtitleSettings
-            key={state?.loaded ? (state.sourceId ?? "") : selected}
-            sourceId={state?.loaded ? (state.sourceId ?? "") : selected}
-            onChanged={async () => {
-              await control("refresh_subtitles");
-            }}
-          />
-          <PreparedEpisodeSharing
-            key={`shared:${state?.loaded ? (state.sourceId ?? "") : selected}`}
-            sourceId={state?.loaded ? (state.sourceId ?? "") : selected}
-          />
-          <label className="check-label">
-            <input
-              type="checkbox"
-              checked={settings?.watchAutoCollect ?? true}
-              disabled={!settings}
-              onChange={async (e) => {
-                if (!settings) return;
-                try {
-                  const next = await call("settings_update", {
-                    settings: {
-                      ...settings,
-                      watchAutoCollect: e.target.checked,
-                    },
-                  });
-                  onSettings(next);
-                  await control("configure");
-                } catch (error) {
-                  setError(message(error));
-                }
-              }}
-            />
-            译文显示后自动收录整句
-          </label>
-          <label>
-            等待秒数{" "}
-            <input
-              type="number"
-              min="1"
-              value={settings?.watchCollectDelaySeconds ?? 5}
-              disabled={!settings}
-              onChange={(e) =>
-                onSettings({
-                  ...settings!,
-                  watchCollectDelaySeconds: Number(e.target.value),
-                })
-              }
-              onBlur={async () => {
-                if (!settings) return;
-                try {
-                  const next = await call("settings_update", { settings });
-                  onSettings(next);
-                  await control("configure");
-                } catch (error) {
-                  setError(message(error));
-                }
-              }}
-            />
-          </label>
-          <button
-            disabled={!state?.loaded}
-            onClick={() => void control("subtitle_dialog")}
-          >
-            加载外置字幕
-          </button>
-        </div>
-      )}
       <div
         className="watch-stage"
         ref={video}

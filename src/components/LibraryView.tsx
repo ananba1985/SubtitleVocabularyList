@@ -1,5 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { call, time } from "../api";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { call, message, time } from "../api";
 import type { AppInfo, AudioAsset, CollectionSeed, Entry } from "../types";
 import { AudioPlayer } from "./AudioPlayer";
 import { EntryEditor } from "./EntryEditor";
@@ -13,6 +19,7 @@ export function LibraryView({
   report,
   compact = false,
   onChanged,
+  actions,
 }: {
   info: AppInfo | null;
   refreshKey: number;
@@ -20,6 +27,7 @@ export function LibraryView({
   report: (error: unknown) => void;
   compact?: boolean;
   onChanged?: () => void;
+  actions?: ReactNode;
 }) {
   const [search, setSearch] = useState(""),
     [offset, setOffset] = useState(0),
@@ -28,29 +36,55 @@ export function LibraryView({
     [audioPath, setAudioPath] = useState("");
   const [editing, setEditing] = useState(false);
   const [playbackKey, setPlaybackKey] = useState(0);
+  const [retry, setRetry] = useState(0);
+  const [load, setLoad] = useState<"loading" | "ready" | "error">("loading");
+  const [loadError, setLoadError] = useState("");
+  const listPanel = useRef<HTMLElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const detailPanel = useRef<HTMLElement>(null);
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  const returnTo = useRef<{ row: HTMLButtonElement; top: number } | null>(null);
   const activeEntryId = useRef(entry?.id);
   activeEntryId.current = entry?.id;
+  const detailOpen = !!entry;
   useLayoutEffect(() => {
-    if (detailPanel.current) detailPanel.current.scrollTop = 0;
-  }, [entry?.id]);
+    const scrollRoot = compact ? document.scrollingElement : listPanel.current;
+    if (detailOpen) {
+      if (compact && scrollRoot) scrollRoot.scrollTop = 0;
+      if (detailPanel.current) detailPanel.current.scrollTop = 0;
+      detailHeading.current?.focus({ preventScroll: true });
+    } else if (returnTo.current) {
+      const { row, top } = returnTo.current;
+      returnTo.current = null;
+      if (scrollRoot) scrollRoot.scrollTop = top;
+      (row.isConnected ? row : searchInput.current)?.focus({
+        preventScroll: true,
+      });
+    }
+  }, [compact, detailOpen]);
   useEffect(() => {
     let cancelled = false;
     call("entries_list", { search, offset, limit: 40 })
       .then((value) => {
-        if (!cancelled) {
-          setEntries(value);
-          if (entry) {
-            const updated = value.find((value) => value.id === entry.id);
-            if (updated) setEntry(updated);
-          }
-        }
+        if (cancelled) return;
+        setEntries(value);
+        setEntry(
+          (current) => value.find((item) => item.id === current?.id) ?? current,
+        );
+        setLoad("ready");
       })
-      .catch(report);
+      .catch((error) => {
+        if (cancelled) return;
+        setLoadError(message(error));
+        setLoad("error");
+      });
     return () => {
       cancelled = true;
     };
-  }, [search, offset, refreshKey]);
+  }, [search, offset, refreshKey, retry]);
+  useLayoutEffect(() => {
+    if (listPanel.current) listPanel.current.scrollTop = 0;
+  }, [search, offset]);
   async function play(asset: AudioAsset) {
     const selectedEntryId = activeEntryId.current;
     try {
@@ -63,13 +97,36 @@ export function LibraryView({
     }
   }
   return (
-    <>
+    <div className="library-view">
+      {!detailOpen && (
+        <div className="toolbar library-toolbar">
+          <input
+            ref={searchInput}
+            type="search"
+            aria-label="搜索词条"
+            placeholder="搜索单词、短语或整句"
+            value={search}
+            onChange={(event) => {
+              setLoad("loading");
+              setSearch(event.target.value);
+              setOffset(0);
+            }}
+          />
+          {actions}
+        </div>
+      )}
       {entry && (
-        <div className="library-actions">
-          {compact && <button className="secondary" onClick={() => { setEntry(null); setAudioPath(""); }}>返回列表</button>}
-          <button className="secondary" onClick={() => setEditing(true)}>
-            修改选中词条
+        <div className="toolbar library-toolbar">
+          <button
+            onClick={() => {
+              activeEntryId.current = undefined;
+              setEntry(null);
+              setAudioPath("");
+            }}
+          >
+            ← 返回列表
           </button>
+          <button onClick={() => setEditing(true)}>修改词条</button>
         </div>
       )}
       {editing && entry && (
@@ -88,36 +145,44 @@ export function LibraryView({
           }}
         />
       )}
-      <div className="stats">
-        <div>
-          <strong>{info?.entryCount ?? 0}</strong>
-          <span>已收录词条</span>
-        </div>
-        <div>
-          <strong>{info?.sourceCount ?? 0}</strong>
-          <span>剧集学习资料</span>
-        </div>
-      </div>
-      <div className="toolbar">
-        <input
-          aria-label="搜索词条"
-          placeholder="搜索单词、短语或整句"
-          value={search}
-          onChange={(event) => {
-            setSearch(event.target.value);
-            setOffset(0);
-          }}
-        />
-        <span className="muted">自由浏览不会自动记为测验通过</span>
-      </div>
-      <div className={`split-view${compact && entry ? " compact-detail" : ""}`}>
-        <section className="list-panel" aria-label="词条列表">
-          {entries.map((value) => (
+      <section
+        className="list-panel library-list"
+        aria-label="词条列表"
+        hidden={detailOpen}
+        ref={listPanel}
+        aria-busy={load === "loading"}
+      >
+        {load === "loading" && (
+          <p className="empty" role="status">
+            正在读取词条…
+          </p>
+        )}
+        {load === "error" && (
+          <div className="error banner" role="alert">
+            <span>{loadError}</span>
             <button
-              className={`entry-row ${entry?.id === value.id ? "selected" : ""}`}
-              key={value.id}
-              aria-pressed={entry?.id === value.id}
               onClick={() => {
+                setLoad("loading");
+                setRetry((value) => value + 1);
+              }}
+            >
+              重试
+            </button>
+          </div>
+        )}
+        {load === "ready" &&
+          entries.map((value) => (
+            <button
+              className="entry-row"
+              key={value.id}
+              onClick={(event) => {
+                const scrollRoot = compact
+                  ? document.scrollingElement
+                  : listPanel.current;
+                returnTo.current = {
+                  row: event.currentTarget,
+                  top: scrollRoot?.scrollTop ?? 0,
+                };
                 activeEntryId.current = value.id;
                 setEntry(value);
                 setAudioPath("");
@@ -134,105 +199,114 @@ export function LibraryView({
               </small>
             </button>
           ))}
-          {!entries.length && (
-            <div className="empty">
-              <h3>从第一次收录开始</h3>
-              <p>保存一个词、短语或整句，之后再逐渐补充语境。</p>
+        {load === "ready" && !entries.length && (
+          <div className="empty">
+            <h3>
+              {search.trim()
+                ? "没有匹配的词条"
+                : offset
+                  ? "这一页没有词条"
+                  : "还没有收录词条"}
+            </h3>
+            {!search.trim() && offset === 0 && (
               <button
-                className="secondary"
                 onClick={() => collect({ text: "", kind: "word", context: "" })}
               >
                 收录词条
               </button>
-            </div>
-          )}
-          <div className="pagination">
-            <button
-              disabled={offset === 0}
-              onClick={() => setOffset(Math.max(0, offset - 40))}
-            >
-              上一页
-            </button>
-            <span>{Math.floor(offset / 40) + 1}</span>
-            <button
-              disabled={entries.length < 40}
-              onClick={() => setOffset(offset + 40)}
-            >
-              下一页
-            </button>
+            )}
           </div>
-        </section>
+        )}
+      </section>
+      {!detailOpen && (
+        <div className="pagination">
+          <button
+            disabled={offset === 0}
+            onClick={() => {
+              setLoad("loading");
+              setOffset(Math.max(0, offset - 40));
+            }}
+          >
+            上一页
+          </button>
+          <span>
+            第 {Math.floor(offset / 40) + 1} 页
+            {!search.trim() && info ? ` · 共 ${info.entryCount} 条` : ""}
+          </span>
+          <button
+            disabled={load !== "ready" || entries.length < 40}
+            onClick={() => {
+              setLoad("loading");
+              setOffset(offset + 40);
+            }}
+          >
+            下一页
+          </button>
+        </div>
+      )}
+      {entry && (
         <section
-          className="detail-panel"
+          className="detail-panel library-detail"
           aria-label="词条详情"
           ref={detailPanel}
         >
-          {entry ? (
-            <>
-              <span className="badge">
-                {{ word: "单词", phrase: "短语", sentence: "整句" }[entry.kind]}
-              </span>
-              <h2 className="entry-title">{entry.text}</h2>
-              <OnlineLookup
-                key={`${entry.id}:${entry.text}`}
-                text={entry.text}
-              />
-              <SystemSpeech
-                key={`word-${entry.id}`}
-                text={entry.text}
-                label="朗读词条（系统语音）"
-              />
-              {entry.meanings.map((value) => (
-                <p className="meaning" key={value.id}>
-                  {value.text}
+          <span className="badge">
+            {{ word: "单词", phrase: "短语", sentence: "整句" }[entry.kind]}
+          </span>
+          <h2 className="entry-title" tabIndex={-1} ref={detailHeading}>
+            {entry.text}
+          </h2>
+          <SystemSpeech
+            key={`word-${entry.id}`}
+            text={entry.text}
+            label="朗读词条（系统语音）"
+          />
+          {entry.meanings.map((value) => (
+            <p className="meaning" key={value.id}>
+              {value.text}
+            </p>
+          ))}
+          <p className="muted">
+            来源出现 {entry.occurrenceCount} 次 · 主动收录{" "}
+            {entry.collectionCount} 次
+          </p>
+          <details className="library-lookup">
+            <summary>在线查词与翻译</summary>
+            <OnlineLookup key={`${entry.id}:${entry.text}`} text={entry.text} />
+          </details>
+          <h3>例句与原声</h3>
+          {entry.examples.map((example) => (
+            <article className="example-card" key={example.id}>
+              <p className="quote">{example.text}</p>
+              {example.contexts.map((context) => (
+                <p key={context.scopeKey}>
+                  {context.contextMeaning || "此语境释义待补充"}
                 </p>
               ))}
-              <p className="muted">
-                来源出现 {entry.occurrenceCount} 次 · 主动收录{" "}
-                {entry.collectionCount} 次
-              </p>
-              <h3>例句与原声</h3>
-              {compact && <EntryLearningHistory key={entry.id} entryId={entry.id} />}
-              {entry.examples.map((example) => (
-                <article className="example-card" key={example.id}>
-                  <p className="quote">{example.text}</p>
-                  {example.contexts.map((context) => (
-                    <p key={context.scopeKey}>
-                      {context.contextMeaning || "此语境释义待补充"}
-                    </p>
-                  ))}
-                  <small>
-                    {example.sourceTitle ?? "手动收录"}
-                    {example.startMs !== null && ` · ${time(example.startMs)}`}
-                  </small>
-                  <div className="actions">
-                    {example.audio.map((asset) => (
-                      <button
-                        className="secondary"
-                        key={asset.id}
-                        onClick={() => play(asset)}
-                      >
-                        播放原声 · {time(asset.durationMs)}
-                      </button>
-                    ))}
-                  </div>
-                  {!example.audio.length && (
-                    <SystemSpeech text={example.text} />
-                  )}
-                </article>
-              ))}
-              {audioPath && (
-                <AudioPlayer path={audioPath} playbackKey={playbackKey} />
-              )}
-            </>
-          ) : (
-            <div className="empty">
-              <h3>保留单词出现的地方</h3>
-              <p>选择词条，查看不同语境和原声。</p>
-            </div>
+              <small>
+                {example.sourceTitle ?? "手动收录"}
+                {example.startMs !== null && ` · ${time(example.startMs)}`}
+              </small>
+              <div className="actions">
+                {example.audio.map((asset) => (
+                  <button
+                    className="secondary"
+                    key={asset.id}
+                    onClick={() => play(asset)}
+                  >
+                    播放原声 · {time(asset.durationMs)}
+                  </button>
+                ))}
+              </div>
+              {!example.audio.length && <SystemSpeech text={example.text} />}
+            </article>
+          ))}
+          {audioPath && (
+            <AudioPlayer path={audioPath} playbackKey={playbackKey} />
           )}
+          <EntryLearningHistory key={entry.id} entryId={entry.id} />
         </section>
-      </div>
-    </>
+      )}
+    </div>
   );
 }

@@ -1,3 +1,4 @@
+import { UiIcon } from "./UiIcon";
 import { useRuntimeFeatures } from "../runtimeFeatures";
 import { call, message } from "../api";
 import {
@@ -124,11 +125,11 @@ export function PracticeView({
             <div className="practice-playbar">
               <div className="actions">
                 <button
-                  className="primary"
+                  className="primary with-icon"
                   disabled={watching}
                   onClick={() => void play(state)}
                 >
-                  ▶ 听这一句
+                  <UiIcon name="play" /> 听这一句
                 </button>
                 <button
                   aria-pressed={watching}
@@ -366,7 +367,7 @@ export function PracticeView({
             aria-label={`关闭${panel ? panelTitles[panel] : "面板"}`}
             onClick={() => onPanelChange(null)}
           >
-            ×
+            <UiIcon name="close" />
           </button>
         </header>
         {panel === "import" && (

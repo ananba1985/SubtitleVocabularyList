@@ -1,3 +1,4 @@
+import { UiIcon } from "./components/UiIcon";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { call, message, terminal } from "./api";
@@ -383,16 +384,16 @@ export default function App() {
             report={report}
             actions={
               <>
-                <button onClick={() => call("capture_ocr").catch(report)}>
-                  截图收录
+                <button className="with-icon" onClick={() => call("capture_ocr").catch(report)}>
+                  <UiIcon name="capture" /> 截图收录
                 </button>
                 <button
-                  className="primary"
+                  className="primary with-icon"
                   onClick={() =>
                     setSeed({ text: "", kind: "word", context: "" })
                   }
                 >
-                  ＋ 收录词条
+                  <UiIcon name="add" /> 收录词条
                 </button>
               </>
             }

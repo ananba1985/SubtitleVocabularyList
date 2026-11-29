@@ -1,3 +1,4 @@
+import { UiIcon } from "./UiIcon";
 import {
   useEffect,
   useLayoutEffect,
@@ -118,13 +119,14 @@ export function LibraryView({
       {entry && (
         <div className="toolbar library-toolbar">
           <button
+            className="with-icon"
             onClick={() => {
               activeEntryId.current = undefined;
               setEntry(null);
               setAudioPath("");
             }}
           >
-            ← 返回列表
+            <UiIcon name="back" /> 返回列表
           </button>
           <button onClick={() => setEditing(true)}>修改词条</button>
         </div>

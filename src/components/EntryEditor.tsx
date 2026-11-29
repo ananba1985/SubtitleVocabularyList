@@ -1,3 +1,4 @@
+import { UiIcon } from "./UiIcon";
 import { useState } from "react";
 import { call, message } from "../api";
 import type { Entry } from "../types";
@@ -46,7 +47,7 @@ export function EntryEditor({
         <header>
           <h2>修改词条</h2>
           <button onClick={onClose} disabled={busy} aria-label="关闭修改窗口">
-            ×
+            <UiIcon name="close" />
           </button>
         </header>
         <label>

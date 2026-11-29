@@ -513,10 +513,13 @@ label {
   color: var(--ui-link);
 }
 .icon-button {
-  border: 0;
-  font-size: 26px;
-  padding: 0 10px;
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--ui-control-height);
+  padding: 0 6px;
 }
+.ui-icon { display: block; flex: none; }
+.with-icon { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
 .app-shell {
   display: grid;
   grid-template-columns: 12.3rem minmax(0, 1fr);
@@ -579,17 +582,7 @@ label {
   background: var(--ui-selected);
   font-weight: 650;
 }
-.workspace-nav svg {
-  flex: none;
-  width: 1.15rem;
-  height: 1.15rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.workspace-nav-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.workspace-nav-toggle[aria-expanded="true"] .ui-icon { transform: rotate(180deg); }
 .nav-count {
   margin-inline-start: auto;
   padding-inline: 0.4rem;
@@ -611,10 +604,10 @@ label {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--ui-success);
+  background: var(--ui-action);
   margin-inline-end: 0.45rem;
 }
-.offline-dot.is-offline { background: var(--ui-warning); }
+.offline-dot.is-offline { background: transparent; border: 1px solid currentColor; }
 .workspace {
   padding: 18px clamp(12px, 2.1vw, 30px) 20px;
   min-width: 0;
@@ -1087,7 +1080,7 @@ h3 {
 .preview-context button[aria-expanded="true"],
 .workspace-header button[aria-expanded="true"] {
   border-color: var(--ui-selection-line);
-  background: var(--ui-success-surface);
+  background: var(--ui-selected);
 }
 .import-box {
   border: 1px solid var(--ui-line);
@@ -1226,7 +1219,8 @@ h3 {
 }
 .capture-selection {
   position: absolute;
-  border: 2px solid #56ddb7;
+  border: 2px solid var(--ui-paper);
+  outline: 1px solid var(--ui-action);
   box-shadow: 0 0 0 100vmax #0006;
   pointer-events: none;
 }

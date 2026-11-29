@@ -1,3 +1,4 @@
+import { UiIcon } from "./UiIcon";
 import { useEffect, useRef, useState } from "react";
 import { call, message, uid, waitTask } from "../api";
 import type {
@@ -219,7 +220,7 @@ export function CollectionModal({
             onClick={onClose}
             aria-label="关闭收录窗口"
           >
-            ×
+            <UiIcon name="close" />
           </button>
         </header>
 

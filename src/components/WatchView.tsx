@@ -1,3 +1,4 @@
+import { UiIcon } from "./UiIcon";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -529,11 +530,12 @@ export function WatchView({
             </button>
           )}
           <button
+            className="with-icon"
             disabled={busy || !state?.path}
             onClick={() => void control("close")}
             title="停止并关闭当前视频，保留播放列表和观看进度"
           >
-            ■ 停止播放
+            <UiIcon name="stop" /> 停止播放
           </button>
           <details
             className="watch-more"
@@ -608,10 +610,11 @@ export function WatchView({
                 </label>
               </div>
               <button
+                className="with-icon"
                 disabled={!state?.loaded}
                 onClick={() => void control("menu")}
               >
-                ⚙ 播放器设置
+                <UiIcon name="settings" /> 播放器设置
               </button>
               <button
                 className="text-button"

@@ -1,3 +1,4 @@
+import { UiIcon } from "./UiIcon";
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -315,7 +316,7 @@ export function QueryView() {
             选项
           </button>
           <button onClick={hide} aria-label="关闭查询窗口">
-            ×
+            <UiIcon name="close" />
           </button>
         </div>
       </header>

@@ -1,3 +1,4 @@
+import { UiIcon } from "../components/UiIcon";
 import { useCallback, useEffect, useReducer, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { call, message, terminal, uid } from "../api";
@@ -314,26 +315,28 @@ export default function MobileApp() {
             aria-current={page === "library" ? "page" : undefined}
             onClick={() => setPage("library")}
           >
-            单词本
+            <UiIcon name="library" /> 单词本
           </button>
           <button
             aria-current={page === "watch" ? "page" : undefined}
             onClick={() => setPage("watch")}
           >
-            观看
+            <UiIcon name="watch" /> 观看
           </button>
           <button
             aria-current={page === "reviews" ? "page" : undefined}
             onClick={() => setPage("reviews")}
           >
-            复习
+            <UiIcon name="reviews" /> 复习
           </button>
-          <button aria-current={page === "learning" ? "page" : undefined} onClick={()=>setPage("learning")}>学习</button>
+          <button aria-current={page === "learning" ? "page" : undefined} onClick={() => setPage("learning")}>
+            <UiIcon name="practice" /> 学习
+          </button>
           <button
             aria-current={page === "account" ? "page" : undefined}
             onClick={() => setPage("account")}
           >
-            我的
+            <UiIcon name="account" /> 我的
           </button>
         </nav>
         {queue.current &&

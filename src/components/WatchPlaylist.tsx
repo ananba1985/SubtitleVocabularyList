@@ -1,3 +1,4 @@
+import { UiIcon } from "./UiIcon";
 import type { PlayerSnapshot } from "../generated/ipc";
 
 export function WatchPlaylist({
@@ -53,18 +54,20 @@ export function WatchPlaylist({
                 {item.path === state.path ? " · 当前" : ""}
               </button>
               <button
+                className="icon-button"
                 aria-label={`上移 ${item.title}`}
                 disabled={busy || index === 0}
                 onClick={() => void change("move", index, index - 1)}
               >
-                ↑
+                <UiIcon name="up" />
               </button>
               <button
+                className="icon-button"
                 aria-label={`下移 ${item.title}`}
                 disabled={busy || index === items.length - 1}
                 onClick={() => void change("move", index, index + 1)}
               >
-                ↓
+                <UiIcon name="down" />
               </button>
               <button
                 aria-label={`移除 ${item.title}`}

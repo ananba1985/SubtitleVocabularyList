@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-DES-WATCH-001 |
-| 文档版本 | 0.26 |
+| 文档版本 | 0.27 |
 | 更新日期 | 2026-12-01 |
 | 状态 | 本轮开发按用户接受结束；后台证据及未实测交互／真实服务边界保留，后续按缺陷修复 |
 | 需求依据 | [PRD §3.7、§5.7、FR-25 至 FR-29](../requirements/PRD.md) |
@@ -85,6 +85,8 @@ flowchart LR
 0.16.6 增补鼠标停止：普通窗口的紧凑播放工具区显示“■ 停止播放”，原生右键菜单顶层显示同名动作；mpv 内置 OSC 通过其 `custom_button_1_content`／`custom_button_1_mbtn_left_command` 配置增加右侧“■”按钮，普通与全屏均随原生控制条浮现，不新建绘制层或播放控件。按钮发送 `script-message svl-stop`，Actor 接收 CLIENT_MESSAGE 后调用同一个 `watch_control close`；配置依据[固定上游 OSC 源码](https://github.com/mpv-player/mpv/blob/e471496c56/player/lua/osc.lua)。停止先保存当前位置，取消旧查询／OCR／倒计时，执行 mpv stop，立即清除 playing 和当前文件状态，将原生与宿主全屏同步关闭；播放列表保留。快捷键继续使用同一路径，不退出单词本。
 
 0.16.7 将窗口入口明确命名为“⚙ 播放器设置”，原生 OSC 的 custom_button_1 改为齿轮并发送 `svl-settings`，停止移到 custom_button_2、仍位于最右侧。Actor 接到设置请求后打开已有 Windows 原生播放菜单，与窗口按钮／右键共用倍速、声音／音轨、字幕及循环参数；偏好和逐文件轨道沿用现有持久化，不新增配置文件或重写 mpv 设置系统。菜单期间仍取消未到期的自动收录。libmpv 的参数配置与本应用提供的菜单入口分别说明，不把引擎集成当作已带入完整桌面设置窗口。
+
+0.27.4 将原生 OSC 喇叭的左键动作接到 `svl-volume`，在普通窗口和全屏打开靠近喇叭的 Windows 原生滑条。滑条读取 mpv 的当前音量、静音状态和上限。拖动或按方向键时，通过当前播放会话的 `volume` 操作更新软件音量和百分比，变化按 `watch:playback` 保存。按 Esc 或焦点离开时关闭浮层。滚轮和 `m` 键沿用 mpv 原生绑定。应用内 100% 对应源音量，Windows 输出设备和应用混音音量分别生效。[固定版本 OSC 源码](https://github.com/mpv-player/mpv/blob/e471496c56/player/lua/osc.lua#L116-L120) · [Windows 滑条](https://learn.microsoft.com/en-us/windows/win32/controls/trackbar-controls)
 
 ### 3.2 状态与生命周期
 
@@ -389,3 +391,4 @@ WatchProgress 增加可空 subtitleSelectionManual，记录自动选择与明确
 | 0.24 | 2026-11-08 | 优化观看页空间分配，记录选集和次要控制收起、列表后置及视口同步 |
 | 0.25 | 2026-11-29 | 适配紧凑桌面工作台，修复后台提示占用全屏画面空间 |
 | 0.26 | 2026-12-01 | 留出暂停学习空间，补齐原生全屏取消和独立偏好保存 |
+| 0.27 | 2026-12-01 | 在原生喇叭中接入可拖动且实时生效的音量滑条 |

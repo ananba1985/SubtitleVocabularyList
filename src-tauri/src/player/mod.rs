@@ -4,6 +4,7 @@ mod menu;
 mod mpv;
 #[cfg(all(test, feature = "ipc-types"))]
 mod native_tests;
+mod volume;
 
 use crate::{
     application::Application,
@@ -1678,7 +1679,10 @@ impl Actor {
                 self.state.position = position;
             }
             "volume" => {
-                let volume = control.value.unwrap_or(100.0).clamp(0.0, 100.0);
+                let volume = control
+                    .value
+                    .unwrap_or(100.0)
+                    .clamp(0.0, self.volume_max());
                 self.engine
                     .command(json!(["set_property", "volume", volume]))?;
                 self.state.volume = volume;
@@ -2004,6 +2008,34 @@ impl Actor {
             self.menu_open = false;
             return Err(failure(error.to_string()));
         }
+        Ok(())
+    }
+    fn volume_max(&self) -> f64 {
+        self.engine.number("volume-max").unwrap_or(100.0)
+    }
+    fn show_volume(&mut self) -> Result<(), AppError> {
+        if self.menu_open || !self.state.loaded {
+            return Ok(());
+        }
+        let level = self.engine.number("volume").unwrap_or(self.state.volume);
+        let maximum = self.volume_max();
+        let muted = self.engine.flag("mute");
+        let session = self.state.session_id.clone();
+        let host = self.window;
+        let sender = self.sender.clone();
+        self.menu_open = true;
+        if let Err(error) = self.handle.run_on_main_thread(move || {
+            if let Err(error) = volume::show(host, session, level, maximum, muted, sender.clone()) {
+                let _ = sender.send(Message::MenuClosed(Some(error.message)));
+            }
+        }) {
+            self.menu_open = false;
+            return Err(failure(error.to_string()));
+        }
+        self.clock.cancel();
+        self.pending_display = false;
+        self.state.remaining_seconds = None;
+        self.state.status = "cancelled".into();
         Ok(())
     }
     fn loaded(&mut self) {
@@ -2349,8 +2381,14 @@ impl Actor {
                 Some(mpv::PlayerEvent {
                     id: 16, messages, ..
                 }) => {
-                    if messages.first().is_some_and(|name| name == "svl-settings") {
-                        if let Err(error) = self.show_menu() {
+                    let name = messages.first().map(String::as_str);
+                    if matches!(name, Some("svl-settings" | "svl-volume")) {
+                        let result = if name == Some("svl-volume") {
+                            self.show_volume()
+                        } else {
+                            self.show_menu()
+                        };
+                        if let Err(error) = result {
                             self.state.error = Some(error.message);
                         }
                     } else if messages.first().is_some_and(|name| name == "svl-stop") {

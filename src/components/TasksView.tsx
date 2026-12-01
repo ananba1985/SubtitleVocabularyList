@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { call, message, terminal } from "../api";
 import type { SourceSummary, TaskHistoryPage, TaskSnapshot } from "../types";
 import type { PreparationProgress } from "../generated/ipc";
+import { UiIcon } from "./UiIcon";
 
 const PAGE_SIZE = 10;
 const kinds: Record<string, string> = {
@@ -84,11 +85,15 @@ export function TasksView({
   refreshKey,
   sourceCount,
   cancel,
+  openEpisode,
+  returnToPreparation,
 }: {
   tasks: TaskSnapshot[];
   refreshKey: number;
   sourceCount: number;
   cancel: (id: string) => void;
+  openEpisode: (sourceId: string) => void;
+  returnToPreparation?: () => void;
 }) {
   const active = tasks.filter((task) => !terminal(task));
   const latest = tasks
@@ -150,6 +155,13 @@ export function TasksView({
   }, [historyOpen, page, latest?.id, latest?.updatedAt, retry]);
   return (
     <div className="task-list">
+      {returnToPreparation && (
+        <div className="actions">
+          <button className="with-icon" onClick={returnToPreparation}>
+            <UiIcon name="back" /> 返回题库准备
+          </button>
+        </div>
+      )}
       {sourceError && <p className="error">候选数量读取失败：{sourceError}</p>}
       <section aria-label="进行中的任务" className="task-section">
         <h2>进行中{active.length > 0 ? `（${active.length}）` : ""}</h2>
@@ -159,6 +171,7 @@ export function TasksView({
             task={task}
             cancel={cancel}
             candidateCounts={candidateCounts}
+            openEpisode={openEpisode}
           />
         ))}
         {!active.length && <p className="muted">当前没有进行中的任务。</p>}
@@ -171,6 +184,7 @@ export function TasksView({
             task={latest}
             cancel={cancel}
             candidateCounts={candidateCounts}
+            openEpisode={openEpisode}
           />
         </section>
       )}
@@ -206,6 +220,7 @@ export function TasksView({
                       task={task}
                       cancel={cancel}
                       candidateCounts={candidateCounts}
+                      openEpisode={openEpisode}
                     />
                   ))}
                   {!history.total && (
@@ -250,10 +265,12 @@ function TaskCard({
   task,
   cancel,
   candidateCounts,
+  openEpisode,
 }: {
   task: TaskSnapshot;
   cancel: (id: string) => void;
   candidateCounts: Map<string, number>;
+  openEpisode: (sourceId: string) => void;
 }) {
   const [preparing, setPreparing] = useState(false);
   const [preparationNotice, setPreparationNotice] = useState("");
@@ -375,7 +392,7 @@ function TaskCard({
         </>
       )}
       {task.kind === "import" && Boolean(task.result) && (
-        <ImportResult value={value} />
+        <ImportResult value={value} openEpisode={openEpisode} />
       )}
       {task.kind === "assessment_bank" && value.processedTargets !== undefined && (
         <div className="task-result">
@@ -524,7 +541,10 @@ function TaskCard({
   );
 }
 
-function ImportResult({ value }: { value: Result }) {
+function ImportResult({ value, openEpisode }: {
+  value: Result;
+  openEpisode: (sourceId: string) => void;
+}) {
   const sources = value.sources ?? [],
     failures = value.failures ?? [];
   return (
@@ -541,10 +561,20 @@ function ImportResult({ value }: { value: Result }) {
           </summary>
           <div className="import-result">
             {sources.map((source) => (
-              <p key={source.id}>
-                {source.title} · {source.exampleCount} 条对白 ·{" "}
-                {source.candidateCount} 个候选
-              </p>
+              <div className="task-source-result" key={source.id}>
+                <span>
+                  {source.title} · {source.exampleCount} 条对白 ·{" "}
+                  {source.candidateCount} 个候选
+                </span>
+                {source.id && (
+                  <button
+                    aria-label={`打开本集预习 · ${source.title}`}
+                    onClick={() => openEpisode(source.id)}
+                  >
+                    打开本集预习
+                  </button>
+                )}
+              </div>
             ))}
             {failures.map((failure, index) => (
               <p className="error" key={index}>

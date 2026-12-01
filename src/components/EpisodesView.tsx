@@ -3,6 +3,7 @@ import { time } from "../api";
 import {
   useEpisodePreview,
   type EpisodePanel,
+  type EpisodePosition,
 } from "../episodes/useEpisodePreview";
 import type { CollectionSeed, ImportOptions } from "../types";
 import { AudioPlayer } from "./AudioPlayer";
@@ -21,6 +22,7 @@ export function EpisodesView({
   notify,
   panel,
   onPanelChange,
+  position,
 }: {
   sourceCount: number;
   refreshKey: number;
@@ -29,6 +31,7 @@ export function EpisodesView({
   notify: (text: string) => void;
   panel: EpisodePanel;
   onPanelChange: (panel: EpisodePanel) => void;
+  position?: RefObject<EpisodePosition>;
 }) {
   const { mobile } = useRuntimeFeatures();
   const {
@@ -96,6 +99,7 @@ export function EpisodesView({
     refreshKey,
     report,
     notify,
+    position,
   });
   return (
     <>
@@ -674,3 +678,4 @@ export function EpisodesView({
     </>
   );
 }
+import type { RefObject } from "react";

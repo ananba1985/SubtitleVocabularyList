@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call, message, terminal } from "../api";
 import { useAssessmentMutation } from "../assessmentApi";
 import { assessmentStateNames, assessmentTypeNames } from "../assessmentTypes";
@@ -12,7 +12,7 @@ import type {
   AssessmentSettings,
 } from "../assessmentTypes";
 import type { TaskSnapshot } from "../types";
-import { AssessmentBankManager } from "./AssessmentBankManager";
+import { AssessmentBankManager, type AssessmentPreparationContext } from "./AssessmentBankManager";
 import { AssessmentQuestionPanel } from "./AssessmentQuestionPanel";
 import { AssessmentReportPanel } from "./AssessmentReportPanel";
 import { AssessmentHistory } from "./AssessmentHistory";
@@ -21,10 +21,12 @@ export function AssessmentView({
   dataDirectory,
   tasks,
   showTasks,
+  preparation,
 }: {
   dataDirectory: string;
   tasks: TaskSnapshot[];
-  showTasks: () => void;
+  showTasks: (context: AssessmentPreparationContext) => void;
+  preparation?: AssessmentPreparationContext | null;
 }) {
   const [inventory, setInventory] = useState<AssessmentInventory | null>(null),
     [settings, setSettings] = useState<AssessmentSettings | null>(null);
@@ -35,9 +37,15 @@ export function AssessmentView({
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [previewBusy, setPreviewBusy] = useState(false),
-    [bankOpen, setBankOpen] = useState(false);
+    [bankOpen, setBankOpen] = useState(!!preparation);
   const [previewRefresh, setPreviewRefresh] = useState(0);
   const [reportId, setReportId] = useState<string | null>(null);
+  const preparationButton = useRef<HTMLButtonElement>(null);
+  const preparationHeading = useRef<HTMLHeadingElement>(null);
+  const showPreparation = !!(bankOpen && inventory && config && !session && !reportId);
+  useLayoutEffect(() => {
+    if (showPreparation) preparationHeading.current?.focus();
+  }, [showPreparation]);
   const mutate = useAssessmentMutation();
   const refresh = useCallback(async () => {
     const [catalog, sessions] = await Promise.all([
@@ -216,39 +224,11 @@ export function AssessmentView({
           · {config.questionCount} 题 ·{" "}
           {config.questionTypes.map((t) => assessmentTypeNames[t]).join("／")}
         </p>
-        <div className="actions">
-          <button
-            className="primary"
-            disabled={busy || previewBusy || !preview?.canStart}
-            onClick={() => void start()}
-          >
-            {previewBusy ? "正在核对题量…" : "开始测试"}
-          </button>
-          <button
-            onClick={() => setBankOpen((v) => !v)}
-            aria-expanded={bankOpen}
-          >
-            题库准备与核对
-          </button>
-        </div>
-        {preview && !preview.canStart && (
-          <p className="muted">
-            当前配额缺少 {preview.missingSlots}{" "}
-            个不重复目标。可减少题量、调整范围／题型，或准备并发布题库。
-          </p>
-        )}
-        {!inventory.indexReady && (
-          <p className="muted">完整词频目录尚未就绪，请先准备参考资料。</p>
-        )}
-        {preview?.canStart && preview.warnings.length > 0 && (
-          <p className="muted">
-            基于所选范围内已准备题目抽样；覆盖、样本和重复限制将保留在报告中。
-          </p>
-        )}
         {!!unfinished.length && (
           <div className="assessment-continue">
             <strong>有未完成测试</strong>
             <button
+              className="primary"
               disabled={busy}
               onClick={() => void resume(unfinished[0].id)}
             >
@@ -273,6 +253,37 @@ export function AssessmentView({
             )}
           </div>
         )}
+        {!inventory.indexReady && (
+          <p className="notice banner">缺少完整词频目录。请先准备本地参考资料。</p>
+        )}
+        {inventory.indexReady && preview && !preview.canStart && (
+          <p className="notice banner">
+            题库还差 {preview.missingSlots} 个不重复目标。可调整测试范围／题型，或准备并发布题库。
+          </p>
+        )}
+        {preview?.canStart && preview.warnings.length > 0 && (
+          <p className="muted">
+            基于所选范围内已准备题目抽样。覆盖、样本和重复限制将保留在报告中。
+          </p>
+        )}
+        <div className="actions">
+          <button
+            ref={preparationButton}
+            onClick={() => setBankOpen((v) => !v)}
+            aria-expanded={bankOpen}
+            aria-controls={bankOpen ? "assessment-bank-panel" : undefined}
+            className={!unfinished.length && !preview?.canStart ? "primary" : undefined}
+          >
+            {inventory.indexReady ? "题库准备与核对" : "查看词频目录准备方法"}
+          </button>
+          <button
+            className={!unfinished.length && preview?.canStart ? "primary" : undefined}
+            disabled={!inventory.indexReady || busy || previewBusy || !preview?.canStart}
+            onClick={() => void start()}
+          >
+            {previewBusy ? "正在核对题量…" : "开始测试"}
+          </button>
+        </div>
       </section>
       <AssessmentHistory onOpen={setReportId} />
       <details className="assessment-settings">
@@ -481,10 +492,13 @@ export function AssessmentView({
         </details>
       )}
       {bankOpen && (
-        <section className="assessment-bank-panel">
+        <section className="assessment-bank-panel" id="assessment-bank-panel">
           <div className="assessment-line">
-            <h2>题库准备与核对</h2>
-            <button className="text-button" onClick={() => setBankOpen(false)}>
+            <h2 tabIndex={-1} ref={preparationHeading}>题库准备与核对</h2>
+            <button className="text-button" onClick={() => {
+                setBankOpen(false);
+                preparationButton.current?.focus();
+              }}>
               收起
             </button>
           </div>
@@ -495,6 +509,7 @@ export function AssessmentView({
             tasks={tasks}
             onChanged={refresh}
             showTasks={showTasks}
+            preparation={preparation}
           />
         </section>
       )}

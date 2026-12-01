@@ -557,6 +557,7 @@ export interface CommandMap {
   watch_playlist_update: { args: { change: PlaylistChange }; result: PlayerSnapshot };
   watch_progress_get: { args: undefined; result: WatchProgress | null };
   watch_related_videos: { args: { path: string }; result: RelatedVideos | null };
+  watch_settings_update: { args: { autoCollect?: boolean | null; delaySeconds?: number | null }; result: Settings };
   watch_state_get: { args: undefined; result: PlayerSnapshot };
   watch_viewport_set: { args: { viewport: WatchViewport }; result: void };
 }

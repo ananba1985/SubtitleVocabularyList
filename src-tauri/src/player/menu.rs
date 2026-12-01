@@ -121,7 +121,7 @@ fn items(s: &PlayerSnapshot, fullscreen: bool) -> Vec<Item> {
             )
         })
         .collect();
-    vec![
+    let mut entries = vec![
         action(
             if s.playing {
                 "暂停\tSpace"
@@ -260,7 +260,15 @@ fn items(s: &PlayerSnapshot, fullscreen: bool) -> Vec<Item> {
             None,
             None,
         ),
-    ]
+    ];
+    if s.status == "counting" {
+        let mut cancel = action("本次不收录", "cancel_auto", None, None);
+        if let Some(command) = &mut cancel.action {
+            command.expected_revision = Some(s.revision);
+        }
+        entries.insert(0, cancel);
+    }
+    entries
 }
 unsafe fn append(
     menu: HMENU,
@@ -351,6 +359,8 @@ mod tests {
     fn normal_native_menu() {
         let state = PlayerSnapshot {
             loaded: true,
+            revision: 17,
+            status: "counting".into(),
             tracks: vec![
                 WatchTrack {
                     id: 1,
@@ -393,9 +403,16 @@ mod tests {
             let mut actions = vec![];
             let result = append(menu, items(&state, true), &mut actions);
             let count = GetMenuItemCount(Some(menu));
+            let first = GetMenuItemID(menu, 0);
+            let mut title = [0; 32];
+            let title_len = GetMenuStringW(menu, 0, Some(&mut title), MF_BYPOSITION);
             let _ = DestroyMenu(menu);
             result.unwrap();
             assert!(count > 0);
+            assert_eq!(first, 1);
+            assert_eq!(String::from_utf16_lossy(&title[..title_len as usize]), "本次不收录");
+            assert_eq!(actions[0].action, "cancel_auto");
+            assert_eq!(actions[0].expected_revision, Some(state.revision));
             for (action, value, text) in [
                 ("secondary_subtitle", Some(2.0), None),
                 ("chapter", Some(1.0), None),

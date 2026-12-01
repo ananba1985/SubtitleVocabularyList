@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { call, uid, waitTask } from "../api";
 import { useLocalExplanation } from "../localExplanations";
 import type {
@@ -12,25 +12,49 @@ import type {
 } from "../types";
 
 export type EpisodePanel = "import" | "sources" | "filters" | null;
+export type EpisodePosition = {
+  sourceId: string;
+  search: string;
+  kind: string;
+  pendingOnly: boolean;
+  showKnown: boolean;
+  offset: number;
+  candidate: Pick<Candidate, "key" | "kind"> | null;
+};
+
+export const initialEpisodePosition: EpisodePosition = {
+  sourceId: "",
+  search: "",
+  kind: "",
+  pendingOnly: true,
+  showKnown: false,
+  offset: 0,
+  candidate: null,
+};
 
 export function useEpisodePreview({
   report,
   sourceCount,
   refreshKey,
   notify,
+  position,
 }: {
   sourceCount: number;
   refreshKey: number;
   report: (error: unknown) => void;
   notify: (text: string) => void;
+  position?: RefObject<EpisodePosition>;
 }) {
+  const initial = position?.current ?? initialEpisodePosition;
   const [sources, setSources] = useState<SourceSummary[]>([]),
-    [sourceId, setSourceId] = useState(""),
-    [search, setSearch] = useState(""),
-    [kind, setKind] = useState(""),
-    [pendingOnly, setPendingOnly] = useState(true),
-    [showKnown, setShowKnown] = useState(false),
-    [offset, setOffset] = useState(0);
+    [sourceId, setSourceId] = useState(initial.sourceId),
+    [search, setSearch] = useState(initial.search),
+    [kind, setKind] = useState(initial.kind),
+    [pendingOnly, setPendingOnly] = useState(initial.pendingOnly),
+    [showKnown, setShowKnown] = useState(initial.showKnown),
+    [offset, setOffset] = useState(initial.offset);
+  const requestedCandidate = useRef(initial.candidate);
+  const currentSourceId = useRef(initial.sourceId);
   const [knownRefresh, setKnownRefresh] = useState(0);
   const [knownBusy, setKnownBusy] = useState(false);
   const [model, setModel] = useState("");
@@ -69,6 +93,21 @@ export function useEpisodePreview({
     [editEnd, setEditEnd] = useState(0);
   const example = examples[index];
   const currentSource = sources.find((source) => source.id === sourceId);
+  const availableSourceId = currentSource?.id;
+  useLayoutEffect(() => {
+    if (!position) return;
+    position.current = {
+      sourceId,
+      search,
+      kind,
+      pendingOnly,
+      showKnown,
+      offset,
+      candidate: candidate
+        ? { key: candidate.key, kind: candidate.kind }
+        : requestedCandidate.current,
+    };
+  }, [position, sourceId, search, kind, pendingOnly, showKnown, offset, candidate]);
   const filterCount =
     Number(Boolean(search.trim())) +
     Number(Boolean(kind)) +
@@ -90,6 +129,7 @@ export function useEpisodePreview({
     if (detailPanel.current) detailPanel.current.scrollTop = 0;
   }, [candidate?.key, candidate?.kind, sourceId]);
   function selectCandidate(value: Candidate) {
+    requestedCandidate.current = null;
     if (candidate?.key === value.key && candidate.kind === value.kind) {
       setCandidate(value);
       if (detailPanel.current) detailPanel.current.scrollTop = 0;
@@ -113,7 +153,9 @@ export function useEpisodePreview({
       limit: 40,
     }).then(setCandidates);
   function selectSource(id: string) {
-    if (id === sourceId) return;
+    if (id === currentSourceId.current) return;
+    currentSourceId.current = id;
+    requestedCandidate.current = null;
     selectionVersion.current++;
     setSourceId(id);
     setCandidate(null);
@@ -142,18 +184,25 @@ export function useEpisodePreview({
     }
   }
   useEffect(() => {
+    let disposed = false;
     call("sources_list")
       .then((value) => {
+        if (disposed) return;
         setSources(value);
-        if (!sourceId && value.length) setSourceId(value[0].id);
+        const current = currentSourceId.current;
+        if (!value.some((source) => source.id === current)) {
+          if (current) notify("原剧集当前不可用，请选择其他剧集。");
+          selectSource(value[0]?.id ?? "");
+        }
       })
       .catch(report);
+    return () => { disposed = true; };
   }, [sourceCount, refreshKey]);
   useEffect(() => {
     let cancelled = false;
-    if (sourceId)
+    if (availableSourceId)
       call("candidates_list", {
-        sourceId,
+        sourceId: availableSourceId,
         search,
         kind,
         onlyPending: pendingOnly,
@@ -162,14 +211,24 @@ export function useEpisodePreview({
         limit: 40,
       })
         .then((value) => {
-          if (!cancelled) setCandidates(value);
+          if (cancelled) return;
+          setCandidates(value);
+          const requested = requestedCandidate.current;
+          if (requested) {
+            requestedCandidate.current = null;
+            const match = value.find((item) =>
+              item.key === requested.key && item.kind === requested.kind
+            );
+            if (match) selectCandidate(match);
+            else if (position) position.current.candidate = null;
+          }
         })
         .catch(report);
     return () => {
       cancelled = true;
     };
   }, [
-    sourceId,
+    availableSourceId,
     search,
     kind,
     pendingOnly,

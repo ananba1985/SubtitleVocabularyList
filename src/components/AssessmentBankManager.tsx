@@ -11,8 +11,10 @@ import type {
 } from "../assessmentTypes";
 import type { TaskSnapshot } from "../types";
 import { AudioPlayer } from "./AudioPlayer";
+import { useRuntimeFeatures } from "../runtimeFeatures";
 
 const PAGE = 12;
+export type AssessmentPreparationContext = { bankId: string; taskId: string | null };
 const stateNames: Record<string, string> = {
   needs_review: "待核对",
   approved: "已批准",
@@ -26,15 +28,21 @@ export function AssessmentBankManager({
   tasks,
   onChanged,
   showTasks,
+  preparation,
 }: {
   inventory: AssessmentInventory;
   config: AssessmentConfig;
   dataDirectory: string;
   tasks: TaskSnapshot[];
   onChanged: () => Promise<void>;
-  showTasks: () => void;
+  showTasks: (context: AssessmentPreparationContext) => void;
+  preparation?: AssessmentPreparationContext | null;
 }) {
-  const [bankId, setBankId] = useState(inventory.banks[0]?.id ?? ""),
+  const { mobile } = useRuntimeFeatures();
+  const [bankId, setBankId] = useState(
+    inventory.banks.find((bank) => bank.id === preparation?.bankId)?.id ??
+      inventory.banks[0]?.id ?? "",
+  ),
     [filter, setFilter] = useState("needs_review"),
     [page, setPage] = useState(0);
   const [items, setItems] = useState<AssessmentBankPage | null>(null),
@@ -47,7 +55,7 @@ export function AssessmentBankManager({
     [limit, setLimit] = useState(100),
     [reload, setReload] = useState(0),
     [play, setPlay] = useState(false);
-  const [prepareTask, setPrepareTask] = useState<string | null>(null);
+  const [prepareTask, setPrepareTask] = useState(preparation?.taskId ?? null);
   const mutate = useAssessmentMutation();
   const bank = inventory.banks.find((b) => b.id === bankId);
   useEffect(() => {
@@ -183,9 +191,11 @@ export function AssessmentBankManager({
   return (
     <div className="assessment-bank">
       {!inventory.indexReady && (
-        <p className="error">
-          基础词库尚未包含完整词频目录，请先用词库准备脚本更新参考资料。
-        </p>
+        <div className="notice banner">
+          {mobile
+            ? "请在“我的 → 本机资源”检查离线词库。更新词库后回来刷新题库。"
+            : <>在项目根目录运行 <code>python -X utf8 scripts/prepare-base-dictionary.py --data-dir "{dataDirectory}"</code>，完成后重启应用。</>}
+        </div>
       )}
       <div className="assessment-line">
         <p>按当前测试范围准备题目，已有结果会复用。</p>
@@ -228,12 +238,15 @@ export function AssessmentBankManager({
       {notice && (
         <p role="status">
           {notice}{" "}
-          {prepareTask && (
-            <button className="text-button" onClick={showTasks}>
-              查看后台任务
-            </button>
-          )}
         </p>
+      )}
+      {(bank || prepareTask) && (
+        <button
+          className="text-button"
+          onClick={() => showTasks({ bankId, taskId: prepareTask })}
+        >
+          查看后台任务
+        </button>
       )}
       {error && (
         <p className="error" role="alert">

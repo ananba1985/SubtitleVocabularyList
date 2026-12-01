@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-GOV-001 |
-| 文档版本 | 0.110 |
+| 文档版本 | 0.111 |
 | 更新日期 | 2026-12-01 |
 | 状态 | 初版待评审 |
 | 适用范围 | 项目需求、设计、开发、验证与交付文档 |
@@ -25,8 +25,8 @@
 | Android PRD 对照审查 | [testing/android-prd-review.md](testing/android-prd-review.md) | 非同步 P0 逐项实现、原缺口、补齐证据、同步／P1 和未验收边界 | 本轮发现缺口已补，未宣称完整 P0、全部设备兼容或正式发布 |
 | 同账号剧集准备资料 | [design/prepared-episodes.md](design/prepared-episodes.md)、[testing/prepared-episode-results.md](testing/prepared-episode-results.md) | FR-38／AND-FR-22／AND-AC-12 独立契约、版本与真实结果 | 0.25.0 站点版本 32、电脑退出后手机取得、离线解释及更新快照保持通过 |
 | Android 真实同步验证 | [testing/android-sync-results.md](testing/android-sync-results.md) | 同账号手机／服务器／隔离桌面正常往返、原声播放、历史、冲突和重复交换 | 0.24.0 手动词库链路通过；自动触发／异常矩阵未扩大测试，0.25.0 剧集共享另有独立证据 |
-| 桌面工作台验证 | [testing/desktop-workbench-results.md](testing/desktop-workbench-results.md) | TC-23／40／59 的导航、列表返回、设置和观看区 | 记录隔离开发窗口正常结果及实机范围 |
-| 界面与操作走查 | [planning/ued-remediation-plan.md](planning/ued-remediation-plan.md) | 0.27.2 桌面及移动入口、交互复现、P1 至 P3 修正和验收 | 走查已完成，修正待实施 |
+| 桌面工作台验证 | [testing/desktop-workbench-results.md](testing/desktop-workbench-results.md) | TC-23／40／59 与 UED-01 至 UED-08 的正常验证 | 0.27.3 已记录 Windows 开发版、Android 模拟器结果和待验范围 |
+| 界面与操作走查 | [planning/ued-remediation-plan.md](planning/ued-remediation-plan.md) | 0.27.2 问题复现、0.27.3 P1 至 P3 的修正与验收 | 修正已实现，手机实机待验 |
 | 边看边学需求 | [PRD 第 3.7 节与 FR-25 至 FR-29](requirements/PRD.md) | 内嵌观看、已准备译文、显示后 5 秒整句收录、OCR 保底及手动收录 | 本轮已按用户接受结束；原通过证据及未实测边界保留，后续问题按缺陷修复，不阻塞开发 |
 | 边看边学设计 | [design/watch-and-learn.md](design/watch-and-learn.md) | mpv/libmpv 内嵌、字幕时间、原生 OSD、流式／OCR 与统一收录 | 本轮已按用户接受结束；原通过证据及未实测边界保留，后续问题按缺陷修复，不阻塞开发 |
 | 边看边学开发计划 | [planning/watch-and-learn-plan.md](planning/watch-and-learn-plan.md) | M-20 至 M-27、依赖、交付门槛与对应正常证据 | 本轮已按用户接受结束；原通过证据及未实测边界保留，后续问题按缺陷修复，不阻塞开发 |
@@ -290,3 +290,4 @@
 | 0.108 | 2026-10-23 | 索引固定 0.26.5 源码的根脚本实际打包通过、交付物身份及未安装边界 |
 | 0.109 | 2026-11-29 | 索引桌面工作台设计与正常验证 |
 | 0.110 | 2026-12-01 | 索引 0.27.2 界面与操作走查及修正方案 |
+| 0.111 | 2026-12-01 | 索引 0.27.3 工作台修正、正常验证和实机范围 |

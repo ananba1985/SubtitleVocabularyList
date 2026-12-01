@@ -1757,10 +1757,12 @@ impl Actor {
                 self.subtitle_manual = true;
             }
             "cancel_auto" => {
-                self.clock.cancel();
-                self.pending_display = false;
-                self.state.remaining_seconds = None;
-                self.state.status = "cancelled".into();
+                if !matches!(self.state.status.as_str(), "saving" | "saved" | "already_saved") {
+                    self.clock.cancel();
+                    self.pending_display = false;
+                    self.state.remaining_seconds = None;
+                    self.state.status = "cancelled".into();
+                }
             }
             "configure" => {
                 let settings = self.application.settings()?;
@@ -1976,12 +1978,13 @@ impl Actor {
         if self.menu_open || !self.state.loaded {
             return Ok(());
         }
+        self.refresh_controls();
+        // Build the menu from the pause state the user saw before opening it.
+        let state = self.state.clone();
         self.clock.cancel();
         self.pending_display = false;
         self.state.remaining_seconds = None;
         self.state.status = "cancelled".into();
-        self.refresh_controls();
-        let state = self.state.clone();
         let sender = self.sender.clone();
         let host = self.window;
         let fullscreen = self.fullscreen;
@@ -2561,7 +2564,7 @@ impl Actor {
             let notice = if self.fullscreen {
                 match self.state.status.as_str() {
                     "counting" => format!(
-                        "{} 秒后收录整句 · Esc 返回并取消",
+                        "{} 秒后收录整句 · 右键可取消 · Esc 返回并取消",
                         self.state
                             .remaining_seconds
                             .unwrap_or(self.delay as f64)

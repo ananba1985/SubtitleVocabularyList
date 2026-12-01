@@ -1,5 +1,5 @@
 import { UiIcon } from "../components/UiIcon";
-import { useCallback, useEffect, useReducer, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { call, message, terminal, uid } from "../api";
 import type { CommandResult } from "../commands";
@@ -20,6 +20,8 @@ import { MobileServiceSettings } from "./MobileServiceSettings";
 import { PracticeView, type PracticePanel } from "../components/PracticeView";
 import { EpisodesView, type EpisodePanel } from "../components/EpisodesView";
 import { AssessmentView } from "../components/AssessmentView";
+import type { AssessmentPreparationContext } from "../components/AssessmentBankManager";
+import { initialEpisodePosition } from "../episodes/useEpisodePreview";
 import { SubtitleServiceSettings } from "../components/OnlineSubtitlePanel";
 import "./mobile.css";
 
@@ -30,12 +32,18 @@ export default function MobileApp() {
   const [learning, setLearning] = useState("practice");
   const [practicePanel, setPracticePanel] = useState<PracticePanel>(null);
   const [episodePanel, setEpisodePanel] = useState<EpisodePanel>("sources");
+  const episodePosition = useRef(initialEpisodePosition);
+  const [assessmentPreparation, setAssessmentPreparation] =
+    useState<AssessmentPreparationContext | null>(null);
+  const [accountTasksOpen, setAccountTasksOpen] = useState(false);
+  const accountTasks = useRef<HTMLDetailsElement>(null);
   const [special, setSpecial] = useState(false);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [capabilities, setCapabilities] =
     useState<CommandResult<"app_capabilities"> | null>(null);
   const [tasks, setTasks] = useState<TaskSnapshot[]>([]);
+  const activeTasks = tasks.filter((task) => !terminal(task)).length;
   const [refreshKey, setRefreshKey] = useState(0);
   const [error, setError] = useState("");
   const [resources, setResources] =
@@ -53,6 +61,11 @@ export default function MobileApp() {
     uri: string;
     nonce: string;
   }>();
+  useLayoutEffect(() => { window.scrollTo(0, 0); }, [page]);
+  useLayoutEffect(() => {
+    if (page === "account" && accountTasksOpen)
+      accountTasks.current?.querySelector("summary")?.focus();
+  }, [page, accountTasksOpen]);
   const refresh = useCallback(async () => {
     await call("app_ready");
     const [nextInfo, nextSettings, nextCapabilities, nextTasks] =
@@ -156,14 +169,15 @@ export default function MobileApp() {
             </h1>
           </div>
           <div className="actions">
-            <button disabled={!inputs.loaded} onClick={pickImage}>
-              图片 OCR
+            <button className="with-icon" disabled={!inputs.loaded} onClick={pickImage}>
+              <UiIcon name="capture" /> 图片 OCR
             </button>
             <button
+              className="with-icon"
               disabled={!inputs.loaded}
               onClick={() => collect({ text: "", context: "", kind: "word" })}
             >
-              ＋ 收录
+              <UiIcon name="add" /> 收录
             </button>
           </div>
         </header>
@@ -226,6 +240,7 @@ export default function MobileApp() {
                 key={String(special)}
                 special={special}
                 refreshKey={refreshKey}
+                onCollect={() => collect({ text: "", kind: "word", context: "" })}
                 onChanged={() => {
                   changed();
                   automaticSync.request();
@@ -238,16 +253,23 @@ export default function MobileApp() {
               <option value="practice">听读与逐句输入</option><option value="preview">按词预习</option><option value="assessment">高频水平测试</option>
             </select></label>
             {learning === "practice" && <><button onClick={()=>setPracticePanel("import")}>导入阅读或课程</button><PracticeView dataDirectory={info.dataDirectory} collect={collect} review={()=>setPage("reviews")} panel={practicePanel} onPanelChange={setPracticePanel}/></>}
-            {learning === "preview" && <EpisodesView sourceCount={info.sourceCount} refreshKey={refreshKey} collect={collect} report={e=>setError(message(e))} notify={setError} panel={episodePanel} onPanelChange={setEpisodePanel}/>}
-            {learning === "assessment" && <AssessmentView dataDirectory={info.dataDirectory} tasks={tasks} showTasks={()=>setPage("account")}/>}
+            {learning === "preview" && <EpisodesView sourceCount={info.sourceCount} refreshKey={refreshKey} collect={collect} report={e=>setError(message(e))} notify={setError} panel={episodePanel} onPanelChange={setEpisodePanel} position={episodePosition} />}
+            {learning === "assessment" && (
+              <AssessmentView
+                dataDirectory={info.dataDirectory}
+                tasks={tasks}
+                preparation={assessmentPreparation}
+                showTasks={(context) => {
+                  setAssessmentPreparation(context);
+                  setAccountTasksOpen(true);
+                  setPage("account");
+                }}
+              />
+            )}
           </section>}
           {page === "account" && (
             <>
-              <section className="mobile-card">
-                <h2>本机学习</h2>
-                <p>
-                  {info?.entryCount ?? 0} 个词条 · v{info?.version ?? ""}
-                </p>
+              <div className="mobile-account-toolbar">
                 <label className="check-label">
                   <input
                     type="checkbox"
@@ -256,32 +278,13 @@ export default function MobileApp() {
                   />
                   手动离线
                 </label>
-                <p className="muted">
-                  词库和学习记录保存在手机上，与桌面客户端独立运行。
-                </p>
-                {info && (
-                  <p>
-                    离线词库：
-                    {!resources?.dictionariesReady
-                      ? "请查看下方资源提示"
-                      : "已准备"}{" "}
-                    · 英语 OCR 资源：
-                    {resources?.ocrReady ? "已准备" : "不可用，请检查离线资源"}
-                  </p>
-                )}
-                {!!info?.dictionaryWarnings.length && (
-                  <p className="notice">{info.dictionaryWarnings.join(" ")}</p>
-                )}
-              </section>
-              {settings && capabilities?.systemSpeech && (
-                <MobileSpeechSettings settings={settings} saved={setSettings} />
-              )}
-              {settings && (
-                <MobileServiceSettings
-                  settings={settings}
-                  saved={setSettings}
-                />
-              )}
+                <button className="with-icon" onClick={() => {
+                  setAccountTasksOpen(true);
+                  accountTasks.current?.querySelector("summary")?.focus();
+                }}>
+                  <UiIcon name="tasks" /> 后台任务{activeTasks ? `（${activeTasks} 个进行中）` : ""}
+                </button>
+              </div>
               {info && settings && capabilities?.synchronization && (
                 <MobileAccount
                   settings={settings}
@@ -291,17 +294,66 @@ export default function MobileApp() {
                   autoNotice={automaticSync.notice}
                 />
               )}
-              <SubtitleServiceSettings />
-              <TasksView
-                tasks={tasks}
-                refreshKey={refreshKey}
-                sourceCount={info?.sourceCount ?? 0}
-                cancel={(taskId) => {
-                  call("task_cancel", { taskId })
-                    .then(refresh)
-                    .catch((e) => setError(message(e)));
-                }}
-              />
+              <details className="mobile-card mobile-account-options" ref={accountTasks} open={accountTasksOpen}
+                onToggle={(event) => setAccountTasksOpen(event.currentTarget.open)}
+              >
+                <summary>任务记录</summary>
+                {accountTasksOpen && (
+                  <TasksView
+                    tasks={tasks}
+                    refreshKey={refreshKey}
+                    sourceCount={info?.sourceCount ?? 0}
+                    openEpisode={(sourceId) => {
+                      episodePosition.current = { ...initialEpisodePosition, sourceId };
+                      setEpisodePanel(null);
+                      setLearning("preview");
+                      setPage("learning");
+                    }}
+                    returnToPreparation={assessmentPreparation ? () => {
+                      setLearning("assessment");
+                      setPage("learning");
+                    } : undefined}
+                    cancel={(taskId) => {
+                      call("task_cancel", { taskId })
+                        .then(refresh)
+                        .catch((e) => setError(message(e)));
+                    }}
+                  />
+                )}
+              </details>
+              <details className="mobile-card mobile-account-options">
+                <summary>本机资源</summary>
+                <p>{info?.entryCount ?? 0} 个词条 · v{info?.version ?? ""}</p>
+                <p className="muted">
+                  词库和学习记录保存在手机上，与桌面客户端独立运行。
+                </p>
+                {info && (
+                  <p>
+                    离线词库：
+                    {!resources?.dictionariesReady
+                      ? "未就绪"
+                      : "已准备"}{" "}
+                    · 英语 OCR 资源：
+                    {resources?.ocrReady ? "已准备" : "不可用，请检查离线资源"}
+                  </p>
+                )}
+                {!!info?.dictionaryWarnings.length && (
+                  <p className="notice">{info.dictionaryWarnings.join(" ")}</p>
+                )}
+              </details>
+              {settings && capabilities?.systemSpeech && (
+                <details className="mobile-card mobile-account-options">
+                  <summary>离线英语声音</summary>
+                  <MobileSpeechSettings settings={settings} saved={setSettings} />
+                </details>
+              )}
+              {settings && (
+                <details className="mobile-card mobile-account-options">
+                  <summary>在线服务</summary>
+                  <MobileServiceSettings settings={settings} saved={setSettings} />
+                  <SubtitleServiceSettings />
+                </details>
+              )}
             </>
           )}
           {!queue.current && queue.pending.length > 0 && (
@@ -334,7 +386,10 @@ export default function MobileApp() {
           </button>
           <button
             aria-current={page === "account" ? "page" : undefined}
-            onClick={() => setPage("account")}
+            onClick={() => {
+              setAccountTasksOpen(false);
+              setPage("account");
+            }}
           >
             <UiIcon name="account" /> 我的
           </button>

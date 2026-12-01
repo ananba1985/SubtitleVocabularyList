@@ -104,6 +104,8 @@ svl_ipc_macros::catalog! {
         #[cfg(all(windows, feature = "desktop"))]
         watch::watch_control,
         #[cfg(all(windows, feature = "desktop"))]
+        watch::watch_settings_update,
+        #[cfg(all(windows, feature = "desktop"))]
         watch::watch_viewport_set,
         #[cfg(all(windows, feature = "desktop"))]
         watch::watch_progress_get,

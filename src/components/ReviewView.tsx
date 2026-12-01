@@ -25,16 +25,22 @@ export function ReviewView({
   special,
   refreshKey,
   onChanged,
+  onCollect,
 }: {
   special: boolean;
   refreshKey: number;
   onChanged?: () => void;
+  onCollect: () => void;
 }) {
   const { mobile } = useRuntimeFeatures();
   const [mode, setMode] = useState("due"),
     [dimension, setDimension] = useState("");
   const [units, setUnits] = useState<ReviewUnit[]>([]),
     [history, setHistory] = useState<ReviewAttempt[]>([]);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState("");
+  const listRequest = useRef(0);
+  const modePicker = useRef<HTMLSelectElement>(null);
   const [question, setQuestion] = useState<ReviewQuestion | null>(null),
     [result, setResult] = useState<ReviewAttempt | null>(null);
   const [answer, setAnswer] = useState(""),
@@ -53,27 +59,37 @@ export function ReviewView({
     null,
   );
   const refresh = useCallback(async () => {
-    if (mode === "history" && !special)
-      setHistory(
-        await call("review_history", {
+    const request = ++listRequest.current;
+    setListLoading(true);
+    setListError("");
+    try {
+      if (mode === "history" && !special) {
+        const value = await call("review_history", {
           unitId: null,
           offset,
           limit: 30,
-        }),
-      );
-    else
-      setUnits(
-        await call("review_units", {
+        });
+        if (request === listRequest.current) setHistory(value);
+      } else {
+        const value = await call("review_units", {
           mode: special ? "leech" : mode,
           dimension,
           offset,
           limit: 30,
-        }),
-      );
+        });
+        if (request === listRequest.current) setUnits(value);
+      }
+    } catch (error) {
+      if (request === listRequest.current) setListError(message(error));
+    } finally {
+      if (request === listRequest.current) setListLoading(false);
+    }
   }, [mode, special, dimension, offset]);
   useEffect(() => {
-    refresh().catch((e) => setError(message(e)));
+    void refresh();
+    return () => { listRequest.current++; };
   }, [refresh, refreshKey]);
+  const hasPage = (mode === "history" ? history : units).length > 0 || offset > 0;
   useEffect(
     () => () => {
       generation.current++;
@@ -377,6 +393,7 @@ export function ReviewView({
           <div className="toolbar">
             {!special && (
               <select
+                ref={modePicker}
                 aria-label="复习列表"
                 value={mode}
                 disabled={busy}
@@ -406,8 +423,8 @@ export function ReviewView({
               </select>
             )}
             <button
-              disabled={busy}
-              onClick={() => refresh().catch((e) => setError(message(e)))}
+              disabled={busy || listLoading}
+              onClick={() => void refresh()}
             >
               刷新
             </button>
@@ -417,7 +434,11 @@ export function ReviewView({
               ? "按薄弱维度练习。提前答对会保存历史；退出专项需要三次到期、无提示的正确回答。"
               : "词义与听力分别安排。自由浏览不计测验；提前答对不会延长间隔。"}
           </p>
-          {mode === "history" && !special ? (
+          {listLoading ? (
+            <p role="status">正在读取复习资料…</p>
+          ) : listError ? (
+            <p className="error" role="alert">{listError}</p>
+          ) : mode === "history" && !special ? (
             <div className="task-list">
               {history.map((a) => (
                 <article className="task-card" key={a.id}>
@@ -499,15 +520,36 @@ export function ReviewView({
                 </article>
               ))}
               {!units.length && (
-                <p className="empty">
-                  {special
-                    ? "当前没有易忘词专项。"
-                    : "当前列表没有学习单元。可以收录词条，或查看所有单元。"}
-                </p>
+                <div className="empty review-empty">
+                  <p>{offset
+                    ? "此页没有学习单元。"
+                    : special
+                      ? "当前没有易忘词专项。"
+                      : mode === "due"
+                        ? "当前没有到期的学习单元。"
+                        : dimension
+                          ? "这个能力维度暂无学习单元。"
+                          : "还没有学习单元。收录词条并补充释义后即可练习。"}</p>
+                  {!special && !offset && (
+                    mode === "due" ? (
+                      <button onClick={() => {
+                        setMode("all");
+                        setDimension("");
+                        modePicker.current?.focus();
+                      }}>
+                        查看全部单元
+                      </button>
+                    ) : dimension ? (
+                      <button onClick={() => setDimension("")}>查看词义与听力</button>
+                    ) : (
+                      <button className="primary" onClick={onCollect}>去收录</button>
+                    )
+                  )}
+                </div>
               )}
             </div>
           )}
-          <div className="pagination">
+          {!listLoading && !listError && hasPage && <div className="pagination">
             <button
               disabled={busy || offset === 0}
               onClick={() => setOffset(Math.max(0, offset - 30))}
@@ -524,7 +566,7 @@ export function ReviewView({
             >
               下一页
             </button>
-          </div>
+          </div>}
         </>
       )}
     </section>

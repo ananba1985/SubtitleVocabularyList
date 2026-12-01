@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { call, message, time } from "../api";
+import type { CommandArgs } from "../commands";
 import { SubtitleSettings } from "./SubtitleSettings";
 import { PreparedEpisodeSharing } from "./PreparedEpisodeSharing";
 import { WatchQuery, type WatchRequest } from "./WatchQuery";
@@ -22,13 +23,15 @@ import type {
 
 export function WatchView({
   settings,
-  onSettings,
+  settingsSaving,
+  savePreferences,
   collect,
   collectionOpen,
   onFullscreenChange,
 }: {
   settings: Settings | null;
-  onSettings: (value: Settings) => void;
+  settingsSaving: boolean;
+  savePreferences: (fields: CommandArgs<"watch_settings_update">) => Promise<boolean>;
   collect: (seed: CollectionSeed) => void;
   collectionOpen: boolean;
   onFullscreenChange: (value: boolean) => void;
@@ -61,6 +64,7 @@ export function WatchView({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const [options, setOptions] = useState(false);
+  const [delayDraft, setDelayDraft] = useState<string | null>(null);
   const [query, setQuery] = useState<
     (WatchRequest & { revision: number; playerSession: string }) | null
   >(null);
@@ -142,6 +146,15 @@ export function WatchView({
       setState(next);
     } catch (e) {
       setError(message(e));
+    }
+  };
+  const saveWatchPreferences = async (
+    fields: CommandArgs<"watch_settings_update">,
+  ) => {
+    try {
+      if (await savePreferences(fields)) await control("configure");
+    } catch (error) {
+      setError(message(error));
     }
   };
   useEffect(() => {
@@ -416,6 +429,7 @@ export function WatchView({
     }
   };
   const context = state?.context;
+  const studying = state?.loaded && !state.playing;
   const status = state?.status;
   const statusText =
     status === "counting"
@@ -486,7 +500,7 @@ export function WatchView({
     });
   };
   return (
-    <section className="watch-view">
+    <section className={studying ? "watch-view watch-studying" : "watch-view"}>
       <div className="watch-controls" ref={controls}>
         <div className="watch-toolbar">
           <button
@@ -681,22 +695,10 @@ export function WatchView({
               <input
                 type="checkbox"
                 checked={settings?.watchAutoCollect ?? true}
-                disabled={!settings}
-                onChange={async (e) => {
-                  if (!settings) return;
-                  try {
-                    const next = await call("settings_update", {
-                      settings: {
-                        ...settings,
-                        watchAutoCollect: e.target.checked,
-                      },
-                    });
-                    onSettings(next);
-                    await control("configure");
-                  } catch (error) {
-                    setError(message(error));
-                  }
-                }}
+                disabled={!settings || settingsSaving}
+                onChange={(e) =>
+                  void saveWatchPreferences({ autoCollect: e.target.checked })
+                }
               />
               译文显示后自动收录整句
             </label>
@@ -705,22 +707,18 @@ export function WatchView({
               <input
                 type="number"
                 min="1"
-                value={settings?.watchCollectDelaySeconds ?? 5}
-                disabled={!settings}
-                onChange={(e) =>
-                  onSettings({
-                    ...settings!,
-                    watchCollectDelaySeconds: Number(e.target.value),
-                  })
-                }
-                onBlur={async () => {
-                  if (!settings) return;
-                  try {
-                    const next = await call("settings_update", { settings });
-                    onSettings(next);
-                    await control("configure");
-                  } catch (error) {
-                    setError(message(error));
+                value={delayDraft ?? (settings?.watchCollectDelaySeconds ?? 5)}
+                disabled={!settings || settingsSaving}
+                onChange={(e) => setDelayDraft(e.target.value)}
+                onBlur={async (e) => {
+                  if (delayDraft !== null) {
+                    const seconds = e.target.valueAsNumber;
+                    if (!Number.isInteger(seconds) || seconds < 1) {
+                      setError("请输入大于 0 的整数秒。");
+                    } else if (seconds !== settings?.watchCollectDelaySeconds) {
+                      await saveWatchPreferences({ delaySeconds: seconds });
+                    }
+                    setDelayDraft(null);
                   }
                 }}
               />
@@ -759,34 +757,27 @@ export function WatchView({
           </div>
         )}
       </div>
-      {state?.loaded && !state.playing && (
-        <div className="watch-caption" aria-live="polite">
+      {studying && (
+        <div className="watch-caption">
           <div className="watch-caption-heading">
-            <span>
+            <span role="status">
               {statusText ||
-                (state.playing
-                  ? state.title
-                  : "空格播放；观看中暂停可显示当前句译文")}
+                "空格播放；观看中暂停可显示当前句译文"}
             </span>
             {status === "counting" && (
               <button
                 className="text-button"
-                onClick={() => void control("cancel_auto")}
+                onClick={() =>
+                  void control("cancel_auto", undefined, undefined, state.revision)
+                }
               >
                 本次不收录
               </button>
             )}
           </div>
-          {state.frame && (
-            <WatchOcr
-              frame={state.frame}
-              control={(action, text) =>
-                control(action, undefined, text, state.revision)
-              }
-            />
-          )}
-          {!state.playing && context && (
+          {context && (
             <>
+              <div className="watch-caption-lines">
               <div
                 className="watch-sentence"
                 onMouseUp={() => {
@@ -828,6 +819,7 @@ export function WatchView({
               <p className="watch-translation">
                 {context.translation || "暂无已保存译文"}
               </p>
+              </div>
               <div className="watch-caption-actions">
                 <small>
                   {context.previous ? "上一句 · " : ""}
@@ -892,6 +884,14 @@ export function WatchView({
                 )}
             </>
           )}
+          {state.frame && (
+            <WatchOcr
+              frame={state.frame}
+              control={(action, text) =>
+                control(action, undefined, text, state.revision)
+              }
+            />
+          )}
         </div>
       )}
       <RelatedEpisodes
@@ -915,6 +915,7 @@ export function WatchView({
       {state && (
         <WatchPlaylist
           state={state}
+          studying={!!studying}
           busy={busy}
           change={playlistChange}
           add={chooseVideo}

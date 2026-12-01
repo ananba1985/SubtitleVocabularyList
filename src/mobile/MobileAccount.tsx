@@ -30,24 +30,12 @@ export function MobileAccount({ settings, refreshKey, changed, requestSync, auto
   }
   return <>
     <section className="mobile-card">
-      <h2>账号与同步设置</h2>
+      <h2>账号与同步</h2>
       {error && <p role="alert" className="error">{error}</p>}
-      <label>站点地址<input type="url" value={site} onChange={(e) => setSite(e.target.value)} /></label>
-      <label>手机设备名<input value={deviceName} onChange={(e) => setDeviceName(e.target.value)} maxLength={80} /></label>
-      <button disabled={busy || !state} onClick={() => run(async () => {
-        if (!state) return;
-        await call("settings_update", { settings: { ...settings, siteUrl: site } });
-        await call("device_sync_update", { input: { ...state.preferences, deviceName } });
-      })}>保存连接设置</button>
-      <p className="muted">设备名用于下一次授权。手机和电脑各自连接此站点。</p>
+      {!state && !error && <p role="status">正在读取同步状态…</p>}
       {state && <>
-        <label className="check-label"><input type="checkbox" checked={state.preferences.autoSync} disabled={busy}
-          onChange={(e) => { const autoSync = e.target.checked; void run(async () => {
-            const preferences = await call("device_sync_update", { input: { ...state.preferences, autoSync } });
-            setState({ ...state, preferences }); if (autoSync) requestSync();
-          }); }} />自动同步（回到前台、保存后）</label>
-        <p className="muted">默认等待不计费网络传输原声；计费网络可在下方查看数据上限并仅授权本次同步。</p>
-        {state.network.connected && state.network.metered && <p className="notice">当前网络计费，普通同步的原声传输等待不计费网络；可选择本次授权。</p>}
+        <p>{state.currentAccount ? `当前账号：${state.currentAccount}` : "尚未连接账号"}</p>
+        {state.network.connected && state.network.metered && <p className="notice">当前网络计费，原声等待不计费网络，可选择仅授权本次同步。</p>}
         {!state.network.connected && <p className="notice">当前无可用网络，本地学习照常保存。</p>}
         <p>上次完整交换：{state.lastCompletedAt ? new Date(state.lastCompletedAt).toLocaleString() : "尚未完成"}</p>
         <p>本机原声：{state.readyAudio} 份已准备 · {state.missingAudio} 份待准备</p>
@@ -63,11 +51,31 @@ export function MobileAccount({ settings, refreshKey, changed, requestSync, auto
             requestSync();
           })}>确认资料归属</button>
         </div>}
-        <button className="secondary" disabled={busy} onClick={() => run(() => call("connection_disconnect"))}>断开本机账号连接</button>
-        <p className="muted">断开后保留手机资料；如需撤销已授权设备，请在站点连接页操作。</p>
       </>}
       {autoNotice && <p role="status" className="notice">{autoNotice}</p>}
     </section>
     <SyncView refreshKey={refreshKey} onChanged={changed} meteredAudio={state?.network.connected&&state.network.metered?{localBytes:state.readyAudioBytes,limitBytes:state.meteredAudioLimitBytes}:undefined} />
+    <details className="mobile-card mobile-account-options">
+      <summary>连接与同步设置</summary>
+      <label>站点地址<input type="url" value={site} onChange={(e) => setSite(e.target.value)} /></label>
+      <label>手机设备名<input value={deviceName} onChange={(e) => setDeviceName(e.target.value)} maxLength={80} /></label>
+      <button disabled={busy || !state} onClick={() => run(async () => {
+        if (!state) return;
+        await call("settings_update", { settings: { ...settings, siteUrl: site } });
+        await call("device_sync_update", { input: { ...state.preferences, deviceName } });
+      })}>保存连接设置</button>
+      <p className="muted">设备名用于下一次授权。手机和电脑各自连接此站点。</p>
+      {state && <>
+        <label className="check-label"><input type="checkbox" checked={state.preferences.autoSync} disabled={busy}
+          onChange={(e) => { const autoSync = e.target.checked; void run(async () => {
+            const preferences = await call("device_sync_update", { input: { ...state.preferences, autoSync } });
+            setState({ ...state, preferences });
+            if (autoSync) requestSync();
+          }); }} />自动同步（回到前台、保存后）</label>
+        <p className="muted">默认等待不计费网络传输原声。计费网络可在同步区查看数据上限并仅授权本次同步。</p>
+        <button className="secondary" disabled={busy} onClick={() => run(() => call("connection_disconnect"))}>断开本机账号连接</button>
+        <p className="muted">断开后保留手机资料。如需撤销设备访问，请到站点连接页操作。</p>
+      </>}
+    </details>
   </>;
 }

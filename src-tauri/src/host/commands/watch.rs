@@ -1,5 +1,6 @@
 use super::{AppState, background};
 use crate::{
+    application::Settings,
     error::AppError,
     playback::PlaylistChange,
     player::{NativePlayer, PlayerSnapshot, WatchControl, WatchViewport},
@@ -113,6 +114,26 @@ pub(crate) async fn watch_control(
     })
     .await
 }
+#[svl_ipc_macros::command]
+pub(crate) async fn watch_settings_update(
+    app: AppState<'_>,
+    auto_collect: Option<bool>,
+    delay_seconds: Option<u32>,
+) -> Result<Settings, AppError> {
+    let app = app.inner().clone();
+    background(move || {
+        let mut settings = app.settings()?;
+        if let Some(enabled) = auto_collect {
+            settings.watch_auto_collect = enabled;
+        }
+        if let Some(seconds) = delay_seconds {
+            settings.watch_collect_delay_seconds = seconds;
+        }
+        app.save_settings(settings)
+    })
+    .await
+}
+
 #[svl_ipc_macros::command]
 pub(crate) fn watch_viewport_set(
     handle: tauri::AppHandle,

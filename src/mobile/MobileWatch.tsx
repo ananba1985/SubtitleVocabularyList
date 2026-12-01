@@ -383,12 +383,8 @@ export function MobileWatch({
   const title = library?.playlist.find((i) => i.path === state?.uri)?.title;
   return (
     <section className="mobile-watch">
-      <details className="mobile-learning-options"><summary>同剧目录批量索引</summary><p>仅读取授权目录直接包含的视频，最多 100 个；不递归子目录，不运行整季翻译。</p><button disabled={busy} onClick={pickFolder}>选择视频目录并预览</button>
-      {folderFiles.length>0 && <><p>已选择 {folderFiles.length} 个视频，确认后才索引。</p><ul>{folderFiles.map(f=><li key={f.uri}>{f.title}</li>)}</ul><button disabled={busy} onClick={indexFolder}>确认索引这些视频</button><button disabled={busy} onClick={()=>setFolderFiles([])}>取消目录选择</button></>}
-      {folderTask && <button onClick={()=>call("task_cancel",{taskId:folderTask})}>取消目录索引</button>}</details>
-
       <div className="toolbar">
-        <button disabled={busy} onClick={pick}>
+        <button className="primary" disabled={busy} onClick={pick}>
           打开本地视频
         </button>
         {!state && library?.currentPath && (
@@ -791,6 +787,18 @@ export function MobileWatch({
           )}
         </>
       )}
+      <details className="mobile-learning-options">
+        <summary>同剧目录批量索引</summary>
+        <p>仅读取授权目录直接包含的视频，最多 100 个。不递归子目录，不运行整季翻译。</p>
+        <button disabled={busy} onClick={pickFolder}>选择视频目录并预览</button>
+        {folderFiles.length > 0 && <>
+          <p>已选择 {folderFiles.length} 个视频，确认后才索引。</p>
+          <ul>{folderFiles.map((file) => <li key={file.uri}>{file.title}</li>)}</ul>
+          <button disabled={busy} onClick={indexFolder}>确认索引这些视频</button>
+          <button disabled={busy} onClick={() => setFolderFiles([])}>取消目录选择</button>
+        </>}
+        {folderTask && <button onClick={() => call("task_cancel", { taskId: folderTask })}>取消目录索引</button>}
+      </details>
     </section>
   );
 }

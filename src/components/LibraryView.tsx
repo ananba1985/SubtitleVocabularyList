@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { call, message, time } from "../api";
 import type { AppInfo, AudioAsset, CollectionSeed, Entry } from "../types";
@@ -13,6 +14,14 @@ import { EntryEditor } from "./EntryEditor";
 import { SystemSpeech } from "./SystemSpeech";
 import { OnlineLookup } from "./OnlineLookup";
 import { EntryLearningHistory } from "./EntryLearningHistory";
+
+export type LibraryPosition = {
+  search: string;
+  offset: number;
+  top: number;
+  anchorId: string | null;
+};
+
 export function LibraryView({
   info,
   refreshKey,
@@ -21,6 +30,7 @@ export function LibraryView({
   compact = false,
   onChanged,
   actions,
+  position,
 }: {
   info: AppInfo | null;
   refreshKey: number;
@@ -29,9 +39,10 @@ export function LibraryView({
   compact?: boolean;
   onChanged?: () => void;
   actions?: ReactNode;
+  position?: RefObject<LibraryPosition>;
 }) {
-  const [search, setSearch] = useState(""),
-    [offset, setOffset] = useState(0),
+  const [search, setSearch] = useState(position?.current.search ?? ""),
+    [offset, setOffset] = useState(position?.current.offset ?? 0),
     [entries, setEntries] = useState<Entry[]>([]),
     [entry, setEntry] = useState<Entry | null>(null),
     [audioPath, setAudioPath] = useState("");
@@ -45,6 +56,7 @@ export function LibraryView({
   const detailPanel = useRef<HTMLElement>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const returnTo = useRef<{ row: HTMLButtonElement; top: number } | null>(null);
+  const restore = useRef(position ? { ...position.current } : null);
   const activeEntryId = useRef(entry?.id);
   activeEntryId.current = entry?.id;
   const detailOpen = !!entry;
@@ -84,8 +96,26 @@ export function LibraryView({
     };
   }, [search, offset, refreshKey, retry]);
   useLayoutEffect(() => {
+    if (load !== "ready" || !restore.current || !listPanel.current) return;
+    const { top, anchorId } = restore.current;
+    restore.current = null;
+    const panel = listPanel.current;
+    panel.scrollTop = top;
+    const row = panel.querySelector<HTMLButtonElement>(
+      `[data-entry-id="${CSS.escape(anchorId ?? "")}"]`,
+    );
+    row?.focus({ preventScroll: true });
+  }, [load]);
+  function navigateList(nextSearch: string, nextOffset: number) {
+    restore.current = null;
+    if (position) {
+      position.current = { search: nextSearch, offset: nextOffset, top: 0, anchorId: null };
+    }
     if (listPanel.current) listPanel.current.scrollTop = 0;
-  }, [search, offset]);
+    setLoad("loading");
+    setSearch(nextSearch);
+    setOffset(nextOffset);
+  }
   async function play(asset: AudioAsset) {
     const selectedEntryId = activeEntryId.current;
     try {
@@ -107,11 +137,7 @@ export function LibraryView({
             aria-label="搜索词条"
             placeholder="搜索单词、短语或整句"
             value={search}
-            onChange={(event) => {
-              setLoad("loading");
-              setSearch(event.target.value);
-              setOffset(0);
-            }}
+            onChange={(event) => navigateList(event.target.value, 0)}
           />
           {actions}
         </div>
@@ -153,6 +179,10 @@ export function LibraryView({
         hidden={detailOpen}
         ref={listPanel}
         aria-busy={load === "loading"}
+        onScroll={(event) => {
+          if (position && !detailOpen && load === "ready")
+            position.current.top = event.currentTarget.scrollTop;
+        }}
       >
         {load === "loading" && (
           <p className="empty" role="status">
@@ -184,6 +214,10 @@ export function LibraryView({
             <button
               className="entry-row"
               key={value.id}
+              data-entry-id={value.id}
+              onFocus={() => {
+                if (position) position.current.anchorId = value.id;
+              }}
               onClick={(event) => {
                 const scrollRoot = compact
                   ? document.scrollingElement
@@ -192,6 +226,10 @@ export function LibraryView({
                   row: event.currentTarget,
                   top: scrollRoot?.scrollTop ?? 0,
                 };
+                if (position) {
+                  position.current.top = returnTo.current.top;
+                  position.current.anchorId = value.id;
+                }
                 activeEntryId.current = value.id;
                 setEntry(value);
                 setAudioPath("");
@@ -231,10 +269,7 @@ export function LibraryView({
         <div className="pagination">
           <button
             disabled={offset === 0}
-            onClick={() => {
-              setLoad("loading");
-              setOffset(Math.max(0, offset - 40));
-            }}
+            onClick={() => navigateList(search, Math.max(0, offset - 40))}
           >
             上一页
           </button>
@@ -244,10 +279,7 @@ export function LibraryView({
           </span>
           <button
             disabled={load !== "ready" || entries.length < 40}
-            onClick={() => {
-              setLoad("loading");
-              setOffset(offset + 40);
-            }}
+            onClick={() => navigateList(search, offset + 40)}
           >
             下一页
           </button>

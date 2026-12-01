@@ -5,7 +5,7 @@ import type { NativeStatus, Settings } from "../types";
 import type { Provider, ReplacementStatus } from "../queryTypes";
 
 const labels: Record<string, string> = { capturing: "读取选句", translating: "正在翻译", validating: "核对选区", applying: "正在替换", replaced: "已替换", result_only: "译文可查看", unverified: "请核对原输入", cancelled: "已取消", failed: "失败" };
-export function ReplacementSettings({ settings, native, onChange }: { settings: Settings; native: NativeStatus | null; onChange: (settings: Settings) => void }) {
+export function ReplacementSettings({ settings, native, onChange }: { settings: Settings; native: NativeStatus | null; onChange: (fields: Partial<Settings>) => void }) {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [status, setStatus] = useState<ReplacementStatus | null>(null);
   const [error, setError] = useState("");
@@ -39,11 +39,11 @@ export function ReplacementSettings({ settings, native, onChange }: { settings: 
   };
   return <>
     <label>选句翻译并替换快捷键
-      <input value={settings.replacementShortcut} onChange={e => onChange({ ...settings, replacementShortcut: e.target.value })} />
+      <input value={settings.replacementShortcut} onChange={e => onChange({ replacementShortcut: e.target.value })} />
     </label>
     <p className="muted">{native?.replacementRegistered ? "替换快捷键已注册" : "替换快捷键未启用"}。在可编辑输入框选中英文后触发；再次按下可取消等待。留空可禁用。</p>
     <label>翻译替换服务
-      <select value={settings.replacementProviderId} onChange={e => onChange({ ...settings, replacementProviderId: e.target.value })}>
+      <select value={settings.replacementProviderId} onChange={e => onChange({ replacementProviderId: e.target.value })}>
         {!available.some(p => p.id === settings.replacementProviderId) && <option value={settings.replacementProviderId}>当前服务未启用：{settings.replacementProviderId}</option>}
         {available.map(p => <option key={p.id} value={p.id}>{p.name}{p.networkScope === "external" ? "（联网）" : ""}</option>)}
       </select>

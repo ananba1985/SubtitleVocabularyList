@@ -1,3 +1,4 @@
+import { Modal } from "./Modal";
 import { UiIcon } from "./UiIcon";
 import { useEffect, useRef, useState } from "react";
 import { call, message, uid, waitTask } from "../api";
@@ -202,269 +203,262 @@ export function CollectionModal({
       await call("task_cancel", { taskId: task.id });
   }
   return (
-    <div className="modal-backdrop">
-      <section
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="收录确认"
-      >
-        <header>
-          <div>
-            <p className="eyebrow">保存这次相遇</p>
-            <h2>收录确认</h2>
-          </div>
-          <button
-            className="icon-button"
-            disabled={busy}
-            onClick={onClose}
-            aria-label="关闭收录窗口"
-          >
-            <UiIcon name="close" />
-          </button>
-        </header>
-
-        {features.mobile && (
-          <button
-            disabled={busy || !text.trim()}
-            onClick={() =>
-              call("mobile_copy", { text })
-                .then(() => setCopyNotice("已复制原文，未收录。"))
-                .catch((e) => setError(message(e)))
-            }
-          >
-            复制当前原文
-          </button>
-        )}
-        {copyNotice && <p role="status">{copyNotice}</p>}
-        <div className="field-row">
-          <label>
-            类型
-            <select
-              value={kind}
-              disabled={busy}
-              onChange={(event) => {
-                setKind(event.target.value);
-                change();
-              }}
-            >
-              <option value="word">单词</option>
-              <option value="phrase">短语</option>
-              <option value="sentence">整句</option>
-            </select>
-          </label>
-          <label className="grow">
-            原文
-            <input
-              value={text}
-              disabled={busy}
-              onChange={(event) => {
-                setText(event.target.value);
-                change();
-              }}
-              autoFocus
-            />
-          </label>
+    <Modal label="收录确认" busy={busy} onClose={onClose}>
+      <header>
+        <div>
+          <p className="eyebrow">保存这次相遇</p>
+          <h2>收录确认</h2>
         </div>
-        <label>
-          语境释义
-          <textarea
-            value={meaning}
-            disabled={busy}
-            rows={2}
-            onChange={(event) => {
-              setMeaning(event.target.value);
-              change();
-            }}
-            placeholder="可以先保存原文，之后再补充"
-          />
-        </label>
-        <label>
-          原句
-          <textarea
-            value={context}
-            readOnly={Boolean(seed.example)}
-            disabled={busy}
-            rows={3}
-            onChange={(event) => {
-              setContext(event.target.value);
-              change();
-            }}
-            placeholder="没有自动上下文时可手动补充"
-          />
-        </label>
-        {seed.example && (
-          <p className="muted">
-            {seed.locationKey?.startsWith("practice:")
-              ? "原句和时间位置来自已导入课程；需要纠正时，请修订课程包后重新导入。"
-              : seed.locationKey?.startsWith("watch-ocr:")
-                ? "原句来自已核对的暂停帧；原声区间由你手动选择，不是字幕自动识别的起止时间。"
-                : features.mobile
-                  ? "原句来自所选对白，本次保存会保留来源和时间。"
-                  : "原句来自已选对白；需要纠正文字或时间时，可先在预习面板中修改。"}
-          </p>
-        )}
-        {seed.sourceTitle && (
-          <p className="muted">
-            来源：{seed.sourceTitle}。自动语境可在上方补充或修订。
-          </p>
-        )}
-        {features.mobile && (
-          <details className="supplementary-lookup">
-            <summary>按需查询／中文转英文</summary>
-            <MobileQuery
-              text={text}
-              context={context}
-              seed={seed}
-              apply={(value) => {
-                setText(value.text);
-                setKind(value.kind);
-                setMeaning(value.meaning);
-                setContext(value.context);
-                change();
-              }}
-            />
-          </details>
-        )}
-        {!seed.example && text.trim() && <SystemSpeech text={text} />}
         <button
-          className="secondary"
-          onClick={explain}
-          disabled={busy || !text.trim()}
+          className="icon-button"
+          disabled={busy}
+          onClick={onClose}
+          aria-label="关闭收录窗口"
         >
-          {features.mobile ? "离线查词" : "本地解释"}
+          <UiIcon name="close" />
         </button>
-        {explanation && (
-          <div className="suggestion">
-            <strong>{explanation.meaning}</strong>
-            <p>{explanation.translation}</p>
-            <p className="muted">{explanation.notes}</p>
-            <button
-              className="text-button"
-              onClick={() => {
-                setMeaning(
-                  kind === "sentence"
-                    ? explanation.translation
-                    : explanation.meaning,
-                );
-                change();
-              }}
-              disabled={busy}
-            >
-              采用这条释义
-            </button>
-          </div>
-        )}
-        {!features.mobile && (
-          <details className="supplementary-lookup">
-            <summary>联网查询</summary>
-            <OnlineLookup
-              key={text}
-              text={text}
-              onMeaning={(value) => {
-                setMeaning(value);
-                change();
-              }}
-            />
-          </details>
-        )}
-        {seed.example && (
+      </header>
+
+      {features.mobile && (
+        <button
+          disabled={busy || !text.trim()}
+          onClick={() =>
+            call("mobile_copy", { text })
+              .then(() => setCopyNotice("已复制原文，未收录。"))
+              .catch((e) => setError(message(e)))
+          }
+        >
+          复制当前原文
+        </button>
+      )}
+      {copyNotice && <p role="status">{copyNotice}</p>}
+      <div className="field-row">
+        <label>
+          类型
+          <select
+            value={kind}
+            disabled={busy}
+            onChange={(event) => {
+              setKind(event.target.value);
+              change();
+            }}
+          >
+            <option value="word">单词</option>
+            <option value="phrase">短语</option>
+            <option value="sentence">整句</option>
+          </select>
+        </label>
+        <label className="grow">
+          原文
+          <input
+            value={text}
+            disabled={busy}
+            onChange={(event) => {
+              setText(event.target.value);
+              change();
+            }}
+            data-modal-autofocus
+          />
+        </label>
+      </div>
+      <label>
+        语境释义
+        <textarea
+          value={meaning}
+          disabled={busy}
+          rows={2}
+          onChange={(event) => {
+            setMeaning(event.target.value);
+            change();
+          }}
+          placeholder="可以先保存原文，之后再补充"
+        />
+      </label>
+      <label>
+        原句
+        <textarea
+          value={context}
+          readOnly={Boolean(seed.example)}
+          disabled={busy}
+          rows={3}
+          onChange={(event) => {
+            setContext(event.target.value);
+            change();
+          }}
+          placeholder="没有自动上下文时可手动补充"
+        />
+      </label>
+      {seed.example && (
+        <p className="muted">
+          {seed.locationKey?.startsWith("practice:")
+            ? "原句和时间位置来自已导入课程；需要纠正时，请修订课程包后重新导入。"
+            : seed.locationKey?.startsWith("watch-ocr:")
+              ? "原句来自已核对的暂停帧；原声区间由你手动选择，不是字幕自动识别的起止时间。"
+              : features.mobile
+                ? "原句来自所选对白，本次保存会保留来源和时间。"
+                : "原句来自已选对白；需要纠正文字或时间时，可先在预习面板中修改。"}
+        </p>
+      )}
+      {seed.sourceTitle && (
+        <p className="muted">
+          来源：{seed.sourceTitle}。自动语境可在上方补充或修订。
+        </p>
+      )}
+      {features.mobile && (
+        <details className="supplementary-lookup">
+          <summary>按需查询／中文转英文</summary>
+          <MobileQuery
+            text={text}
+            context={context}
+            seed={seed}
+            apply={(value) => {
+              setText(value.text);
+              setKind(value.kind);
+              setMeaning(value.meaning);
+              setContext(value.context);
+              change();
+            }}
+          />
+        </details>
+      )}
+      {!seed.example && text.trim() && <SystemSpeech text={text} />}
+      <button
+        className="secondary"
+        onClick={explain}
+        disabled={busy || !text.trim()}
+      >
+        {features.mobile ? "离线查词" : "本地解释"}
+      </button>
+      {explanation && (
+        <div className="suggestion">
+          <strong>{explanation.meaning}</strong>
+          <p>{explanation.translation}</p>
+          <p className="muted">{explanation.notes}</p>
+          <button
+            className="text-button"
+            onClick={() => {
+              setMeaning(
+                kind === "sentence"
+                  ? explanation.translation
+                  : explanation.meaning,
+              );
+              change();
+            }}
+            disabled={busy}
+          >
+            采用这条释义
+          </button>
+        </div>
+      )}
+      {!features.mobile && (
+        <details className="supplementary-lookup">
+          <summary>联网查询</summary>
+          <OnlineLookup
+            key={text}
+            text={text}
+            onMeaning={(value) => {
+              setMeaning(value);
+              change();
+            }}
+          />
+        </details>
+      )}
+      {seed.example && (
+        <label className="check-label">
+          <input
+            type="checkbox"
+            checked={saveAudio}
+            disabled={busy}
+            onChange={(event) => setSaveAudio(event.target.checked)}
+          />
+          保存对应原声，之后复习时使用
+        </label>
+      )}
+      {prepared && (
+        <div className="merge-choice">
+          <h3>保存到哪里</h3>
           <label className="check-label">
             <input
-              type="checkbox"
-              checked={saveAudio}
+              type="radio"
+              checked={target === "create"}
+              onChange={() => setTarget("create")}
               disabled={busy}
-              onChange={(event) => setSaveAudio(event.target.checked)}
             />
-            保存对应原声，之后复习时使用
+            新建词条
           </label>
-        )}
-        {prepared && (
-          <div className="merge-choice">
-            <h3>保存到哪里</h3>
-            <label className="check-label">
+          {prepared.matches.map((entry) => (
+            <label className="check-label" key={entry.id}>
               <input
                 type="radio"
-                checked={target === "create"}
-                onChange={() => setTarget("create")}
+                checked={target === entry.id}
+                onChange={() => setTarget(entry.id)}
                 disabled={busy}
               />
-              新建词条
+              <span>
+                合并到 <strong>{entry.text}</strong> ·{" "}
+                {entry.meanings.map((value) => value.text).join("；") ||
+                  "暂无释义"}
+                <small>
+                  保留已有 {entry.examples.length}{" "}
+                  条例句和学习历史，追加本次资料
+                </small>
+              </span>
             </label>
-            {prepared.matches.map((entry) => (
-              <label className="check-label" key={entry.id}>
-                <input
-                  type="radio"
-                  checked={target === entry.id}
-                  onChange={() => setTarget(entry.id)}
-                  disabled={busy}
-                />
-                <span>
-                  合并到 <strong>{entry.text}</strong> ·{" "}
-                  {entry.meanings.map((value) => value.text).join("；") ||
-                    "暂无释义"}
-                  <small>
-                    保留已有 {entry.examples.length}{" "}
-                    条例句和学习历史，追加本次资料
-                  </small>
-                </span>
-              </label>
-            ))}
-          </div>
-        )}
-        {busy && (
-          <div className="inline-status">
-            {task?.message ?? "正在处理…"}
-            {task && (
-              <button className="text-button" onClick={cancelTask}>
-                取消本次任务
-              </button>
-            )}
-          </div>
-        )}
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        {alreadyKnown && (
-          <p className="muted">
-            已标记我已掌握；再次确认收录会恢复展示，保存本次语境并提高复习优先级。
-          </p>
-        )}
-        <footer>
-          {features.knownTargetPreferences && (
-            <button
-              className="secondary"
-              onClick={markKnown}
-              disabled={busy || !text.trim()}
-            >
-              我已掌握，以后跳过
+          ))}
+        </div>
+      )}
+      {busy && (
+        <div className="inline-status">
+          {task?.message ?? "正在处理…"}
+          {task && (
+            <button className="text-button" onClick={cancelTask}>
+              取消本次任务
             </button>
           )}
-          <button className="secondary" onClick={onClose} disabled={busy}>
-            暂不收录
+        </div>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {alreadyKnown && (
+        <p className="muted">
+          已标记我已掌握；再次确认收录会恢复展示，保存本次语境并提高复习优先级。
+        </p>
+      )}
+      <footer>
+        {features.knownTargetPreferences && (
+          <button
+            className="secondary"
+            onClick={markKnown}
+            disabled={busy || !text.trim()}
+          >
+            我已掌握，以后跳过
           </button>
-          {prepared ? (
-            <>
-              <button className="secondary" disabled={busy} onClick={prepare}>
-                重新检查匹配
-              </button>
-              <button className="primary" disabled={busy} onClick={commit}>
-                确认{target === "create" ? "收录" : "合并"}
-              </button>
-            </>
-          ) : (
-            <button
-              className="primary"
-              disabled={busy || !text.trim()}
-              onClick={prepare}
-            >
-              检查已有词条
+        )}
+        <button className="secondary" onClick={onClose} disabled={busy}>
+          暂不收录
+        </button>
+        {prepared ? (
+          <>
+            <button className="secondary" disabled={busy} onClick={prepare}>
+              重新检查匹配
             </button>
-          )}
-        </footer>
-      </section>
-    </div>
+            <button className="primary" disabled={busy} onClick={commit}>
+              确认{target === "create" ? "收录" : "合并"}
+            </button>
+          </>
+        ) : (
+          <button
+            className="primary"
+            disabled={busy || !text.trim()}
+            onClick={prepare}
+          >
+            检查已有词条
+          </button>
+        )}
+      </footer>
+    </Modal>
   );
 }

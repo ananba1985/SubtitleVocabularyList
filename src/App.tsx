@@ -11,10 +11,11 @@ import type {
   SystemVoice,
 } from "./types";
 import { CollectionModal } from "./components/CollectionModal";
-import { LibraryView } from "./components/LibraryView";
+import { LibraryView, type LibraryPosition } from "./components/LibraryView";
 import { EpisodesView, type EpisodePanel } from "./components/EpisodesView";
 import { ReviewView } from "./components/ReviewView";
 import { AssessmentView } from "./components/AssessmentView";
+import type { AssessmentPreparationContext } from "./components/AssessmentBankManager";
 import { SyncView } from "./components/SyncView";
 import { TasksView } from "./components/TasksView";
 import { KnownTargetsManager } from "./components/KnownTargetsManager";
@@ -25,6 +26,7 @@ import { StartupSettings } from "./components/StartupSettings";
 import { WatchView } from "./components/WatchView";
 import { SubtitleServiceSettings } from "./components/OnlineSubtitlePanel";
 import { applyTaskUpdate, type TaskUpdate } from "./taskUpdates";
+import { initialEpisodePosition } from "./episodes/useEpisodePreview";
 
 import {
   WorkspaceNavigation,
@@ -37,6 +39,33 @@ export default function App() {
     [info, setInfo] = useState<AppInfo | null>(null),
     [tasks, setTasks] = useState<TaskSnapshot[]>([]),
     [settings, setSettings] = useState<Settings | null>(null);
+  const [settingsEdits, setSettingsEdits] = useState<Partial<Settings>>({});
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const settingsSaveInFlight = useRef(false);
+  const settingsDraft = settings && { ...settings, ...settingsEdits };
+  const settingsDirty = Object.keys(settingsEdits).length > 0;
+  const editSettings = (fields: Partial<Settings>) => {
+    if (!settings || settingsSaveInFlight.current) return;
+    setSettingsEdits((current) => {
+      const next = { ...current, ...fields };
+      for (const key of Object.keys(fields) as (keyof Settings)[]) {
+        if (next[key] === settings[key]) delete next[key];
+      }
+      return next;
+    });
+  };
+  const persistSettings = async (write: () => Promise<Settings>) => {
+    if (settingsSaveInFlight.current) return false;
+    settingsSaveInFlight.current = true;
+    setSettingsSaving(true);
+    try {
+      setSettings(await write());
+      return true;
+    } finally {
+      settingsSaveInFlight.current = false;
+      setSettingsSaving(false);
+    }
+  };
   const [collection, dispatchCollection] = useReducer(collectionQueue, {
     current: null,
     pending: [],
@@ -58,6 +87,15 @@ export default function App() {
   );
   const [episodePanel, setEpisodePanel] = useState<EpisodePanel>(null);
   const [practicePanel, setPracticePanel] = useState<PracticePanel>(null);
+  const libraryPosition = useRef<LibraryPosition>({
+    search: "",
+    offset: 0,
+    top: 0,
+    anchorId: null,
+  });
+  const episodePosition = useRef(initialEpisodePosition);
+  const [assessmentPreparation, setAssessmentPreparation] =
+    useState<AssessmentPreparationContext | null>(null);
   const taskBuffer = useRef<Map<string, TaskUpdate> | null>(null);
   const startupReported = useRef(false);
   useEffect(() => {
@@ -382,6 +420,7 @@ export default function App() {
             refreshKey={refreshKey}
             collect={setSeed}
             report={report}
+            position={libraryPosition}
             actions={
               <>
                 <button className="with-icon" onClick={() => call("capture_ocr").catch(report)}>
@@ -402,7 +441,10 @@ export default function App() {
         {tab === "watch" && (
           <WatchView
             settings={settings}
-            onSettings={setSettings}
+            settingsSaving={settingsSaving}
+            savePreferences={(fields) =>
+              persistSettings(() => call("watch_settings_update", fields))
+            }
             collect={setSeed}
             collectionOpen={!!seed}
             onFullscreenChange={setWatchFullscreen}
@@ -417,6 +459,7 @@ export default function App() {
             notify={setNotice}
             panel={episodePanel}
             onPanelChange={setEpisodePanel}
+            position={episodePosition}
           />
         )}
         {(tab === "reviews" || tab === "leech") && (
@@ -424,13 +467,18 @@ export default function App() {
             key={tab}
             special={tab === "leech"}
             refreshKey={refreshKey}
+            onCollect={() => setSeed({ text: "", kind: "word", context: "" })}
           />
         )}
         {tab === "assessment" && (
           <AssessmentView
             dataDirectory={info?.dataDirectory ?? ""}
             tasks={tasks}
-            showTasks={() => setTab("tasks")}
+            preparation={assessmentPreparation}
+            showTasks={(context) => {
+              setAssessmentPreparation(context);
+              setTab("tasks");
+            }}
           />
         )}
         {tab === "practice" && info && (
@@ -460,6 +508,14 @@ export default function App() {
             tasks={tasks}
             refreshKey={refreshKey}
             sourceCount={info?.sourceCount ?? 0}
+            openEpisode={(sourceId) => {
+              episodePosition.current = { ...initialEpisodePosition, sourceId };
+              setEpisodePanel(null);
+              setTab("episodes");
+            }}
+            returnToPreparation={
+              assessmentPreparation ? () => setTab("assessment") : undefined
+            }
             cancel={(id) =>
               call("task_cancel", { taskId: id }).then(refresh).catch(report)
             }
@@ -470,254 +526,262 @@ export default function App() {
             正在读取设置…
           </p>
         )}
-        {tab === "settings" && settings && (
+        {tab === "settings" && settingsDraft && (
           <section className="settings-panel">
-            <details className="settings-group" open>
-              <summary>启动与关闭</summary>
-              <StartupSettings />
-              <label>
-                点击关闭按钮时
-                <select
-                  value={settings.closeToTray ? "tray" : "exit"}
-                  onChange={(event) =>
-                    setSettings({
-                      ...settings,
-                      closeToTray: event.target.value === "tray",
-                    })
-                  }
-                >
-                  <option value="exit">完全退出程序</option>
-                  <option value="tray">常驻托盘，保留取词快捷键</option>
-                </select>
-              </label>
-              <p className="muted">
-                保存设置后生效。完全退出会停止后台任务并释放快捷键；托盘菜单始终可以完全退出。
-              </p>
-            </details>
-            <details className="settings-group">
-              <summary>取词、输入与系统语音</summary>
-              <p className="muted">
-                在原应用选择文字后按快捷键，本次文字将在收录窗口中确认。选择常驻托盘时，关闭主窗口后快捷键仍可使用。
-              </p>
-              <label>
-                划词快捷键
-                <input
-                  value={settings.selectionShortcut}
-                  onChange={(event) =>
-                    setSettings({
-                      ...settings,
-                      selectionShortcut: event.target.value,
-                    })
-                  }
-                />
-              </label>
-              <p className={native?.error ? "error" : "muted"}>
-                {native?.error ??
-                  (native?.selectionRegistered
-                    ? "划词快捷键已注册"
-                    : "划词快捷键未启用")}
-                。留空可禁用快捷键。
-              </p>
-              <label>
-                截图快捷键
-                <input
-                  value={settings.ocrShortcut}
-                  onChange={(event) =>
-                    setSettings({
-                      ...settings,
-                      ocrShortcut: event.target.value,
-                    })
-                  }
-                />
-              </label>
-              <p className="muted">
-                {native?.ocrRegistered
-                  ? "截图快捷键已注册"
-                  : "截图快捷键未启用"}
-                。识别在本机执行；拖选区域后进入收录确认。
-              </p>
-              <label>
-                输入翻译 / 收录快捷键
-                <input
-                  value={settings.inputShortcut}
-                  onChange={(event) =>
-                    setSettings({
-                      ...settings,
-                      inputShortcut: event.target.value,
-                    })
-                  }
-                />
-              </label>
-              <p className="muted">
-                {native?.inputRegistered
-                  ? "输入快捷键已注册"
-                  : "输入快捷键未启用"}
-                。打开输入窗口后，可查询释义、朗读并按需收录；留空可禁用。
-              </p>
-              <ReplacementSettings
-                settings={settings}
-                native={native}
-                onChange={setSettings}
-              />
-              <button
-                className="secondary"
-                onClick={() =>
-                  setSettings({
-                    ...settings,
-                    selectionShortcut: "Alt+C",
-                    ocrShortcut: "Alt+E",
-                    inputShortcut: "Alt+D",
-                  })
-                }
-              >
-                使用 Pot 快捷键
-              </button>
-              <p className="muted">
-                划词 Alt+C、截图 Alt+E、输入 Alt+D。采用后点“保存设置”；
-                切换前先退出 Pot，释放相同快捷键。
-              </p>
-              <label>
-                Windows 英语声音
-                <select
-                  value={settings.systemVoice}
-                  onChange={(event) =>
-                    setSettings({
-                      ...settings,
-                      systemVoice: event.target.value,
-                    })
-                  }
-                >
-                  <option value="">使用可用的本地英语声音</option>
-                  {voices.map((voice) => (
-                    <option key={voice.id} value={voice.id}>
-                      {voice.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {!voices.length && (
+            <fieldset className="settings-fields" disabled={settingsSaving}>
+              <details className="settings-group" open>
+                <summary>启动与关闭</summary>
+                <StartupSettings />
+                <label>
+                  点击关闭按钮时
+                  <select
+                    value={settingsDraft.closeToTray ? "tray" : "exit"}
+                    onChange={(event) =>
+                      editSettings({
+                        closeToTray: event.target.value === "tray",
+                      })
+                    }
+                  >
+                    <option value="exit">完全退出程序</option>
+                    <option value="tray">常驻托盘，保留取词快捷键</option>
+                  </select>
+                </label>
                 <p className="muted">
-                  未发现可用的系统英语声音。已有原声仍可播放。
+                  保存设置后生效。完全退出会停止后台任务并释放快捷键；托盘菜单始终可以完全退出。
                 </p>
-              )}
-            </details>
-            <details className="settings-group">
-              <summary>本地模型</summary>
-              <p className="muted">
-                解释通过本机服务执行；服务不可用时仍可收录原文和浏览已有资料。
-              </p>
-              <label>
-                服务地址
-                <input
-                  value={settings.modelUrl}
-                  onChange={(event) =>
-                    setSettings({ ...settings, modelUrl: event.target.value })
-                  }
+              </details>
+              <details className="settings-group">
+                <summary>取词、输入与系统语音</summary>
+                <p className="muted">
+                  在原应用选择文字后按快捷键，本次文字将在收录窗口中确认。选择常驻托盘时，关闭主窗口后快捷键仍可使用。
+                </p>
+                <label>
+                  划词快捷键
+                  <input
+                    value={settingsDraft.selectionShortcut}
+                    onChange={(event) =>
+                      editSettings({
+                        selectionShortcut: event.target.value,
+                      })
+                    }
+                  />
+                </label>
+                <p className={native?.error ? "error" : "muted"}>
+                  {native?.error ??
+                    (native?.selectionRegistered
+                      ? "划词快捷键已注册"
+                      : "划词快捷键未启用")}
+                  。留空可禁用快捷键。
+                </p>
+                <label>
+                  截图快捷键
+                  <input
+                    value={settingsDraft.ocrShortcut}
+                    onChange={(event) =>
+                      editSettings({
+                        ocrShortcut: event.target.value,
+                      })
+                    }
+                  />
+                </label>
+                <p className="muted">
+                  {native?.ocrRegistered
+                    ? "截图快捷键已注册"
+                    : "截图快捷键未启用"}
+                  。识别在本机执行；拖选区域后进入收录确认。
+                </p>
+                <label>
+                  输入翻译 / 收录快捷键
+                  <input
+                    value={settingsDraft.inputShortcut}
+                    onChange={(event) =>
+                      editSettings({
+                        inputShortcut: event.target.value,
+                      })
+                    }
+                  />
+                </label>
+                <p className="muted">
+                  {native?.inputRegistered
+                    ? "输入快捷键已注册"
+                    : "输入快捷键未启用"}
+                  。打开输入窗口后，可查询释义、朗读并按需收录；留空可禁用。
+                </p>
+                <ReplacementSettings
+                  settings={settingsDraft}
+                  native={native}
+                  onChange={editSettings}
                 />
-              </label>
-              <label>
-                模型标识
-                <input
-                  value={settings.modelName}
-                  onChange={(event) =>
-                    setSettings({ ...settings, modelName: event.target.value })
-                  }
-                />
-              </label>
-              <label>
-                模型并发请求数
-                <input
-                  type="number"
-                  min={1}
-                  max={16}
-                  step={1}
-                  value={settings.modelConcurrency}
-                  onChange={(event) =>
-                    setSettings({
-                      ...settings,
-                      modelConcurrency: Number(event.target.value),
+                <button
+                  className="secondary"
+                  onClick={() =>
+                    editSettings({
+                      selectionShortcut: "Alt+C",
+                      ocrShortcut: "Alt+E",
+                      inputShortcut: "Alt+D",
                     })
                   }
-                />
-              </label>
-              <p className="muted">
-                1 表示串行，最多可设为
-                16。保存后应用新上限，已开始的请求会继续完成；实际速度取决于模型服务的并行能力。
-              </p>
-              <label>
-                每次请求最多词条或句子数
-                <input
-                  type="number"
-                  min={1}
-                  max={64}
-                  step={1}
-                  value={settings.modelBatchSize}
-                  onChange={(event) =>
-                    setSettings({
-                      ...settings,
-                      modelBatchSize: Number(event.target.value),
-                    })
-                  }
-                />
-              </label>
-              <p className="muted">
-                默认 8，可设为
-                1～64。只合并同一句对白中的待解释词，不足时按实际数量请求； 1
-                表示逐词处理。保存后调整待执行请求，正在执行的请求继续完成。
-              </p>
-            </details>
-            <details className="settings-group">
-              <summary>网络与在线字幕</summary>
-              <label className="check-label">
-                <input
-                  type="checkbox"
-                  checked={settings.offlineMode}
-                  onChange={(event) =>
-                    setSettings({
-                      ...settings,
-                      offlineMode: event.target.checked,
-                    })
-                  }
-                />
-                手动离线，禁止外网请求；本机模型仍可使用
-              </label>
-              <p className="muted">
-                默认允许在线查询和同步，由你主动发起。联网失败时继续使用本地词库、原声和测验，可随时重试；重试成功后恢复在线状态。
-              </p>
-              <label>
-                英语练习站点地址
-                <input
-                  value={settings.siteUrl}
-                  onChange={(event) =>
-                    setSettings({ ...settings, siteUrl: event.target.value })
-                  }
-                />
-              </label>
-              <SubtitleServiceSettings />
-            </details>
-            <details className="settings-group">
-              <summary>数据位置</summary>
-              <p className="directory">{info?.dataDirectory}</p>
-              <p className="muted">原声独立保存在资料目录中。</p>
-            </details>
-            <KnownTargetsManager
-              refreshKey={refreshKey}
-              onChanged={() => setRefreshKey((value) => value + 1)}
-            />
+                >
+                  使用 Pot 快捷键
+                </button>
+                <p className="muted">
+                  划词 Alt+C、截图 Alt+E、输入 Alt+D。采用后点“保存设置”；
+                  切换前先退出 Pot，释放相同快捷键。
+                </p>
+                <label>
+                  Windows 英语声音
+                  <select
+                    value={settingsDraft.systemVoice}
+                    onChange={(event) =>
+                      editSettings({
+                        systemVoice: event.target.value,
+                      })
+                    }
+                  >
+                    <option value="">使用可用的本地英语声音</option>
+                    {voices.map((voice) => (
+                      <option key={voice.id} value={voice.id}>
+                        {voice.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {!voices.length && (
+                  <p className="muted">
+                    未发现可用的系统英语声音。已有原声仍可播放。
+                  </p>
+                )}
+              </details>
+              <details className="settings-group">
+                <summary>本地模型</summary>
+                <p className="muted">
+                  解释通过本机服务执行；服务不可用时仍可收录原文和浏览已有资料。
+                </p>
+                <label>
+                  服务地址
+                  <input
+                    value={settingsDraft.modelUrl}
+                    onChange={(event) =>
+                      editSettings({ modelUrl: event.target.value })
+                    }
+                  />
+                </label>
+                <label>
+                  模型标识
+                  <input
+                    value={settingsDraft.modelName}
+                    onChange={(event) =>
+                      editSettings({ modelName: event.target.value })
+                    }
+                  />
+                </label>
+                <label>
+                  模型并发请求数
+                  <input
+                    type="number"
+                    min={1}
+                    max={16}
+                    step={1}
+                    value={settingsDraft.modelConcurrency}
+                    onChange={(event) =>
+                      editSettings({
+                        modelConcurrency: Number(event.target.value),
+                      })
+                    }
+                  />
+                </label>
+                <p className="muted">
+                  1 表示串行，最多可设为
+                  16。保存后应用新上限，已开始的请求会继续完成；实际速度取决于模型服务的并行能力。
+                </p>
+                <label>
+                  每次请求最多词条或句子数
+                  <input
+                    type="number"
+                    min={1}
+                    max={64}
+                    step={1}
+                    value={settingsDraft.modelBatchSize}
+                    onChange={(event) =>
+                      editSettings({
+                        modelBatchSize: Number(event.target.value),
+                      })
+                    }
+                  />
+                </label>
+                <p className="muted">
+                  默认 8，可设为
+                  1～64。只合并同一句对白中的待解释词，不足时按实际数量请求； 1
+                  表示逐词处理。保存后调整待执行请求，正在执行的请求继续完成。
+                </p>
+              </details>
+              <details className="settings-group">
+                <summary>网络与在线字幕</summary>
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={settingsDraft.offlineMode}
+                    onChange={(event) =>
+                      editSettings({
+                        offlineMode: event.target.checked,
+                      })
+                    }
+                  />
+                  手动离线，禁止外网请求；本机模型仍可使用
+                </label>
+                <p className="muted">
+                  默认允许在线查询和同步，由你主动发起。联网失败时继续使用本地词库、原声和测验，可随时重试；重试成功后恢复在线状态。
+                </p>
+                <label>
+                  英语练习站点地址
+                  <input
+                    value={settingsDraft.siteUrl}
+                    onChange={(event) =>
+                      editSettings({ siteUrl: event.target.value })
+                    }
+                  />
+                </label>
+                <SubtitleServiceSettings />
+              </details>
+              <details className="settings-group">
+                <summary>数据位置</summary>
+                <p className="directory">{info?.dataDirectory}</p>
+                <p className="muted">原声独立保存在资料目录中。</p>
+              </details>
+              <KnownTargetsManager
+                refreshKey={refreshKey}
+                onChanged={() => setRefreshKey((value) => value + 1)}
+              />
+            </fieldset>
             <div className="settings-save">
+              <p className="muted" role="status">
+                {settingsDirty
+                  ? "有未保存的设置。保存后生效。"
+                  : "设置已应用。"}
+              </p>
+              <button
+                disabled={!settingsDirty || settingsSaving}
+                onClick={() => setSettingsEdits({})}
+              >
+                放弃修改
+              </button>
               <button
                 className="primary"
+                disabled={!settingsDirty || settingsSaving}
                 onClick={() =>
-                  call("settings_update", { settings })
-                    .then((value) => {
-                      setSettings(value);
+                  persistSettings(() =>
+                    call("settings_update", { settings: settingsDraft }),
+                  )
+                    .then((saved) => {
+                      if (!saved) return;
+                      setSettingsEdits({});
                       setNotice("本地设置已保存。");
                       call("native_status").then(setNative).catch(report);
                     })
                     .catch(report)
                 }
               >
-                保存设置
+                {settingsSaving ? "正在保存…" : "保存设置"}
               </button>
             </div>
           </section>

@@ -1,13 +1,16 @@
 import { UiIcon } from "./UiIcon";
+import { useLayoutEffect, useRef } from "react";
 import type { PlayerSnapshot } from "../generated/ipc";
 
 export function WatchPlaylist({
   state,
+  studying,
   busy,
   change,
   add,
 }: {
   state: PlayerSnapshot;
+  studying: boolean;
   busy: boolean;
   change: (
     action: string,
@@ -17,8 +20,12 @@ export function WatchPlaylist({
   add: (directory: boolean) => Promise<void>;
 }) {
   const items = state.playback.playlist;
+  const details = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    if (studying && details.current) details.current.open = false;
+  }, [studying]);
   return (
-    <details className="watch-playlist">
+    <details className="watch-playlist" ref={details}>
       <summary>
         播放列表（{items.length}）{state.title ? ` · ${state.title}` : ""}
       </summary>

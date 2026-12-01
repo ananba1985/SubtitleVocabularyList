@@ -125,7 +125,8 @@ impl Store {
             [id],
             |r| r.get(0),
         )?;
-        Ok(self.cached_source(&fingerprint)?.is_some() && self.subtitle_bundle(id)?.is_some())
+        // Older imports already have usable examples and audio without a separate subtitle bundle.
+        Ok(self.cached_source(&fingerprint)?.is_some())
     }
 
     pub fn watch_media(

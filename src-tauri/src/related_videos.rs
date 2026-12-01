@@ -102,6 +102,11 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        corpus::file_hash,
+        media::{ImportedMedia, Segment},
+    };
+
     #[test]
     fn discovers_sibling_episodes_without_importing() {
         let root = tempfile::tempdir().unwrap();
@@ -139,5 +144,63 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))
             .unwrap();
         assert_eq!(tasks, 0);
+    }
+
+    #[test]
+    fn reuses_legacy_episode_imports() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path().join("Data")).unwrap();
+        let current = root.path().join("Synthetic Series S01E01.mkv");
+        let sibling = root.path().join("Synthetic Series S01E02.mkv");
+        let new_episode = root.path().join("Synthetic Series S01E03.mkv");
+        let audio = store.root().join("jobs/legacy-audio.m4a");
+        let corpus = store.root().join("jobs/legacy-corpus.json");
+        std::fs::write(&audio, b"synthetic original audio").unwrap();
+        for (index, path) in [&current, &sibling, &new_episode].into_iter().enumerate() {
+            let title = path.file_stem().unwrap().to_string_lossy().into_owned();
+            std::fs::write(path, title.as_bytes()).unwrap();
+            let path = dunce::canonicalize(path).unwrap();
+            if index == 2 {
+                let related = store
+                    .related_videos(current.to_str().unwrap())
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(related.total, 3);
+                assert_eq!(related.paths, [path.to_string_lossy().into_owned()]);
+            }
+            let imported = ImportedMedia {
+                title,
+                duration_ms: 1500,
+                audio_path: audio.clone(),
+                audio_stream: 1,
+                subtitle_stream: Some(2),
+                text_source: "pgs_ocr".into(),
+                warnings: vec![],
+                segments: vec![Segment {
+                    location_key: "0-1000".into(),
+                    text: "Keep the original line.".into(),
+                    start_ms: 0,
+                    end_ms: 1000,
+                }],
+            };
+            std::fs::write(&corpus, serde_json::to_vec(&imported).unwrap()).unwrap();
+            let source = store
+                .install_corpus(&path, &file_hash(&path).unwrap(), &imported, &corpus)
+                .unwrap();
+            assert!(store.subtitle_bundle(&source.id).unwrap().is_none());
+            assert!(store.watch_import_ready(Some(&source.id)).unwrap());
+            let media = store.watch_media(path.to_str(), None).unwrap();
+            assert_eq!(media.source_id.as_deref(), Some(source.id.as_str()));
+            assert_eq!(media.examples[0].text, imported.segments[0].text);
+            assert_eq!(media.audio_stream, Some(imported.audio_stream));
+        }
+
+        assert!(
+            store
+                .related_videos(current.to_str().unwrap())
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(store.sources().unwrap().len(), 3);
     }
 }

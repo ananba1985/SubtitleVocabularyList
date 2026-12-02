@@ -85,9 +85,6 @@ impl ImportOptions {
         if matches!(options.subtitle_mode.as_str(), "embedded" | "speech") {
             options.external_subtitle = None;
         }
-        if options.subtitle_mode == "auto" && options.external_subtitle.is_none() {
-            options.external_subtitle = find_external_subtitle(input);
-        }
         if options.subtitle_mode == "external" && options.external_subtitle.is_none() {
             return Err(AppError::new("invalid_input", "请先选择外置字幕。"));
         }
@@ -99,7 +96,7 @@ impl ImportOptions {
             if std::fs::metadata(path).is_ok_and(|m| m.len() > 16 * 1024 * 1024) {
                 return Err(AppError::new(
                     "invalid_input",
-                    "外置字幕超过 16 MiB，请检查文件。",
+                    format!("{}：外置字幕超过 16 MiB，请检查文件。", path.display()),
                 ));
             }
             if !path.is_file()
@@ -112,9 +109,12 @@ impl ImportOptions {
             {
                 return Err(AppError::new(
                     "invalid_input",
-                    "外置字幕不存在或格式不支持，请选择 SRT、VTT、ASS 或 SSA 文件。",
+                    format!("{}：外置字幕不存在或格式不支持，请选择 SRT、VTT、ASS 或 SSA 文件。", path.display()),
                 ));
             }
+        }
+        if options.subtitle_mode == "auto" && options.external_subtitle.is_none() {
+            options.external_subtitle = find_external_subtitle(input);
         }
         Ok(options)
     }
@@ -126,7 +126,10 @@ pub fn find_external_subtitle(input: &Path) -> Option<PathBuf> {
     for language in [".en", ".eng", ""] {
         for extension in ["srt", "vtt", "ass", "ssa"] {
             let path = parent.join(format!("{stem}{language}.{extension}"));
-            if path.is_file() {
+            if std::fs::File::open(&path)
+                .and_then(|file| file.metadata())
+                .is_ok_and(|m| m.is_file() && m.len() <= 16 * 1024 * 1024)
+            {
                 return Some(path);
             }
         }
@@ -355,7 +358,14 @@ pub fn import_media_with_options(
     cancelled: &AtomicBool,
     progress: &dyn Fn(&str, usize, usize),
 ) -> Result<ImportedMedia, AppError> {
-    let options = options.resolve(input)?;
+    let resolved = options.resolve(input)?;
+    import_resolved_media(tools, input, directory, &resolved, cancelled, progress)
+}
+
+pub(crate) fn import_resolved_media(
+    tools: &MediaTools, input: &Path, directory: &Path, options: &ImportOptions,
+    cancelled: &AtomicBool, progress: &dyn Fn(&str, usize, usize),
+) -> Result<ImportedMedia, AppError> {
     std::fs::create_dir_all(directory)?;
     progress("probe", 0, 1);
     let probe = probe(tools, input, cancelled)?;

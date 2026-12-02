@@ -531,7 +531,7 @@ pub(crate) fn get_entry_on(connection: &Connection, id: &str) -> Result<Entry, A
           CASE WHEN kind='sentence' THEN
             (SELECT COUNT(DISTINCT e.source_id||':'||CASE WHEN instr(e.location_key,':quote:')>0 THEN substr(e.location_key,1,instr(e.location_key,':quote:')-1) ELSE e.location_key END) FROM entry_examples ee JOIN examples e ON e.id=ee.example_id WHERE ee.entry_id=entries.id AND e.source_id IS NOT NULL)
           ELSE
-            (SELECT COUNT(*) FROM occurrences o WHERE o.entry_id=entries.id OR (o.candidate_key=entries.match_key AND o.source_id IN (SELECT e.source_id FROM entry_examples ee JOIN examples e ON e.id=ee.example_id WHERE ee.entry_id=entries.id)))
+            (SELECT COUNT(*) FROM occurrences o JOIN examples active ON active.id=o.example_id AND active.archived=0 WHERE o.entry_id=entries.id OR (o.candidate_key=entries.match_key AND o.source_id IN (SELECT e.source_id FROM entry_examples ee JOIN examples e ON e.id=ee.example_id WHERE ee.entry_id=entries.id)))
             +(SELECT COUNT(DISTINCT e.source_id||':'||CASE WHEN instr(e.location_key,':quote:')>0 THEN substr(e.location_key,1,instr(e.location_key,':quote:')-1) ELSE e.location_key END) FROM entry_examples ee JOIN examples e ON e.id=ee.example_id JOIN sources s ON s.id=e.source_id WHERE ee.entry_id=entries.id AND s.kind IN ('selection','ocr'))
           END FROM entries WHERE id=?",
         [id], |row| Ok(Entry { id: row.get(0)?, kind: row.get(1)?, text: row.get(2)?, match_key: row.get(3)?, revision: row.get(4)?, created_at: row.get(5)?, updated_at: row.get(6)?, collection_count: row.get(7)?, occurrence_count: row.get(8)?, meanings: Vec::new(), examples: Vec::new() }),

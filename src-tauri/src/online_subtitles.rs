@@ -138,6 +138,7 @@ fn write_setting<T: Serialize>(store: &Store, key: &str, value: &T) -> Result<()
     store.connection()?.execute("INSERT INTO settings(key,value_json) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json", params![key,serde_json::to_string(value)?])?;
     Ok(())
 }
+
 pub fn service(store: &Store) -> Result<SubtitleService, AppError> {
     let mut config: SubtitleService = read_setting(store, CONFIG)?;
     if config.english_code.is_empty() {
@@ -458,6 +459,7 @@ pub fn search(
             if let Some(episode) = query.episode {
                 params.push(("episode_number", episode.to_string()));
             }
+            require_online(store)?;
             let response = http
                 .get("https://api.subdl.com/api/v1/subtitles")
                 .query(&params)
@@ -942,7 +944,7 @@ pub fn maybe_search_on_import(
     flag: &AtomicBool,
     progress: &dyn Fn(usize, usize, &str),
 ) -> Result<(), AppError> {
-    if !network_allowed {
+    if !network_allowed || offline_mode(store)? {
         return Ok(());
     }
     let config = service(store)?;
@@ -954,4 +956,63 @@ pub fn maybe_search_on_import(
         return Ok(());
     }
     search(store, source_id, query, flag, progress).map(|_| ())
+}
+
+fn offline_mode(store: &Store) -> Result<bool, AppError> {
+    Ok(read_setting::<crate::application::Settings>(store, "application")?.offline_mode)
+}
+
+fn require_online(store: &Store) -> Result<(), AppError> {
+    if offline_mode(store)? {
+        return Err(AppError::new("offline", "当前已禁止外网字幕请求。"));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, windows, feature = "desktop"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_finishes_locally_after_switching_offline() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let started_online = !offline_mode(&store).unwrap();
+        let source = store
+            .add_source(&vocabulary::SourceInput {
+                kind: "video".into(),
+                title: "Fixture S01E01".into(),
+                fingerprint: "fixture".into(),
+                path_hint: None,
+                duration_ms: Some(1000),
+            })
+            .unwrap();
+        save_service(
+            &store,
+            SubtitleService {
+                enabled: true,
+                search_on_import: true,
+                english_code: "EN".into(),
+                chinese_code: "ZH".into(),
+                ..Default::default()
+            },
+            Some("synthetic-fixture".into()),
+        )
+        .unwrap();
+        write_setting(
+            &store,
+            "application",
+            &serde_json::json!({"offlineMode": true}),
+        )
+        .unwrap();
+        maybe_search_on_import(
+            &store,
+            &source,
+            started_online,
+            &AtomicBool::new(false),
+            &|_, _, _| {},
+        )
+        .unwrap();
+        assert!(cached_search(&store, &source).unwrap().is_none());
+    }
 }

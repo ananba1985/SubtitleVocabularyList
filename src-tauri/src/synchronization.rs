@@ -305,6 +305,24 @@ fn natural(c: &Connection, table: &str, row: &Value) -> Result<Option<String>, A
     )
 }
 
+fn same_quote(a: &Value, b: &Value) -> bool {
+    ["source_id", "text", "start_ms", "end_ms", "revision"]
+        .iter()
+        .all(|field| a[*field] == b[*field])
+}
+
+fn collected_version(row: &mut Value) -> Result<(), AppError> {
+    let location = format!("{}:version:{}", id(row, "location_key"), id(row, "id"));
+    row["identity_key"] = digest(
+        serde_json::to_string(&(row["source_id"].as_str().unwrap_or("manual"), &location))?
+            .as_bytes(),
+    )
+    .into();
+    row["location_key"] = location.into();
+    row["archived"] = 1.into();
+    Ok(())
+}
+
 fn import_on(
     c: &Connection,
     scope: &str,
@@ -355,11 +373,45 @@ fn import_on(
             }
             if source.get("id").is_some() {
                 let remote_id = id(source, "id");
-                let existing = linked(c, scope, table, remote_id)?.or(natural(c, table, &row)?);
+                let mut existing = linked(c, scope, table, remote_id)?;
+                if existing.is_none() && table == "examples" && row["archived"] == 0 {
+                    existing = c.query_row(
+                        "SELECT id FROM examples WHERE source_id=? AND location_key=? AND archived=1
+                         AND text=? AND start_ms IS ? AND end_ms IS ?",
+                        params![sql_value(&row["source_id"]), format!("{}:history:{}", id(&row, "location_key"), row["revision"]),
+                            id(&row, "text"), sql_value(&row["start_ms"]), sql_value(&row["end_ms"])], |r| r.get(0),
+                    ).optional()?;
+                }
+                if existing.is_none() {
+                    existing = natural(c, table, &row)?;
+                    if table == "examples"
+                        && let Some(candidate) = &existing
+                    {
+                        let mut probe = row.clone();
+                        probe["id"] = candidate.clone().into();
+                        if let Some(old) = row_on(c, table, &probe)?
+                            && !same_quote(&old, &row)
+                        {
+                            // A different local revision may occupy this same corpus position.
+                            collected_version(&mut row)?;
+                            existing = natural(c, table, &row)?;
+                        }
+                    }
+                }
                 let local_id = existing.unwrap_or_else(|| remote_id.into());
                 map.insert((table.into(), remote_id.into()), local_id.clone());
                 link(c, scope, table, remote_id, &local_id)?;
                 row["id"] = local_id.into();
+            }
+            // The vocabulary stream carries the quote. The local corpus owns its editable position.
+            if table == "examples"
+                && let Some(old) = row_on(c, table, &row)?
+                && same_quote(&old, &row)
+                && (old["archived"] == 1 || row["archived"] == 1)
+            {
+                for field in ["location_key", "identity_key", "archived"] {
+                    row[field] = old[field].clone();
+                }
             }
             put_row(c, table, &row)?;
             if table == "media_assets" {
@@ -402,6 +454,125 @@ fn map_on(c: &Connection, scope: &str) -> Result<IdMap, AppError> {
             .collect::<Result<_, _>>()?,
     )
 }
+// Versions through 0.27.5 copied a collected quote to a new local ID and rebuilt its
+// occurrences. The acknowledged document identifies the original quote and its token IDs.
+fn recover_legacy_quotes(
+    c: &Connection,
+    scope: &str,
+    local: &str,
+    current: &SyncBundle,
+    base: &SyncBundle,
+    incoming: &mut IdMap,
+) -> Result<bool, AppError> {
+    let mut repaired = false;
+    for original in &base.tables["examples"] {
+        if original["archived"] != 0 {
+            continue;
+        }
+        let row = rewritten("examples", original, incoming)?;
+        let history = format!("{}:history:{}", id(&row, "location_key"), row["revision"]);
+        let Some(archive) = current.tables["examples"].iter().find(|a| {
+            a["archived"] == 1
+                && a["location_key"] == history
+                && a["source_id"] == row["source_id"]
+                && a["text"] == row["text"]
+                && a["start_ms"] == row["start_ms"]
+                && a["end_ms"] == row["end_ms"]
+        }) else {
+            continue;
+        };
+        let archived = id(archive, "id");
+        let remote = id(original, "id");
+        let previous = id(&row, "id");
+        if previous == archived && remote == archived {
+            continue;
+        }
+        if previous != archived {
+            // Restrict rebinding to the old copy-on-edit layout, with both versions present.
+            let active: bool = c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM examples WHERE id=?1 AND source_id=?2 AND (location_key=?3 OR location_key=?3||':history:'||revision) AND revision>?4)",
+                params![previous, id(&row, "source_id"), id(&row, "location_key"), sql_value(&row["revision"])], |r| r.get(0),
+            )?;
+            if !active {
+                continue;
+            }
+            c.execute("INSERT INTO sync_links(account_scope,entity_kind,remote_id,local_id) VALUES (?,'examples',?,?)
+                ON CONFLICT(account_scope,remote_id,entity_kind) DO UPDATE SET local_id=excluded.local_id",
+                params![scope,remote,archived])?;
+            incoming.insert(("examples".into(), remote.into()), archived.into());
+            if !incoming
+                .iter()
+                .any(|((table, _), lid)| table == "examples" && lid == previous)
+            {
+                let fresh = Uuid::new_v4().to_string();
+                link(c, scope, "examples", &fresh, previous)?;
+                incoming.insert(("examples".into(), fresh), previous.into());
+            }
+            repaired = true;
+        }
+        for token in base.tables["occurrences"]
+            .iter()
+            .filter(|r| r["example_id"] == remote)
+        {
+            let mut token_row = rewritten("occurrences", token, incoming)?;
+            if current.tables["occurrences"]
+                .iter()
+                .any(|r| r["id"] == token_row["id"] && r["example_id"] == archived)
+            {
+                continue;
+            }
+            if let Some(existing) = natural(c, "occurrences", &token_row)? {
+                link(c, scope, "occurrences", id(token, "id"), &existing)?;
+                incoming.insert(("occurrences".into(), id(token, "id").into()), existing);
+            } else {
+                if !token_row["entry_id"].is_null() {
+                    token_row["entry_id"] = local.into();
+                }
+                put_row(c, "occurrences", &token_row)?;
+            }
+            repaired = true;
+        }
+        // Keep local replay receipts pointing at the same quote as their confirmed remote event.
+        for action in &base.tables["collection_actions"] {
+            let result: Value = serde_json::from_str(id(action, "result_json"))?;
+            if !result["exampleIds"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|v| v == remote))
+            {
+                continue;
+            }
+            let expected = rewritten("collection_actions", action, incoming)?;
+            if let Some(old) = row_on(c, "collection_actions", &expected)? {
+                let mut receipt: Value = serde_json::from_str(id(&old, "result_json"))?;
+                let fixed: Value = serde_json::from_str(id(&expected, "result_json"))?;
+                if let (Some(ids), Some(confirmed)) = (
+                    receipt["exampleIds"].as_array_mut(),
+                    fixed["exampleIds"].as_array(),
+                ) {
+                    let mut changed = false;
+                    for (value, target) in ids.iter_mut().zip(confirmed) {
+                        if target == archived
+                            && value != target
+                            && (value.as_str() == Some(remote) || value.as_str() == Some(previous))
+                        {
+                            *value = target.clone();
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        c.execute(
+                            "UPDATE collection_actions SET result_json=? WHERE operation_id=?",
+                            params![serde_json::to_string(&receipt)?, id(action, "operation_id")],
+                        )?;
+                        repaired = true;
+                    }
+                }
+            }
+        }
+    }
+    Ok(repaired)
+}
+
 fn outbound(
     c: &Connection,
     scope: &str,
@@ -409,8 +580,16 @@ fn outbound(
     local: &str,
     base: Option<&SyncBundle>,
 ) -> Result<SyncBundle, AppError> {
-    let current = sync_data::export_on(c, local)?;
-    let incoming = map_on(c, scope)?;
+    let mut current = sync_data::export_on(c, local)?;
+    let mut incoming = map_on(c, scope)?;
+    if let Some(base) = base
+        && current.tables["examples"]
+            .iter()
+            .any(|row| row["archived"] == 1)
+        && recover_legacy_quotes(c, scope, local, &current, base, &mut incoming)?
+    {
+        current = sync_data::export_on(c, local)?;
+    }
     let mut reverse = IdMap::new();
     // Prefer the identifiers already used in this remote document.
     if let Some(base) = base {
@@ -440,15 +619,16 @@ fn outbound(
         r.get(0)
     })?;
     for (table, rows) in &current.tables {
-        let by_key = rows.iter().map(|row| (sync_merge::key(table, row), row))
+        let by_key = rows
+            .iter()
+            .map(|row| (sync_merge::key(table, row), row))
             .collect::<BTreeMap<_, _>>();
         let mut used = BTreeSet::new();
         let mut output = vec![];
         if let Some(base) = base {
             for original in &base.tables[table] {
                 let local_row = rewritten(table, original, &incoming)?;
-                if let Some(&current_row) = by_key.get(&sync_merge::key(table, &local_row))
-                {
+                if let Some(&current_row) = by_key.get(&sync_merge::key(table, &local_row)) {
                     used.insert(sync_merge::key(table, current_row));
                     let mut value = rewritten(table, current_row, &reverse)?;
                     // Preserve exact aliases for fields already known in the remote record.
@@ -469,6 +649,14 @@ fn outbound(
                             value[field] = v.clone();
                         }
                     }
+                    if table == "examples"
+                        && same_quote(&local_row, current_row)
+                        && (local_row["archived"] == 1 || current_row["archived"] == 1)
+                    {
+                        for field in ["location_key", "identity_key", "archived"] {
+                            value[field] = original[field].clone();
+                        }
+                    }
                     if matches!(table.as_str(), "collection_actions" | "review_corrections") {
                         value = original.clone();
                     }
@@ -483,7 +671,14 @@ fn outbound(
         }
         for row in rows {
             if !used.contains(&sync_merge::key(table, row)) {
-                output.push(rewritten(table, row, &reverse)?);
+                let mut value = rewritten(table, row, &reverse)?;
+                if table == "examples"
+                    && value["archived"] == 0
+                    && value["revision"].as_i64().unwrap_or(1) > 1
+                {
+                    collected_version(&mut value)?;
+                }
+                output.push(value);
             }
         }
         result.tables.insert(table.clone(), output);
@@ -679,9 +874,12 @@ impl Store {
                     let candidates =
                         self.find_entries(id(&remote.entry, "kind"), id(&remote.entry, "text"))?;
                     let local = if let Some(local_id) = &local_id {
-                        let c = self.connection()?;
-                        let base = document(&c, scope, &remote_id)?.and_then(|d| d.2);
-                        Some(outbound(&c, scope, &remote_id, local_id, base.as_ref())?)
+                        let mut c = self.connection()?;
+                        let tx = c.transaction()?;
+                        let base = document(&tx, scope, &remote_id)?.and_then(|d| d.2);
+                        let bundle = outbound(&tx, scope, &remote_id, local_id, base.as_ref())?;
+                        tx.commit()?;
+                        Some(bundle)
                     } else {
                         local_json.map(|s| serde_json::from_str(&s)).transpose()?
                     };

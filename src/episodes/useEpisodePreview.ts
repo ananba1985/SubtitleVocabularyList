@@ -455,7 +455,7 @@ export function useEpisodePreview({
         endMs: editEnd,
       });
       setExamples((values) =>
-        values.map((value) => (value.id === updated.id ? updated : value)),
+        values.map((value) => (value.id === example.id ? updated : value)),
       );
       setEditing(false);
       setAudioPath("");

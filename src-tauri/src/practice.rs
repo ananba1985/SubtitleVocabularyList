@@ -155,6 +155,37 @@ impl Store {
             &document.kind,
             &document.chapters,
         ))?);
+        // Legacy courses used the transcript alone. Their managed recording name is its SHA-256.
+        let legacy_audio: Option<String> = self
+            .connection()?
+            .query_row(
+                "SELECT audio_path FROM sources WHERE kind='reading' AND fingerprint=?",
+                [&fingerprint],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let recording = document
+            .audio_file
+            .as_ref()
+            .map(|file| crate::corpus::file_hash(&self.root().join(file)))
+            .transpose()?;
+        let fingerprint = match (recording.as_deref(), legacy_audio.as_deref()) {
+            (None, None) => fingerprint,
+            (Some(hash), Some(old))
+                if std::path::Path::new(old)
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    == Some(hash) =>
+            {
+                fingerprint
+            }
+            _ => vocabulary::digest(&serde_json::to_vec(&(
+                "practice-audio-v1",
+                fingerprint,
+                recording,
+            ))?),
+        };
         let duration_ms = document
             .chapters
             .iter()
@@ -340,13 +371,22 @@ mod tests {
         let resumed = reopened.practice_get().unwrap().unwrap();
         assert_eq!(resumed.progress.copy, "Every small");
         assert_eq!(resumed.progress.speed, 0.85);
-        assert!(reopened.root().join(file).is_file());
+        assert!(reopened.root().join(&file).is_file());
         let entry = reopened.get_entry(&result.entry_id).unwrap();
         assert_eq!(
             entry.examples[0].source_title.as_deref(),
             Some("Practice fixture")
         );
         assert_eq!(entry.examples[0].start_ms, Some(0));
+        let same = reopened.practice_import(resumed.document.clone()).unwrap();
+        assert_eq!(same.document.id, resumed.document.id);
+        assert_eq!(same.progress.copy, "Every small");
+        let new_file = reopened.practice_audio_save(b"second recording").unwrap();
+        let replacement = reopened.practice_import(PracticeDocument {
+            audio_file: Some(new_file), ..resumed.document
+        }).unwrap();
+        assert_ne!(replacement.document.id, same.document.id);
+        assert_ne!(reopened.practice_example(&replacement.document.id, 0, 0).unwrap().id, entry.examples[0].id);
     }
 
     #[test]

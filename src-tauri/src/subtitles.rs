@@ -204,6 +204,41 @@ fn text_codec(codec: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+fn staged_track(directory: &Path, extension: &str) -> Result<tempfile::TempPath, AppError> {
+    Ok(tempfile::Builder::new()
+        .prefix("extract-")
+        .suffix(&format!(".{extension}"))
+        .tempfile_in(directory)?
+        .into_temp_path())
+}
+
+fn publish_track(
+    root: &Path,
+    staged: tempfile::TempPath,
+    mut asset: SubtitleAsset,
+) -> Result<SubtitleAsset, AppError> {
+    let extension = staged.extension().unwrap().to_string_lossy();
+    let path = staged.with_file_name(format!("{}.{}", asset.sha256, extension));
+    match staged.persist_noclobber(&path) {
+        Ok(()) => {}
+        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+            if crate::corpus::file_hash(&path)? != asset.sha256 {
+                return Err(AppError::new(
+                    "invalid_data",
+                    "已保存的字幕轨与内容摘要不一致。",
+                ));
+            }
+        }
+        Err(error) => return Err(error.error.into()),
+    }
+    asset.relative_path = path
+        .strip_prefix(root)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    Ok(asset)
+}
+
 /// Does not install a corpus or collect words. Saves both languages under Data.
 pub fn prepare_local(
     tools: &MediaTools,
@@ -229,6 +264,7 @@ pub fn prepare_local(
         assets: vec![],
         warnings: vec![],
     };
+    let mut staged_assets = Vec::new();
     for (n, track) in tracks.iter().enumerate() {
         cancelled(flag)?;
         progress("subtitles", n, tracks.len());
@@ -240,76 +276,22 @@ pub fn prepare_local(
         .trim()
         .to_owned();
         let lang = language(&title);
-        let Some((extension, codec)) = text_codec(&track.codec_name) else {
-            if matches!(
-                track.codec_name.as_str(),
-                "hdmv_pgs_subtitle" | "dvd_subtitle" | "dvb_subtitle"
-            ) {
-                let extension = if track.codec_name == "hdmv_pgs_subtitle" {
-                    "sup"
-                } else {
-                    "mks"
-                };
-                let path = directory.join(format!("track-{}.{}", track.index, extension));
-                let result = media::run_tool(
-                    &tools.ffmpeg,
-                    &[
-                        "-nostdin".into(),
-                        "-y".into(),
-                        "-v".into(),
-                        "error".into(),
-                        "-i".into(),
-                        input.to_string_lossy().into_owned(),
-                        "-map".into(),
-                        format!("0:{}", track.index),
-                        "-c:s".into(),
-                        "copy".into(),
-                        path.to_string_lossy().into_owned(),
-                    ],
-                    flag,
-                );
-                match result {
-                    Ok(_) => {
-                        let sha256 = crate::corpus::file_hash(&path)?;
-                        bundle.assets.push(SubtitleAsset {
-                            id: vocabulary::digest(
-                                format!("embedded:{}:{sha256}", track.index).as_bytes(),
-                            ),
-                            language: lang.into(),
-                            title: title.clone(),
-                            origin: "embedded".into(),
-                            stream_index: Some(track.index),
-                            format: track.codec_name.clone(),
-                            relative_path: path
-                                .strip_prefix(root)
-                                .unwrap()
-                                .to_string_lossy()
-                                .replace('\\', "/"),
-                            sha256,
-                            cues: vec![],
-                            time_offset_ms: 0,
-                            provenance: None,
-                        });
-                        bundle.warnings.push(format!(
-                            "图片字幕轨 {} 已保留原资产；未取得文字，播放暂停时可 OCR 核对。",
-                            track.index
-                        ));
-                    }
-                    Err(e) if e.code == "cancelled" => return Err(e),
-                    Err(e) => bundle
-                        .warnings
-                        .push(format!("图片字幕轨 {}：{}", track.index, e.message)),
+        let (extension, codec, image_track) = match text_codec(&track.codec_name) {
+            Some((extension, codec)) => (extension, codec, false),
+            None => match track.codec_name.as_str() {
+                "hdmv_pgs_subtitle" => ("sup", "copy", true),
+                "dvd_subtitle" | "dvb_subtitle" => ("mks", "copy", true),
+                _ => {
+                    bundle.warnings.push(format!(
+                        "字幕轨 {}（{}）保留在原视频中，尚未取得可对齐文字。",
+                        track.index, track.codec_name
+                    ));
+                    continue;
                 }
-                continue;
-            }
-            bundle.warnings.push(format!(
-                "字幕轨 {}（{}）保留在原视频中，尚未取得可对齐文字。",
-                track.index, track.codec_name
-            ));
-            continue;
+            },
         };
-        let path = directory.join(format!("track-{}.{}", track.index, extension));
         let result = (|| {
+            let path = staged_track(&directory, extension)?;
             media::run_tool(
                 &tools.ffmpeg,
                 &[
@@ -327,30 +309,68 @@ pub fn prepare_local(
                 ],
                 flag,
             )?;
-            asset(
-                tools,
-                root,
-                &path,
-                lang,
-                &title,
-                "embedded",
-                Some(track.index),
-                &track.codec_name,
-                flag,
-            )
+            let track_asset = if image_track {
+                if std::fs::metadata(&path)?.len() == 0 {
+                    return Err(AppError::new("invalid_data", "未取得图片字幕数据。"));
+                }
+                let sha256 = crate::corpus::file_hash(&path)?;
+                SubtitleAsset {
+                    id: vocabulary::digest(format!("embedded:{}:{sha256}", track.index).as_bytes()),
+                    language: lang.into(),
+                    title,
+                    origin: "embedded".into(),
+                    stream_index: Some(track.index),
+                    format: track.codec_name.clone(),
+                    sha256,
+                    relative_path: String::new(),
+                    cues: vec![],
+                    time_offset_ms: 0,
+                    provenance: None,
+                }
+            } else {
+                asset(
+                    tools,
+                    root,
+                    &path,
+                    lang,
+                    &title,
+                    "embedded",
+                    Some(track.index),
+                    &track.codec_name,
+                    flag,
+                )?
+            };
+            Ok::<_, AppError>((path, track_asset))
         })();
         match result {
-            Ok(a) => bundle.assets.push(a),
-            Err(e) if e.code != "cancelled" => bundle
+            Ok(a) => {
+                staged_assets.push(a);
+                if image_track {
+                    bundle.warnings.push(format!(
+                        "图片字幕轨 {} 已保留原资产；未取得文字，播放暂停时可 OCR 核对。",
+                        track.index
+                    ));
+                }
+            }
+            Err(e) if e.code == "cancelled" => return Err(e),
+            Err(e) => bundle
                 .warnings
                 .push(format!("字幕轨 {}：{}", track.index, e.message)),
-            Err(e) => return Err(e),
         }
     }
     // Restrict siblings to the exact movie stem plus a language suffix.
     if let (Some(parent), Some(stem)) = (input.parent(), input.file_stem()) {
         let stem = stem.to_string_lossy();
-        let mut paths: Vec<PathBuf> = std::fs::read_dir(parent)?
+        let siblings = match std::fs::read_dir(parent) {
+            Ok(entries) => Some(entries),
+            Err(error) => {
+                bundle.warnings.push(format!("无法列出同目录字幕：{error}"));
+                None
+            }
+        };
+        let mut paths: Vec<PathBuf> = siblings
+            .into_iter()
+            .flatten()
             .filter_map(Result::ok)
             .map(|e| e.path())
             .filter(|p| {
@@ -371,60 +391,57 @@ pub fn prepare_local(
                             .is_some_and(|s| s.starts_with('.') && language(s) != "und")
             })
             .collect();
-        if let Some(path) = selected_external {
-            if path.is_file() && !paths.iter().any(|p| p == path) {
-                paths.push(path.to_path_buf());
-            }
+        if let Some(path) = selected_external
+            && !paths.iter().any(|p| p == path)
+        {
+            paths.push(path.to_path_buf());
         }
         paths.sort();
         for path in paths {
             cancelled(flag)?;
-            let name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            if std::fs::metadata(&path)?.len() > 16 * 1024 * 1024 {
-                bundle
-                    .warnings
-                    .push(format!("{name} 超过 16 MiB，未读取。"));
-                continue;
-            }
-            let digest = crate::corpus::file_hash(&path)?;
-            let target = directory.join(format!(
-                "external-{}.{}",
-                &digest[..20],
-                path.extension()
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let result = (|| {
+                if std::fs::metadata(&path)?.len() > 16 * 1024 * 1024 {
+                    return Err(AppError::new("invalid_input", "字幕超过 16 MiB。"));
+                }
+                let extension = path
+                    .extension()
                     .unwrap_or_default()
                     .to_string_lossy()
-                    .to_lowercase()
-            ));
-            if !target.exists() {
-                std::fs::copy(&path, &target)?;
-            }
-            match asset(
-                tools,
-                root,
-                &target,
-                language(&name),
-                &name,
-                "external",
-                None,
-                &path.extension().unwrap_or_default().to_string_lossy(),
-                flag,
-            ) {
-                Ok(a) => bundle.assets.push(a),
-                Err(e) if e.code != "cancelled" => {
-                    bundle.warnings.push(format!("{name}：{}", e.message))
+                    .to_ascii_lowercase();
+                let staged = staged_track(&directory, &extension)?;
+                std::fs::copy(&path, &staged)?;
+                let track_asset = asset(
+                    tools,
+                    root,
+                    &staged,
+                    language(&name),
+                    &name,
+                    "external",
+                    None,
+                    &extension,
+                    flag,
+                )?;
+                Ok::<_, AppError>((staged, track_asset))
+            })();
+            match result {
+                Ok(a) => staged_assets.push(a),
+                Err(e) if e.code == "cancelled" => return Err(e),
+                Err(mut e) if selected_external == Some(path.as_path()) => {
+                    e.message = format!("{name}：{}", e.message);
+                    return Err(e);
                 }
-                Err(e) => return Err(e),
+                Err(e) => bundle.warnings.push(format!("{name}：{}", e.message)),
             }
         }
     }
+    cancelled(flag)?;
     let mut seen = HashSet::new();
-    bundle
-        .assets
-        .retain(|a| seen.insert((a.sha256.clone(), a.language.clone())));
+    for (staged, asset) in staged_assets {
+        if seen.insert((asset.sha256.clone(), asset.language.clone())) {
+            bundle.assets.push(publish_track(root, staged, asset)?);
+        }
+    }
     bundle.selected_chinese_id = bundle
         .assets
         .iter()
@@ -538,8 +555,11 @@ impl Store {
             .map_err(|_| AppError::new("internal_error", "字幕保存状态不可用。"))?;
         let mut bundle = bundle.clone();
         if let Some(old) = self.subtitle_bundle(source_id)? {
-            for asset in old.assets.iter().filter(|a| a.origin == "online") {
-                if !bundle.assets.iter().any(|a| a.id == asset.id) {
+            for asset in &old.assets {
+                let keep = asset.origin == "online" || (asset.origin == "embedded"
+                    && !bundle.assets.iter().any(|new| new.origin == "embedded" && new.stream_index == asset.stream_index)
+                    && crate::corpus::file_hash(&self.root().join(&asset.relative_path)).is_ok_and(|hash| hash == asset.sha256));
+                if keep && !bundle.assets.iter().any(|a| a.id == asset.id) {
                     bundle.assets.push(asset.clone());
                 }
             }
@@ -564,9 +584,9 @@ impl Store {
         );
         let path = self.root().join(&relative);
         std::fs::create_dir_all(path.parent().unwrap())?;
-        let temporary = path.with_extension("json.tmp");
-        std::fs::write(&temporary, serde_json::to_vec(&bundle)?)?;
-        std::fs::rename(temporary, path)?;
+        let mut temporary = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+        serde_json::to_writer(temporary.as_file_mut(), &bundle)?;
+        temporary.persist(&path).map_err(|error| error.error)?;
         self.connection()?.execute("INSERT INTO settings(key,value_json) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",params![format!("subtitles:{source_id}"),serde_json::to_string(&relative)?])?;
         // Fill missing sentence caches, keeping existing translations and all personal records.
         // Legacy cache column names are retained; subtitle:// identifies a subtitle, not an AI.

@@ -23,7 +23,7 @@ pub(crate) fn observed_updates(store: &Store, table: &str) -> usize {
 }
 
 #[derive(Default)]
-struct Server {
+pub(crate) struct Server {
     docs: BTreeMap<String, RemoteDocument>,
     events: Vec<RemoteDocument>,
     receipts: BTreeMap<String, (Push, i64)>,
@@ -301,7 +301,7 @@ fn word(store: &Store, text: &str, meaning: &str, target: Option<&str>) -> Strin
         .unwrap()
         .entry_id
 }
-fn sync(store: &Store, server: &mut Server) -> SyncResult {
+pub(crate) fn sync(store: &Store, server: &mut Server) -> SyncResult {
     store
         .synchronize(
             "fixture-account",
@@ -311,6 +311,78 @@ fn sync(store: &Store, server: &mut Server) -> SyncResult {
         )
         .unwrap()
 }
+#[test]
+fn syncs_collected_quote_from_legacy_correction() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let source = store
+        .add_source(&crate::vocabulary::SourceInput {
+            kind: "video".into(),
+            title: "Fixture".into(),
+            fingerprint: "fixture".into(),
+            path_hint: None,
+            duration_ms: Some(1500),
+        })
+        .unwrap();
+    let receipt = store
+        .collect(&CollectionInput {
+            operation_id: Uuid::new_v4().to_string(),
+            kind: "word".into(),
+            text: "step".into(),
+            meaning: "一步".into(),
+            examples: vec![ExampleInput {
+                text: "One step.".into(),
+                source_id: Some(source.clone()),
+                location_key: "cue:0".into(),
+                start_ms: Some(0),
+                end_ms: Some(1000),
+                ..Default::default()
+            }],
+            target_entry_id: None,
+            expected_revision: None,
+        })
+        .unwrap();
+    let live = &receipt.example_ids[0];
+    let token = Uuid::new_v4().to_string();
+    store.connection().unwrap().execute(
+        "INSERT INTO occurrences(id,source_id,example_id,candidate_key,raw_text,token_start,token_end,kind) VALUES (?,?,?,'step','step',4,8,'word')",
+        rusqlite::params![token, source, live],
+    ).unwrap();
+    let mut server = Server::default();
+    sync(&store, &mut server);
+    let archive = Uuid::new_v4().to_string();
+    {
+        let mut db = store.connection().unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute("INSERT INTO examples(id,source_id,location_key,identity_key,text,start_ms,end_ms,revision,created_at,archived)
+            SELECT ?,source_id,location_key||':history:1',identity_key||':history:1',text,start_ms,end_ms,revision,created_at,1 FROM examples WHERE id=?",
+            rusqlite::params![archive,live]).unwrap();
+        tx.execute(
+            "UPDATE entry_examples SET example_id=? WHERE example_id=?",
+            rusqlite::params![archive, live],
+        )
+        .unwrap();
+        tx.execute("DELETE FROM occurrences WHERE example_id=?", [live])
+            .unwrap();
+        tx.execute(
+            "UPDATE examples SET text='Keep walking.',revision=2 WHERE id=?",
+            [live],
+        )
+        .unwrap();
+        mark_dirty(&tx, &receipt.entry_id).unwrap();
+        tx.commit().unwrap();
+    }
+    assert_eq!(sync(&store, &mut server).pushed, 1);
+    let bundle = &server.docs[&receipt.entry_id].bundle;
+    assert_eq!(bundle.tables["examples"].len(), 1);
+    assert_eq!(bundle.tables["examples"][0]["id"], *live);
+    assert_eq!(bundle.tables["occurrences"][0]["id"], token);
+    assert_eq!(
+        store.get_entry(&receipt.entry_id).unwrap().examples[0].id,
+        archive
+    );
+}
+
 #[test]
 fn bidirectional_full_history_roundtrip_and_replay_do_not_add_collections() {
     let a = tempfile::tempdir().unwrap();

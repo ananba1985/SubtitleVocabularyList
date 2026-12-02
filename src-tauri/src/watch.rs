@@ -348,24 +348,51 @@ impl Store {
         self.bind_watch_context_inner(path,title,context,Some(verified_hash))
     }
 
-    fn bind_watch_context_inner(&self,path:&str,title:&str,context:&WatchContext,verified_hash:Option<&str>) -> Result<WatchContext,AppError> {
-        if !context.source_id.is_empty() && !context.example_id.is_empty() {
-            self.save_watch_clip(context, path)?;
-            return Ok(context.clone());
+    fn bind_watch_context_inner(
+        &self,
+        path: &str,
+        title: &str,
+        context: &WatchContext,
+        verified_hash: Option<&str>,
+    ) -> Result<WatchContext, AppError> {
+        let mut bound = context.clone();
+        if bound.source_id.is_empty() || bound.example_id.is_empty() {
+            self.bind_watch_example(&mut bound, path, title, verified_hash)?;
         }
-        let matches = match verified_hash { Some(hash) => hash == context.media_sha256, None => crate::corpus::file_hash(std::path::Path::new(path))? == context.media_sha256 };
+        self.save_watch_clip(&bound, path)?;
+        if !bound.translation.is_empty() {
+            self.save_sentence_translation(
+                &bound.text,
+                &bound.translation,
+                "subtitle://player",
+                "播放器字幕",
+            )?;
+        }
+        Ok(bound)
+    }
+
+    fn bind_watch_example(
+        &self,
+        bound: &mut WatchContext,
+        path: &str,
+        title: &str,
+        verified_hash: Option<&str>,
+    ) -> Result<(), AppError> {
+        let matches = match verified_hash {
+            Some(hash) => hash == bound.media_sha256,
+            None => crate::corpus::file_hash(std::path::Path::new(path))? == bound.media_sha256,
+        };
         if !matches {
             return Err(AppError::new(
                 "conflict",
                 "视频内容已变化，请重新打开后收录。",
             ));
         }
-        let mut bound = context.clone();
         if bound.source_id.is_empty() {
             bound.source_id = self.add_source(&vocabulary::SourceInput {
                 kind: "video".into(),
                 title: title.into(),
-                fingerprint: context.media_sha256.clone(),
+                fingerprint: bound.media_sha256.clone(),
                 path_hint: Some(path.into()),
                 duration_ms: None,
             })?;
@@ -374,28 +401,18 @@ impl Store {
         bound.example_id = vocabulary::insert_example(
             &db,
             &vocabulary::ExampleInput {
-                text: context.text.clone(),
+                text: bound.text.clone(),
                 source_id: Some(bound.source_id.clone()),
-                location_key: context.location_key.clone(),
-                start_ms: context.precise_timing.then_some(context.start_ms),
-                end_ms: context.precise_timing.then_some(context.end_ms),
+                location_key: bound.location_key.clone(),
+                start_ms: bound.precise_timing.then_some(bound.start_ms),
+                end_ms: bound.precise_timing.then_some(bound.end_ms),
                 ..Default::default()
             },
             chrono::Utc::now().timestamp_millis(),
         )?;
         db.execute("UPDATE sources SET audio_path=COALESCE(audio_path,?),text_source=COALESCE(text_source,?) WHERE id=?",
-            rusqlite::params![path,context.text_source,bound.source_id])?;
-        drop(db);
-        self.save_watch_clip(&bound, path)?;
-        if !context.translation.is_empty() {
-            self.save_sentence_translation(
-                &context.text,
-                &context.translation,
-                "subtitle://player",
-                "播放器字幕",
-            )?;
-        }
-        Ok(bound)
+            rusqlite::params![path,bound.text_source,bound.source_id])?;
+        Ok(())
     }
 
     fn save_watch_clip(&self, context: &WatchContext, path: &str) -> Result<(), AppError> {

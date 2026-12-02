@@ -1,6 +1,6 @@
 //! Account-scoped prepared text. This is separate from collected learning facts.
 use crate::{error::AppError, explanations::Explanation, store::Store, vocabulary};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -256,29 +256,60 @@ impl Store {
             .ok_or_else(|| AppError::new("resource_missing", "本机尚未导入此剧集的英文资料。"))?;
         let data: crate::media::ImportedMedia =
             serde_json::from_reader(std::fs::File::open(corpus)?)?;
+        let locations = serde_json::to_string(
+            &data
+                .segments
+                .iter()
+                .map(|segment| &segment.location_key)
+                .collect::<Vec<_>>(),
+        )?;
         let mut cues = Vec::new();
-        for segment in data.segments {
-            if let Some(text) = crate::subtitles::english_text(&segment.text) {
+        let mut prepared_at = imported.unwrap_or(0);
+        {
+            let db = self.connection()?;
+            let mut query = db.prepare(
+                "SELECT e.text,e.start_ms,e.end_ms FROM examples e
+                 WHERE e.source_id=? AND e.archived=0 AND e.location_key IN (SELECT value FROM json_each(?))
+                 ORDER BY e.start_ms,e.end_ms,e.location_key",
+            )?;
+            let mut cached = db.prepare(
+                "SELECT translation,created_at FROM sentence_translations WHERE sentence=?",
+            )?;
+            let mut rows = query.query(params![source_id, locations])?;
+            while let Some(row) = rows.next()? {
+                let Some(text) = crate::subtitles::english_text(&row.get::<_, String>(0)?) else {
+                    continue;
+                };
+                let start_ms = row.get(1)?;
+                let end_ms = row.get(2)?;
+                let saved = cached
+                    .query_row([&text], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                    })
+                    .optional()?;
+                if let Some((_, created)) = &saved {
+                    prepared_at = prepared_at.max(*created);
+                }
                 let translation = bundle
-                    .translation(segment.start_ms, segment.end_ms)
-                    .or(self.sentence_translation(&text)?)
+                    .translation(start_ms, end_ms)
+                    .or_else(|| saved.map(|(translation, _)| translation))
                     .unwrap_or_default();
                 cues.push(PreparedCue {
-                    start_ms: segment.start_ms,
-                    end_ms: segment.end_ms,
+                    start_ms,
+                    end_ms,
                     text,
                     translation,
                 });
             }
         }
-        cues.sort_by_key(|c| (c.start_ms, c.end_ms));
         let contexts = cues.iter().map(|c| c.text.as_str()).collect::<HashSet<_>>();
         let mut explanations = Vec::new();
-        let mut prepared_at = imported.unwrap_or(0);
         {
             let db = self.connection()?;
-            let mut query=db.prepare("SELECT target,context,meaning,translation,notes,created_at FROM explanations WHERE context IN (SELECT text FROM examples WHERE source_id=?) OR (context='' AND target IN (SELECT candidate_key FROM occurrences WHERE source_id=?)) ORDER BY target,context")?;
-            let rows = query.query_map(params![source_id, source_id], |r| {
+            let mut query=db.prepare("WITH episode AS (SELECT id,text FROM examples WHERE source_id=? AND archived=0 AND location_key IN (SELECT value FROM json_each(?)))
+                SELECT target,context,meaning,translation,notes,created_at FROM explanations WHERE context IN (SELECT text FROM episode)
+                OR (context='' AND target IN (SELECT candidate_key FROM occurrences WHERE example_id IN (SELECT id FROM episode))) ORDER BY target,context")?;
+            let rows = query.query_map(params![source_id, locations], |r| {
                 Ok((
                     PreparedWord {
                         target: r.get(0)?,
@@ -306,8 +337,6 @@ impl Store {
                 }
             }
         }
-        let latest:i64=self.connection()?.query_row("SELECT COALESCE(MAX(created_at),0) FROM sentence_translations WHERE sentence IN (SELECT text FROM examples WHERE source_id=?)",[source_id],|r|r.get(0))?;
-        prepared_at = prepared_at.max(latest);
         let chinese_offset_ms = bundle
             .assets
             .iter()

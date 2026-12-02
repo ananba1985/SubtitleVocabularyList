@@ -776,13 +776,42 @@ fn import_one(
     options: &media::ImportOptions,
     context: &TaskContext,
 ) -> Result<SourceSummary, AppError> {
-    let options = options.resolve(path)?;
-    let video_digest = corpus::file_hash(path)?;
-    let external_digest = options
+    let explicit_external = options
         .external_subtitle
-        .as_ref()
-        .map(|p| corpus::file_hash(p))
-        .transpose()?;
+        .as_deref()
+        .filter(|_| matches!(options.subtitle_mode.as_str(), "external" | "auto"));
+    let mut options = options.resolve(path)?;
+    let video_digest = corpus::file_hash(path)?;
+    let mut warning = None;
+    // Read the selected bytes once so an automatically discovered sibling can move during import.
+    let snapshot = if let Some(subtitle) = options.external_subtitle.as_ref() {
+        let work = context.work_directory()?;
+        let result = (|| -> Result<_, AppError> {
+            let extension = subtitle.extension().unwrap_or_default().to_string_lossy();
+            let copy = tempfile::Builder::new()
+                .suffix(&format!(".{extension}"))
+                .tempfile_in(work)?
+                .into_temp_path();
+            std::fs::copy(subtitle, &copy)?;
+            let hash = corpus::file_hash(&copy)?;
+            Ok((copy, hash))
+        })();
+        match result {
+            Ok(value) => Some(value),
+            Err(mut error) => {
+                error.message = format!("{}：{}", subtitle.display(), error.message);
+                if explicit_external.is_some() {
+                    return Err(error);
+                }
+                warning = Some(error.message);
+                options.external_subtitle = None;
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let external_digest = snapshot.as_ref().map(|(_, hash)| hash);
     let fingerprint = if options == media::ImportOptions::default() {
         video_digest.clone()
     } else {
@@ -798,20 +827,34 @@ fn import_one(
     if let Some(source) = store.cached_source(&fingerprint)? {
         if store.subtitle_bundle(&source.id)?.is_none() {
             let bundle = crate::subtitles::prepare_local(
-                tools, path, store.root(), &video_digest,
-                options.external_subtitle.as_deref(), &context.cancelled,
-                &|stage, current, total| context.progress(stage, current, total, "正在取得本地中英字幕"),
+                tools,
+                path,
+                store.root(),
+                &video_digest,
+                explicit_external,
+                &context.cancelled,
+                &|stage, current, total| {
+                    context.progress(stage, current, total, "正在取得本地中英字幕")
+                },
             )?;
             store.save_subtitle_bundle(&source.id, &bundle)?;
         }
+        store.rebind_cached_video(&source.id, path)?;
         return Ok(source);
     }
-    let directory = context.work_directory()?.join(format!("video-{fingerprint}"));
-    let mut imported = media::import_media_with_options(
+    let directory = context
+        .work_directory()?
+        .join(format!("video-{fingerprint}"));
+    let mut resolved = options.clone();
+    resolved.external_subtitle = snapshot.as_ref().map(|(path, _)| path.to_path_buf());
+    if explicit_external.is_some() {
+        resolved.subtitle_mode = "external".into();
+    }
+    let mut imported = media::import_resolved_media(
         tools,
         path,
         &directory,
-        &options,
+        &resolved,
         &context.cancelled,
         &|stage, current, total| {
             context.progress(
@@ -825,25 +868,37 @@ fn import_one(
                 ),
             )
         },
-    )?;
+    )
+    .map_err(|mut error| {
+        if let Some(subtitle) = explicit_external
+            && error.code != "cancelled"
+        {
+            error.message = format!("{}：{}", subtitle.display(), error.message);
+        }
+        error
+    })?;
     if corpus::file_hash(path)? != video_digest
-        || options
-            .external_subtitle
-            .as_ref()
-            .map(|p| corpus::file_hash(p))
+        || explicit_external
+            .map(corpus::file_hash)
             .transpose()?
-            != external_digest
+            .as_ref()
+            .is_some_and(|hash| Some(hash) != external_digest)
     {
         return Err(AppError::new(
             "resource_changed",
             "导入期间视频或字幕文件已变化，请等待文件准备完成后重新导入；已有资料保留。",
         ));
     }
-    let bundle = crate::subtitles::prepare_local(
-        tools, path, store.root(), &video_digest,
-        options.external_subtitle.as_deref(), &context.cancelled,
+    let mut bundle = crate::subtitles::prepare_local(
+        tools,
+        path,
+        store.root(),
+        &video_digest,
+        explicit_external,
+        &context.cancelled,
         &|stage, current, total| context.progress(stage, current, total, "正在取得本地中英字幕"),
     )?;
+    bundle.warnings.extend(warning);
     for segment in &mut imported.segments {
         if let Some(english) = crate::subtitles::english_text(&segment.text) {
             segment.text = english;
@@ -868,7 +923,10 @@ fn import_one(
             imported.title, imported.audio_stream, subtitle
         );
     }
-    std::fs::write(directory.join("corpus.json"), serde_json::to_vec_pretty(&imported)?)?;
+    std::fs::write(
+        directory.join("corpus.json"),
+        serde_json::to_vec_pretty(&imported)?,
+    )?;
     context.check_cancelled()?;
     let source = store.install_corpus(
         path,

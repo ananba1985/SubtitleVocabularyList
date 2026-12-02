@@ -284,7 +284,7 @@ impl Store {
 
     pub fn source(&self, id: &str) -> Result<SourceSummary, AppError> {
         let connection = self.connection()?;
-        connection.query_row("SELECT s.id,s.title,s.duration_ms,s.text_source,s.imported_at,(SELECT COUNT(*) FROM examples WHERE source_id=s.id AND archived=0),(SELECT COUNT(DISTINCT kind||':'||candidate_key) FROM occurrences WHERE source_id=s.id) FROM sources s WHERE s.id=? AND s.corpus_path IS NOT NULL",[id],|row|Ok(SourceSummary{id:row.get(0)?,title:row.get(1)?,duration_ms:row.get(2)?,text_source:row.get(3)?,imported_at:row.get(4)?,example_count:row.get(5)?,candidate_count:row.get(6)?})).optional()?.ok_or_else(||AppError::new("not_found","剧集预习资料不存在。"))
+        connection.query_row("SELECT s.id,s.title,s.duration_ms,s.text_source,s.imported_at,(SELECT COUNT(*) FROM examples WHERE source_id=s.id AND archived=0),(SELECT COUNT(DISTINCT o.kind||':'||o.candidate_key) FROM occurrences o JOIN examples e ON e.id=o.example_id WHERE o.source_id=s.id AND e.archived=0) FROM sources s WHERE s.id=? AND s.corpus_path IS NOT NULL",[id],|row|Ok(SourceSummary{id:row.get(0)?,title:row.get(1)?,duration_ms:row.get(2)?,text_source:row.get(3)?,imported_at:row.get(4)?,example_count:row.get(5)?,candidate_count:row.get(6)?})).optional()?.ok_or_else(||AppError::new("not_found","剧集预习资料不存在。"))
     }
 
     pub fn sources(&self) -> Result<Vec<SourceSummary>, AppError> {
@@ -314,6 +314,15 @@ impl Store {
             return self.source(&id).map(Some);
         }
         Ok(None)
+    }
+
+    pub(crate) fn rebind_cached_video(&self, id: &str, path: &Path) -> Result<(), AppError> {
+        let path = dunce::simplified(path).to_string_lossy();
+        self.connection()?.execute(
+            "UPDATE sources SET path_hint=?1 WHERE id=?2 AND path_hint IS NOT ?1",
+            params![path, id],
+        )?;
+        Ok(())
     }
 
     pub fn candidates(
@@ -352,7 +361,8 @@ impl Store {
             "SELECT o.candidate_key,MIN(o.raw_text),o.kind,COUNT(*),COUNT(DISTINCT o.example_id),
              (SELECT COUNT(*) FROM entries en WHERE en.kind=o.kind AND en.match_key=o.candidate_key),
              SUM(CASE WHEN d.decision IN ('familiar','collected') THEN 1 ELSE 0 END),k.key IS NOT NULL
-             FROM occurrences o LEFT JOIN candidate_decisions d
+             FROM occurrences o JOIN examples e ON e.id=o.example_id AND e.archived=0
+             LEFT JOIN candidate_decisions d
                ON d.source_id=o.source_id AND d.candidate_key=o.candidate_key AND d.scope_key=o.example_id
              LEFT JOIN settings k ON k.key=? || o.kind || ':' || o.candidate_key
              WHERE o.source_id=? AND instr(o.candidate_key,?)>0 AND (?='' OR o.kind=?) AND (?=1 OR k.key IS NULL)
@@ -396,7 +406,7 @@ impl Store {
         key: &str,
     ) -> Result<Vec<CandidateExample>, AppError> {
         let connection = self.connection()?;
-        let mut query=connection.prepare("SELECT DISTINCT e.id,e.text,e.start_ms,e.end_ms,e.revision,d.decision FROM occurrences o JOIN examples e ON e.id=o.example_id LEFT JOIN candidate_decisions d ON d.source_id=o.source_id AND d.candidate_key=o.candidate_key AND d.scope_key=o.example_id WHERE o.source_id=? AND o.candidate_key=? ORDER BY e.start_ms,e.id")?;
+        let mut query=connection.prepare("SELECT DISTINCT e.id,e.text,e.start_ms,e.end_ms,e.revision,d.decision FROM occurrences o JOIN examples e ON e.id=o.example_id LEFT JOIN candidate_decisions d ON d.source_id=o.source_id AND d.candidate_key=o.candidate_key AND d.scope_key=o.example_id WHERE o.source_id=? AND o.candidate_key=? AND e.archived=0 ORDER BY e.start_ms,e.id")?;
         Ok(query
             .query_map(params![source_id, key], |row| {
                 Ok(CandidateExample {
@@ -422,7 +432,7 @@ impl Store {
             return Err(AppError::new("invalid_input", "候选判断无效。"));
         }
         let connection = self.connection()?;
-        let found=connection.query_row("SELECT 1 FROM occurrences WHERE source_id=? AND candidate_key=? AND example_id=? LIMIT 1",params![source_id,key,example_id],|row|row.get::<_,i64>(0)).optional()?.is_some();
+        let found=connection.query_row("SELECT 1 FROM occurrences o JOIN examples e ON e.id=o.example_id WHERE o.source_id=? AND o.candidate_key=? AND o.example_id=? AND e.archived=0 LIMIT 1",params![source_id,key,example_id],|row|row.get::<_,i64>(0)).optional()?.is_some();
         if !found {
             return Err(AppError::new("not_found", "本次候选语境不存在。"));
         }
@@ -472,8 +482,12 @@ impl Store {
         }
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
-        let original:Option<(i64,i64,i64)>=transaction.query_row("SELECT start_ms,end_ms,revision FROM examples WHERE id=? AND source_id=? AND archived=0",params![id,source_id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;
-        let (old_start, old_end, old_revision) =
+        let original = transaction.query_row(
+            "SELECT start_ms,end_ms,revision,location_key,identity_key FROM examples WHERE id=? AND source_id=? AND archived=0",
+            params![id,source_id], |row| Ok((row.get::<_, i64>(0)?,row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,row.get::<_, String>(3)?,row.get::<_, String>(4)?)),
+        ).optional()?;
+        let (old_start, old_end, old_revision, location, identity) =
             original.ok_or_else(|| AppError::new("not_found", "原始例句不存在。"))?;
         if old_revision != revision {
             return Err(AppError::new(
@@ -486,56 +500,53 @@ impl Store {
             [id],
             |row| row.get(0),
         )?;
-        if collected > 0 {
-            let affected = {
-                let mut q = transaction
-                    .prepare("SELECT DISTINCT entry_id FROM entry_examples WHERE example_id=?")?;
-                q.query_map([id], |r| r.get::<_, String>(0))?
-                    .collect::<Result<Vec<_>, _>>()?
-            };
-            let archived_id = Uuid::new_v4().to_string();
-            transaction.execute("INSERT INTO examples(id,source_id,location_key,identity_key,text,start_ms,end_ms,revision,created_at,archived) SELECT ?,source_id,location_key||':history:'||revision,identity_key||':history:'||revision,text,start_ms,end_ms,revision,created_at,1 FROM examples WHERE id=?",params![archived_id,id])?;
+        let current_id = if collected > 0 {
+            let history = format!("{location}:history:{revision}");
+            let history_key =
+                vocabulary::digest(serde_json::to_string(&(source_id, &history))?.as_bytes());
             transaction.execute(
-                "UPDATE entry_examples SET example_id=? WHERE example_id=?",
-                params![archived_id, id],
+                "UPDATE examples SET archived=1,location_key=?,identity_key=? WHERE id=?",
+                params![history, history_key, id],
             )?;
-            transaction.execute("INSERT INTO example_media(example_id,asset_id) SELECT ?,asset_id FROM example_media WHERE example_id=?",params![archived_id,id])?;
-            for entry in affected {
-                crate::synchronization::mark_dirty(&transaction, &entry)?;
+            let current = Uuid::new_v4().to_string();
+            transaction.execute(
+                "INSERT INTO examples(id,source_id,location_key,identity_key,text,start_ms,end_ms,revision,created_at)
+                 VALUES (?,?,?,?,?,?,?,?,?)",
+                params![current,source_id,location,identity,text.trim(),start_ms,end_ms,revision+1,Utc::now().timestamp_millis()],
+            )?;
+            if old_start == start_ms && old_end == end_ms {
+                transaction.execute("INSERT INTO example_media(example_id,asset_id) SELECT ?,asset_id FROM example_media WHERE example_id=?", params![current,id])?;
             }
-        }
-        let old_links: std::collections::HashMap<String, String> = {
-            let mut query=transaction.prepare("SELECT candidate_key,entry_id FROM occurrences WHERE source_id=? AND example_id=? AND entry_id IS NOT NULL")?;
-            query
-                .query_map(params![source_id, id], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?
-                .collect::<Result<_, _>>()?
+            let mut entries = transaction
+                .prepare("SELECT DISTINCT entry_id FROM entry_examples WHERE example_id=?")?;
+            for entry in entries.query_map([id], |r| r.get::<_, String>(0))? {
+                crate::synchronization::mark_dirty(&transaction, &entry?)?;
+            }
+            current
+        } else {
+            transaction.execute(
+                "UPDATE examples SET text=?,start_ms=?,end_ms=?,revision=revision+1 WHERE id=?",
+                params![text.trim(), start_ms, end_ms, id],
+            )?;
+            transaction.execute(
+                "DELETE FROM occurrences WHERE example_id=? AND source_id=?",
+                params![id, source_id],
+            )?;
+            transaction.execute(
+                "DELETE FROM candidate_decisions WHERE source_id=? AND scope_key=?",
+                params![source_id, id],
+            )?;
+            if old_start != start_ms || old_end != end_ms {
+                transaction.execute("DELETE FROM example_media WHERE example_id=?", [id])?;
+            }
+            id.to_owned()
         };
-        let changed=transaction.execute("UPDATE examples SET text=?,start_ms=?,end_ms=?,revision=revision+1 WHERE id=? AND source_id=? AND revision=?",params![text.trim(),start_ms,end_ms,id,source_id,revision])?;
-        if changed == 0 {
-            return Err(AppError::new(
-                "conflict",
-                "例句已发生变化，请刷新后再修改。",
-            ));
-        }
-        transaction.execute(
-            "DELETE FROM occurrences WHERE source_id=? AND example_id=?",
-            params![source_id, id],
-        )?;
-        transaction.execute(
-            "DELETE FROM candidate_decisions WHERE source_id=? AND scope_key=?",
-            params![source_id, id],
-        )?;
         for token in tokens(text, &*self.base_dictionary()?)? {
-            transaction.execute("INSERT OR IGNORE INTO occurrences(id,source_id,example_id,candidate_key,raw_text,token_start,token_end,kind,entry_id) VALUES (?,?,?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),source_id,id,token.key,token.raw,token.start as i64,token.end as i64,token.kind,old_links.get(&token.key)])?;
-        }
-        if old_start != start_ms || old_end != end_ms {
-            transaction.execute("DELETE FROM example_media WHERE example_id=?", [id])?;
+            transaction.execute("INSERT OR IGNORE INTO occurrences(id,source_id,example_id,candidate_key,raw_text,token_start,token_end,kind) VALUES (?,?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),source_id,current_id,token.key,token.raw,token.start as i64,token.end as i64,token.kind])?;
         }
         transaction.commit()?;
         drop(connection);
-        self.source_example(source_id, id)
+        self.source_example(source_id, &current_id)
     }
 
     pub fn ensure_clip(
@@ -565,24 +576,29 @@ impl Store {
         video: Option<(&Path, Option<usize>)>, cancelled: &AtomicBool,
     ) -> Result<AudioAsset, AppError> {
         let example = self.source_example(source_id, example_id)?;
-        let recipe = vocabulary::digest(
-            format!(
-                "aac128-v1:{source_id}:{}:{}{}",
-                example.start_ms, example.end_ms,
-                video.map(|(_, stream)| format!(":video:{stream:?}")).unwrap_or_default()
-            )
-            .as_bytes(),
-        );
+        let (kind, saved_audio): (String, Option<String>) = self.connection()?.query_row(
+            "SELECT kind,audio_path FROM sources WHERE id=?", [source_id], |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let recording = match (video, kind.as_str(), saved_audio.as_deref()) {
+            (Some((_, stream)), _, _) => format!(":video:{stream:?}"),
+            (None, "reading", Some(path)) => {
+                let path = Path::new(path);
+                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+                let hash = if stem.len() == 64 && stem.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    stem.to_owned()
+                } else { file_hash(path)? };
+                format!(":recording:{hash}")
+            }
+            _ => String::new(),
+        };
+        let recipe = vocabulary::digest(format!("aac128-v1:{source_id}:{}:{}{recording}", example.start_ms, example.end_ms).as_bytes());
         if let Some(asset) = self.asset_by_recipe(&recipe)?
             && self.media_file(&asset.id).is_ok()
         {
             return Ok(asset);
         }
-        let audio: String = if let Some((path, _)) = video { path.to_string_lossy().into_owned() } else { self.connection()?.query_row(
-            "SELECT audio_path FROM sources WHERE id=?",
-            [source_id],
-            |row| row.get(0),
-        )? };
+        let audio = video.map(|(path, _)| path.to_string_lossy().into_owned())
+            .or(saved_audio).ok_or_else(|| AppError::new("resource_missing", "来源原声不可用。"))?;
         if !Path::new(&audio).is_file() && !(cfg!(all(target_os = "android", feature = "mobile")) && audio.starts_with("content://")) {
             return Err(AppError::new(
                 "resource_missing",
@@ -1012,12 +1028,21 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path()).unwrap();
         let data = corpus();
-        let source = store
-            .install_corpus(
-                Path::new("test.mkv"),
-                "same",
-                &data,
-                Path::new("corpus.json"),
+        let path = directory.path().join("corpus.json");
+        std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+        let video = directory.path().join("test.mkv");
+        std::fs::write(&video, b"synthetic media identity").unwrap();
+        let hash = file_hash(&video).unwrap();
+        let source = store.install_corpus(&video, &hash, &data, &path).unwrap();
+        store
+            .save_subtitle_bundle(
+                &source.id,
+                &crate::subtitles::SubtitleBundle {
+                    media_sha256: hash,
+                    selected_chinese_id: None,
+                    assets: vec![],
+                    warnings: vec![],
+                },
             )
             .unwrap();
         let example = store
@@ -1042,7 +1067,16 @@ mod tests {
             store.get_entry(&result.entry_id).unwrap().occurrence_count,
             3
         );
-        store
+        let mut server = crate::sync_tests::Server::default();
+        assert_eq!(crate::sync_tests::sync(&store, &mut server).pushed, 1);
+        let peer_directory = tempfile::tempdir().unwrap();
+        let peer = Store::open(peer_directory.path()).unwrap();
+        let peer_source = peer
+            .install_corpus(&video, &file_hash(&video).unwrap(), &data, &path)
+            .unwrap();
+        crate::sync_tests::sync(&peer, &mut server);
+        let before = store.sync_export(&result.entry_id).unwrap();
+        let updated = store
             .update_source_example(
                 &source.id,
                 &example.id,
@@ -1056,9 +1090,70 @@ mod tests {
         assert_eq!(entry.examples[0].text, "[Claire] Please give up. Give up!");
         assert_eq!(entry.examples[0].start_ms, Some(0));
         assert_eq!(store.source(&source.id).unwrap().example_count, 2);
+        assert_eq!(entry.examples[0].id, example.id);
+        assert_ne!(updated.id, example.id);
         assert_eq!(
-            store.source_example(&source.id, &example.id).unwrap().text,
-            "Please keep trying."
+            store
+                .candidate_examples(&source.id, "give up")
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(crate::sync_tests::sync(&store, &mut server).pushed, 1);
+        let after = store.sync_export(&result.entry_id).unwrap();
+        assert_eq!(before.tables["occurrences"], after.tables["occurrences"]);
+        assert_eq!(
+            before.tables["collection_actions"],
+            after.tables["collection_actions"]
+        );
+
+        let media = store.watch_media(None, Some(&source.id)).unwrap();
+        let context = store
+            .watch_text_context(
+                &media,
+                "Please keep trying.\n请继续努力。",
+                100,
+                1900,
+                1,
+                "english",
+                None,
+                None,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(context.example_id, updated.id);
+        let bound = store
+            .bind_watch_context(&media.path.to_string_lossy(), &media.title, &context)
+            .unwrap();
+        let saved = store.watch_collect(&bound, None).unwrap();
+        assert_eq!(
+            store.get_entry(&saved.entry_id).unwrap().meanings[0].text,
+            "请继续努力。"
+        );
+
+        let package = store.export_prepared_episode(&source.id).unwrap();
+        assert_eq!(package.cues.len(), 2);
+        assert_eq!(
+            (
+                &package.cues[0].text,
+                package.cues[0].start_ms,
+                package.cues[0].end_ms
+            ),
+            (&updated.text, updated.start_ms, updated.end_ms)
+        );
+        assert_eq!(package.cues[0].translation, "请继续努力。");
+
+        crate::sync_tests::sync(&store, &mut server);
+        crate::sync_tests::sync(&peer, &mut server);
+        assert_eq!(
+            peer.get_entry(&saved.entry_id).unwrap().examples[0].text,
+            updated.text
+        );
+        assert_eq!(
+            peer.candidate_examples(&peer_source.id, "give up")
+                .unwrap()
+                .len(),
+            2
         );
     }
 }

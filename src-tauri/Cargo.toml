@@ -1,6 +1,6 @@
 [package]
 name = "subtitle-vocabulary-list"
-version = "0.27.5"
+version = "0.27.6"
 description = "Offline Windows vocabulary notebook with original dialogue audio"
 edition = "2024"
 rust-version = "1.90"
@@ -43,6 +43,7 @@ libbitsub-core = "=1.12.1"
 zip = { version = "=9.0.5", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 walkdir = "2"
+tempfile = "3"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 scraper = { version = "=0.27.0", default-features = false }
 dunce = "1.0.5"
@@ -70,9 +71,6 @@ required-features = ["desktop"]
 [[example]]
 name = "player_subtitle_acceptance"
 required-features = ["desktop"]
-
-[dev-dependencies]
-tempfile = "3"
 
 [profile.release]
 lto = "thin"

@@ -156,7 +156,7 @@ export function WatchTransport({
       </button>
       <button
         aria-label="全屏"
-        title="全屏（双击画面或 F11）"
+        title="全屏（双击画面、回车或 F11）"
         onClick={() => void control("fullscreen")}
       >
         <UiIcon name="fullscreen" />

@@ -305,7 +305,16 @@ export function WatchView({
         menu.current?.querySelector('[aria-expanded="true"]')
       )
         return;
-      if (event.key === "F11" || (event.key === "Escape" && fullscreen)) {
+      const enterOnVideo =
+        event.key === "Enter" &&
+        !event.shiftKey &&
+        state?.loaded &&
+        event.target === video.current;
+      if (
+        enterOnVideo ||
+        event.key === "F11" ||
+        (event.key === "Escape" && fullscreen)
+      ) {
         event.preventDefault();
         if (!event.repeat) void current.setFullscreen(!fullscreen).then(update);
         return;
@@ -697,7 +706,7 @@ export function WatchView({
         className="watch-stage"
         ref={video}
         tabIndex={state?.loaded ? 0 : -1}
-        aria-label="视频画面，单击或空格播放和暂停，双击全屏，左右键跳转，右键打开播放设置"
+        aria-label="视频画面，单击或空格播放和暂停，双击或回车切换全屏，左右键跳转，右键打开播放设置"
       >
         {!state?.loaded && (
           <div className="watch-empty">

@@ -539,7 +539,7 @@ export default function App() {
               ...shortcutsFor(settings),
               ["播放或暂停", "空格"],
               ["前后定位", "← / →"],
-              ["全屏", "F11"],
+              ["切换全屏（视频画面）", "Enter / F11"],
               ["退出全屏或弹窗", "Esc"],
               ["提交或下一题", "Ctrl + Enter"],
               ["复习提示 / 重听", "Alt + H / Alt + R"],

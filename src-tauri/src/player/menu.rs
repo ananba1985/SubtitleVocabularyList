@@ -252,9 +252,9 @@ fn items(s: &PlayerSnapshot, fullscreen: bool) -> Vec<Item> {
         ),
         action(
             if fullscreen {
-                "退出全屏\tEsc"
+                "退出全屏\tEnter / Esc"
             } else {
-                "全屏\tF11"
+                "全屏\tEnter / F11"
             },
             "fullscreen",
             None,

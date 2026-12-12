@@ -864,7 +864,11 @@ impl Actor {
                             text: None,
                             expected_revision: None,
                         });
-                    } else if key == "F11" {
+                    } else if key == "F11"
+                        || (key == "ENTER"
+                            && self.state.loaded
+                            && !self.engine.flag("user-data/mpv/console/open"))
+                    {
                         let _ = self.control(WatchControl {
                             action: "fullscreen".into(),
                             value: None,

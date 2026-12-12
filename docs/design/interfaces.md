@@ -3,8 +3,8 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-IF-001 |
-| 文档版本 | 0.70 |
-| 更新日期 | 2026-12-01 |
+| 文档版本 | 0.71 |
+| 更新日期 | 2026-12-11 |
 | 状态 | 主要命令已实现；同步边界与整体验证继续 |
 | 需求依据 | [PRD](../requirements/PRD.md) 的 FR-01 至 FR-24；FR-25 至 FR-29 核心接入、其余实施中；NFR-02 至 NFR-05 |
 | 架构依据 | [架构设计](architecture.md) 的 ARC-01 至 ARC-10；ARC-11 为增量实施模块 |
@@ -296,13 +296,15 @@ targetEntryId 为空表示新建；合并时必须提供匹配词条标识和 ex
 
 `watch_playlist_update(change: PlaylistChange) -> PlayerSnapshot`。change 为 `{action, paths, index, destination}`，index／destination 可空且从 0 起算。append 接受本地视频或目录路径（单层自然排序、去重）；select／restore／previous／next 切集；move 调整列表，remove 移除；clear 停播并清空。旧 `watch_open` 保留，打开的单集加入同一队列。
 
-PlayerSnapshot 新增 `playback: {preferences:{speed,volume,muted,autoNext},playlist:[{path,title,sourceId}],currentPath}` 及可空 playlistIndex。无原生会话时 watch_state_get 后台读取保存列表和偏好，不启动播放；点击 restore 才加载并保持暂停。watch_control 增加 speed（value 0.1～4）、mute（value 0／1）、auto_next（value 0／1）；原 volume 保留。快照反映原生键／OSC 对实际倍速和声音的修改。watch_progress_get 旧返回保留，WatchProgress 新增默认空的 externalSubtitles 及可空 secondarySubtitleId，按文件保存由控制器处理。全部 DTO 由 Rust 生成。
+PlayerSnapshot 新增 `playback: {preferences:{speed,volume,muted,autoNext},playlist:[{path,title,sourceId}],currentPath}` 及可空 playlistIndex。无原生会话时 watch_state_get 后台读取保存列表和偏好，不启动播放；点击 restore 后恢复进度并直接播放。watch_control 增加 speed（value 0.1～4）、mute（value 0／1）、auto_next（value 0／1）；原 volume 保留。快照反映原生键／OSC 对实际倍速和声音的修改。watch_progress_get 旧返回保留，WatchProgress 新增默认空的 externalSubtitles 及可空 secondarySubtitleId，按文件保存由控制器处理。全部 DTO 由 Rust 生成。
 
 0.16.10 为 WatchProgress 增加可空 `subtitleSelectionManual`：true 恢复逐文件明确选轨／关闭，false 重新走默认英文选择；旧记录 null 时正轨号保留、0 按未设置处理。自动未选中不再等价于手动关闭，外置字幕／原生选轨同路记录。该字段存入原有本地进度 JSON，不改变个人词库或学习数据契约。
 
 ### CMD-65 常用播放控制扩展（0.15.0）
 
 仍使用 `watch_control(control) -> PlayerSnapshot`，不新增通用执行命令接口。新增动作：menu；playlist_previous／playlist_next；secondary_subtitle（value 为轨道 ID，空为关闭）；subtitle_visible／secondary_subtitle_visible（0／1）、subtitle_scale（0.5～3）、subtitle_position（0～100）；seek_prompt；seek_time（text 为时间）；seek_relative（秒）、subtitle_seek（-1／1 定位前后句，0 重播当前句）、chapter（从 0 起）；loop_mode（text 为 none／file／playlist）、loop_a／loop_b／loop_clear。原 audio、subtitle、subtitle_delay 保留。
+
+0.28.0 复用同一命令。普通窗口通过 `volume_popup` 打开原生音量滑条。`seek` 的 value 是绝对秒数，进度条以 text 传入开始拖动时的 sessionId，已换集或视频已关闭时忽略。暂停等待媒体校验时 status 为 `verifying`。学习卡调用 `subtitle_seek` 时传入 0 和当前 expectedRevision，优先从所示精确句子的起点继续播放。无需新增 DTO。
 
 PlayerSnapshot 新增 chapters（index／title／position 秒）、chapterIndex、loopA／loopB 可空秒数；WatchTrack 增加 secondary，与 selected 分别表示第二和主选轨。PlaybackPreferences 新增 subtitleScale／subtitlePosition、两路 subtitleVisible、loopMode；按旧 JSON 默认读取。A–B 不保存。
 
@@ -492,3 +494,4 @@ NFR-02／NFR-03／NFR-04，沿用 system 适配层、background 和同一生成�
 | 0.68 | 2026-10-22 | 登记 CMD-87 同目录同剧文件发现及确认后复用 import_start 的多路径契约 |
 | 0.69 | 2026-10-22 | 登记 WatchProgress.subtitleSelectionManual 及旧记录恢复语义，保持原命令入口 |
 | 0.70 | 2026-12-01 | 明确 CMD-87 对旧版完整剧集资料的过滤条件 |
+| 0.71 | 2026-12-11 | 补充 CMD-65 的会话定位、音量浮窗、校验状态和本句重播 |

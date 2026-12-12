@@ -172,10 +172,20 @@ fn tokens(text: &str, dictionary: &crate::base_dictionary::BaseDictionary) -> Re
 }
 
 pub fn file_hash(path: &Path) -> Result<String, AppError> {
+    file_hash_until(path, || false)
+}
+
+pub(crate) fn file_hash_until(
+    path: &Path,
+    cancelled: impl Fn() -> bool,
+) -> Result<String, AppError> {
     let mut file = std::fs::File::open(path)?;
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 128 * 1024];
     loop {
+        if cancelled() {
+            return Err(AppError::new("cancelled", "已停止校验当前视频。"));
+        }
         let read = file.read(&mut buffer)?;
         if read == 0 {
             break;

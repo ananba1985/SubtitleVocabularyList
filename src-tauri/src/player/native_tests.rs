@@ -345,7 +345,7 @@ fn english_default_and_manual_resume() {
                 ..Default::default()
             })
             .unwrap();
-        let mut media = store.watch_media(Some(path), None).unwrap();
+        let mut media = store.watch_target(Some(path), None).unwrap();
         media.subtitle_stream = Some(2); // Imported metadata points at the first, Chinese track.
         actor.open(media).unwrap();
         wait(actor, receiver, |a| {
@@ -383,7 +383,7 @@ fn english_default_and_manual_resume() {
         let chosen = store.watch_progress_for(path).unwrap().unwrap();
         assert_eq!(chosen.subtitle_selection_manual, Some(true));
         actor
-            .open(store.watch_media(Some(path), None).unwrap())
+            .open(store.watch_target(Some(path), None).unwrap())
             .unwrap();
         wait(actor, receiver, |a| {
             a.state.loaded && a.engine.number("sid") == Some(chinese as f64)
@@ -396,7 +396,7 @@ fn english_default_and_manual_resume() {
         assert_eq!(disabled.subtitle_id, Some(0));
         assert_eq!(disabled.subtitle_selection_manual, Some(true));
         actor
-            .open(store.watch_media(Some(path), None).unwrap())
+            .open(store.watch_target(Some(path), None).unwrap())
             .unwrap();
         wait(actor, receiver, |a| a.state.loaded);
         assert!(actor.engine.number("sid").is_none());
@@ -456,7 +456,7 @@ fn episode_import_follows_playback() {
             )
             .unwrap();
         actor
-            .open(store.watch_media(Some(path), None).unwrap())
+            .open(store.watch_target(Some(path), None).unwrap())
             .unwrap();
         wait(actor, receiver, |a| a.state.loaded && a.imports.is_empty());
         let first_source = actor.state.source_id.clone().unwrap();
@@ -546,7 +546,7 @@ fn open_autoplays() {
             }
             match action {
                 "open" => actor
-                    .open(store.watch_media(Some(&path), None).unwrap())
+                    .open(store.watch_target(Some(&path), None).unwrap())
                     .unwrap(),
                 "select" | "restore" => select(actor, action),
                 _ => actor
@@ -589,7 +589,7 @@ fn open_autoplays() {
 fn mouse_stop() {
     with_isolated_player(|actor, receiver, store, root, path| {
         actor
-            .open(store.watch_media(Some(path), None).unwrap())
+            .open(store.watch_target(Some(path), None).unwrap())
             .unwrap();
         wait(actor, receiver, |a| {
             a.state.loaded && a.state.playing && a.state.position > 0.1
@@ -656,7 +656,7 @@ fn mouse_stop() {
 fn native_settings_button() {
     with_isolated_player(|actor, receiver, store, root, path| {
         actor
-            .open(store.watch_media(Some(path), None).unwrap())
+            .open(store.watch_target(Some(path), None).unwrap())
             .unwrap();
         wait(actor, receiver, |a| a.state.loaded && a.state.playing);
         actor

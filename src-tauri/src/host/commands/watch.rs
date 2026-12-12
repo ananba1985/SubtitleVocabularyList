@@ -57,7 +57,7 @@ pub(crate) async fn watch_open(
         })?;
         let media = application
             .store
-            .watch_media(path.as_deref(), source_id.as_deref())?;
+            .watch_target(path.as_deref(), source_id.as_deref())?;
         handle.state::<NativePlayer>().open(&handle, media)
     })
     .await

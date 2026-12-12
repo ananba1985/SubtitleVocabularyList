@@ -10,7 +10,7 @@ use crate::{
     application::Application,
     error::AppError,
     playback::{PlaybackFiles, PlaybackState, PlaylistChange, PlaylistItem},
-    watch::{DisplayClock, WatchContext, WatchMedia, WatchProgress},
+    watch::{DisplayClock, WatchContext, WatchMedia, WatchProgress, WatchTarget},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -137,11 +137,11 @@ enum Message {
     ContextMenu,
     MenuAction(String, WatchControl),
     MenuClosed(Option<String>),
-    Open(WatchMedia, Reply),
+    Open(WatchTarget, Reply),
     Playlist(PlaylistChange, Vec<PlaylistItem>, Reply),
     Files(PlaybackFiles, Reply),
     Dropped(Vec<String>),
-    Prepared(u64, u64, Result<WatchMedia, AppError>),
+    Prepared(u64, Result<WatchMedia, AppError>),
     ImportStatus(String, episode_import::WatchImportStatus),
     Imported(String, Result<Option<WatchMedia>, AppError>),
     Control(WatchControl, Option<Reply>),
@@ -518,7 +518,7 @@ impl NativePlayer {
     pub fn open(
         &self,
         handle: &tauri::AppHandle,
-        media: WatchMedia,
+        media: WatchTarget,
     ) -> Result<PlayerSnapshot, AppError> {
         let sender = self.ensure_worker(handle)?;
         let (send, receive) = mpsc::channel();
@@ -686,6 +686,9 @@ struct Actor {
     clock: DisplayClock,
     viewport: (i32, i32, bool),
     window: isize,
+    pending_click: Option<Instant>,
+    ignore_double_release: bool,
+    overlay_resize: Option<Instant>,
     pending_context: Option<Instant>,
     pending_display: bool,
     overlay: String,
@@ -705,7 +708,9 @@ struct Actor {
     last_notice: String,
     ocr_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     audio_active: bool,
-    prepared_media: Option<WatchMedia>,
+    prepared_media: Option<WatchTarget>,
+    initial_tracks: (Option<usize>, Option<usize>),
+    verification: Option<Arc<std::sync::atomic::AtomicBool>>,
     load_generation: u64,
     progress: Option<WatchProgress>,
     progress_at: Instant,
@@ -787,6 +792,9 @@ impl Actor {
             clock: DisplayClock::default(),
             viewport: (1, 1, false),
             window,
+            pending_click: None,
+            ignore_double_release: false,
+            overlay_resize: None,
             pending_context: None,
             pending_display: false,
             overlay: String::new(),
@@ -807,6 +815,8 @@ impl Actor {
             ocr_cancel: None,
             audio_active: false,
             prepared_media: None,
+            initial_tracks: (None, None),
+            verification: None,
             load_generation: 0,
             progress: None,
             progress_at: Instant::now(),
@@ -869,6 +879,9 @@ impl Actor {
                     self.state.error = Some(error.message);
                 }
                 if let Some((key, down)) = button {
+                    if down && key == "MBTN_LEFT" {
+                        self.ignore_double_release = false;
+                    }
                     if down && self.state.loaded && self.engine.flag("pause") {
                         self.refresh_after_seek = true;
                     }
@@ -927,21 +940,29 @@ impl Actor {
                 let _ = reply.send(result);
             }
             Message::Dropped(paths) => files::receive(&self.handle, paths, false),
-            Message::Prepared(generation, hook, result) => {
-                let mut failed = false;
+            Message::Prepared(generation, result) => {
                 if generation == self.load_generation {
+                    self.verification = None;
                     match result {
-                        Ok(media) => self.accept_media(media),
+                        Ok(media) => {
+                            self.bind_media(media);
+                            if self.state.loaded {
+                                self.import_current();
+                                if self.user_pause && self.state.status == "verifying" {
+                                    self.pending_context = Some(Instant::now());
+                                }
+                            }
+                        }
                         Err(error) => {
+                            // Playback is independent of the library. Never attach an unverified
+                            // source or start a collection timer for mismatched content.
+                            self.state.source_id = None;
                             self.state.error = Some(error.message);
-                            self.state.status = "failed".into();
-                            failed = true;
+                            if self.user_pause {
+                                self.state.status = "failed".into();
+                            }
                         }
                     }
-                }
-                let _ = self.engine.continue_load(hook);
-                if failed {
-                    let _ = self.engine.command(json!(["stop"]));
                 }
             }
             Message::ImportStatus(path, status) => {
@@ -960,16 +981,16 @@ impl Actor {
                 }
             }
             Message::Viewport(w, h, visible) => {
+                let resized = self.viewport != (w, h, visible);
                 self.viewport = (w, h, visible);
                 if !visible {
                     let _ = self.engine.command(json!(["set_property", "pause", true]));
                     self.state.playing = false;
                     self.invalidate();
                     self.save_progress();
-                } else {
-                    if !self.overlay.is_empty() {
-                        let _ = self.engine.translation(&self.overlay, w, h);
-                    }
+                } else if resized && !self.overlay.is_empty() {
+                    // Wait for the host window and video output to adopt the new size.
+                    self.overlay_resize = Some(Instant::now() + Duration::from_millis(100));
                 }
             }
             Message::Saved(session, revision, result) => {
@@ -1030,6 +1051,8 @@ impl Actor {
         }
         self.clock.cancel();
         self.user_pause = false;
+        self.pending_click = None;
+        self.overlay_resize = None;
         self.pending_context = None;
         self.pending_display = false;
         self.state.revision += 1;
@@ -1044,7 +1067,7 @@ impl Actor {
             .engine
             .translation("", self.viewport.0, self.viewport.1);
     }
-    fn open(&mut self, media: WatchMedia) -> Result<(), AppError> {
+    fn open(&mut self, media: WatchTarget) -> Result<(), AppError> {
         self.save_progress();
         self.hydrate_queue()?;
         let path = media.path.to_string_lossy().into_owned();
@@ -1352,10 +1375,17 @@ impl Actor {
         }
         Ok(())
     }
+    fn cancel_verification(&mut self) {
+        self.load_generation += 1;
+        if let Some(cancel) = self.verification.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
     fn begin_file(&mut self) {
         self.save_progress();
         self.invalidate();
-        self.load_generation += 1;
+        self.cancel_verification();
+        self.initial_tracks = (None, None);
         self.refresh_after_seek = false;
         let _ = self
             .engine
@@ -1399,36 +1429,50 @@ impl Actor {
         self.state.title = item
             .map(|i| i.title.clone())
             .unwrap_or_else(|| path.clone());
-        if self
+        // Release mpv before hashing the video. Only restoration and decoder hints
+        // are needed by FILE_LOADED. The worker cannot bind a previous file's result.
+        let _ = self.engine.continue_load(hook);
+        self.restore = self
+            .application
+            .store
+            .watch_progress_for(&path)
+            .ok()
+            .flatten();
+        let target = self
             .prepared_media
-            .as_ref()
-            .is_some_and(|m| m.path.to_string_lossy() == path)
-        {
-            let media = self.prepared_media.take().unwrap();
-            self.accept_media(media);
-            let _ = self.engine.continue_load(hook);
-        } else {
-            let app = self.application.clone();
-            let sender = self.sender.clone();
-            let generation = self.load_generation;
-            let source = self.state.source_id.clone();
-            std::thread::spawn(move || {
-                let media = app.store.watch_media(Some(&path), source.as_deref());
-                let _ = sender.send(Message::Prepared(generation, hook, media));
+            .take()
+            .filter(|m| m.path.to_string_lossy() == path)
+            .map(Ok)
+            .unwrap_or_else(|| {
+                self.application
+                    .store
+                    .watch_target(Some(&path), self.state.source_id.as_deref())
             });
+        match target {
+            Ok(target) => {
+                self.initial_tracks = (target.subtitle_stream, target.audio_stream);
+                self.state.title = target.title.clone();
+                self.state.source_id = target.source_id.clone();
+                let app = self.application.clone();
+                let sender = self.sender.clone();
+                let generation = self.load_generation;
+                let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                self.verification = Some(cancel.clone());
+                std::thread::spawn(move || {
+                    let result = app
+                        .store
+                        .verify_watch_target(target, || cancel.load(Ordering::Relaxed));
+                    let _ = sender.send(Message::Prepared(generation, result));
+                });
+            }
+            Err(error) => {
+                self.state.source_id = None;
+                self.state.error = Some(error.message);
+            }
         }
         if let Err(error) = self.sync_playlist() {
             self.state.error = Some(error.message);
         }
-    }
-    fn accept_media(&mut self, media: WatchMedia) {
-        self.restore = self
-            .application
-            .store
-            .watch_progress_for(&self.state.path)
-            .ok()
-            .flatten();
-        self.bind_media(media);
     }
     fn bind_media(&mut self, media: WatchMedia) {
         self.state.source_id = media.source_id.clone();
@@ -1470,6 +1514,7 @@ impl Actor {
             }
             "subtitle_dialog_closed" => self.subtitle_dialog_open = false,
             "menu" => self.show_menu()?,
+            "volume_popup" => self.show_volume()?,
             "playlist_previous" | "playlist_next" => self.playlist(
                 PlaylistChange {
                     action: if control.action == "playlist_next" {
@@ -1509,11 +1554,25 @@ impl Actor {
                     .value
                     .filter(|v| v.is_finite())
                     .ok_or_else(|| failure("缺少有效的定位位置"))?;
-                self.refresh_after_seek = self.engine.flag("pause");
-                self.invalidate();
-                let command = match control.action.as_str() {
-                    "seek_relative" => json!(["seek", value, "relative+exact"]),
-                    "subtitle_seek" => {
+                let replay = self
+                    .state
+                    .context
+                    .as_ref()
+                    .filter(|c| c.precise_timing && value == 0.0);
+                let command = match (control.action.as_str(), replay) {
+                    ("seek_relative", _) => json!(["seek", value, "relative+exact"]),
+                    // Replay the line actually displayed, including a secondary or
+                    // just-ended cue. Decoded text already carries its track delay.
+                    ("subtitle_seek", Some(cue)) => {
+                        let delay = if cue.text_source == "player_text" {
+                            0.0
+                        } else {
+                            self.engine.number("sub-delay").unwrap_or(0.0)
+                        };
+                        let start = (cue.start_ms as f64 / 1000.0 + delay).max(0.0);
+                        json!(["seek", start, "absolute+exact"])
+                    }
+                    ("subtitle_seek", None) => {
                         let target = if self.engine.number("sid").is_some() {
                             "primary"
                         } else if self.engine.number("secondary-sid").is_some() {
@@ -1525,6 +1584,8 @@ impl Actor {
                     }
                     _ => json!(["set_property", "chapter", value as i64]),
                 };
+                self.refresh_after_seek = self.engine.flag("pause");
+                self.invalidate();
                 self.engine.command(command)?;
                 if control.action == "subtitle_seek" && control.value == Some(0.0) {
                     self.refresh_after_seek = false;
@@ -1668,6 +1729,14 @@ impl Actor {
                 }
             }
             "seek" => {
+                if !self.state.loaded
+                    || control
+                        .text
+                        .as_ref()
+                        .is_some_and(|s| s != &self.state.session_id)
+                {
+                    return Ok(());
+                }
                 self.refresh_after_seek = self.state.loaded && self.engine.flag("pause");
                 self.invalidate();
                 let position = control
@@ -1928,7 +1997,7 @@ impl Actor {
                 self.save_progress();
                 self.invalidate();
                 self.engine.command(json!(["stop"]))?;
-                self.load_generation += 1;
+                self.cancel_verification();
                 self.media = None;
                 self.state.loaded = false;
                 self.state.playing = false;
@@ -2039,7 +2108,7 @@ impl Actor {
         Ok(())
     }
     fn loaded(&mut self) {
-        if self.media.is_none() {
+        if self.state.path.is_empty() {
             return;
         }
         self.state.loaded = true;
@@ -2056,22 +2125,20 @@ impl Actor {
             }
         }
         let tracks = self.engine.property("track-list");
-        if let Some(media) = &self.media {
-            for (kind, index, key) in [
-                ("sub", media.subtitle_stream, "sid"),
-                ("audio", media.audio_stream, "aid"),
-            ] {
-                if let Some(index) = index
-                    && let Some(track) = tracks.as_array().and_then(|t| {
-                        t.iter().find(|t| {
-                            t["type"] == kind && t["ff-index"].as_u64() == Some(index as u64)
-                        })
-                    })
-                {
-                    let _ = self
-                        .engine
-                        .command(json!(["set_property", key, track["id"]]));
-                }
+        let (subtitle_stream, audio_stream) = self.initial_tracks;
+        for (kind, index, key) in [
+            ("sub", subtitle_stream, "sid"),
+            ("audio", audio_stream, "aid"),
+        ] {
+            if let Some(index) = index
+                && let Some(track) = tracks.as_array().and_then(|t| {
+                    t.iter()
+                        .find(|t| t["type"] == kind && t["ff-index"].as_u64() == Some(index as u64))
+                })
+            {
+                let _ = self
+                    .engine
+                    .command(json!(["set_property", key, track["id"]]));
             }
         }
         self.bound_sid = self.engine.number("sid").map(|n| n as i64);
@@ -2098,9 +2165,7 @@ impl Actor {
                     .max_by_key(|t| {
                         (
                             t["forced"] != true,
-                            self.media
-                                .as_ref()
-                                .and_then(|m| m.subtitle_stream)
+                            subtitle_stream
                                 .is_some_and(|i| t["ff-index"].as_u64() == Some(i as u64)),
                             t["default"] == true,
                         )
@@ -2181,6 +2246,12 @@ impl Actor {
 
     fn prepare_context(&mut self) -> Result<(), AppError> {
         let Some(media) = &self.media else {
+            self.state.status = if self.verification.is_some() {
+                "verifying"
+            } else {
+                "failed"
+            }
+            .into();
             return Ok(());
         };
         if !self.user_pause || !self.engine.flag("pause") {
@@ -2382,7 +2453,17 @@ impl Actor {
                     id: 16, messages, ..
                 }) => {
                     let name = messages.first().map(String::as_str);
-                    if matches!(name, Some("svl-settings" | "svl-volume")) {
+                    if name == Some("svl-click") {
+                        if !std::mem::take(&mut self.ignore_double_release) && self.state.loaded {
+                            self.pending_click = Some(Instant::now() + Duration::from_millis(300));
+                        }
+                    } else if name == Some("svl-double") && self.state.loaded {
+                        self.pending_click = None;
+                        self.ignore_double_release = true;
+                        if let Err(error) = self.engine.command(json!(["cycle", "fullscreen"])) {
+                            self.state.error = Some(error.message);
+                        }
+                    } else if matches!(name, Some("svl-settings" | "svl-volume")) {
                         let result = if name == Some("svl-volume") {
                             self.show_volume()
                         } else {
@@ -2430,6 +2511,7 @@ impl Actor {
                     end_reason,
                     ..
                 }) => {
+                    self.cancel_verification();
                     // END_FILE has already unloaded the old file. Never read the next
                     // file's properties into the previous item's resume record.
                     self.state.loaded = false;
@@ -2478,8 +2560,30 @@ impl Actor {
             || self.subtitle_dialog_open
             || self.engine.flag("user-data/mpv/console/open");
         if !visible || interacting {
+            self.pending_click = None;
             self.clock.cancel();
             self.pending_display = false;
+        }
+        if self.pending_click.is_some_and(|at| now >= at) {
+            self.pending_click = None;
+            if let Err(error) = self.control(WatchControl {
+                action: "toggle".into(),
+                value: None,
+                text: None,
+                expected_revision: None,
+            }) {
+                self.state.error = Some(error.message);
+            }
+        }
+        if self.overlay_resize.is_some_and(|at| now >= at) {
+            self.overlay_resize = None;
+            if !self.overlay.is_empty()
+                && let Err(error) =
+                    self.engine
+                        .translation(&self.overlay, self.viewport.0, self.viewport.1)
+            {
+                self.state.error = Some(error.message);
+            }
         }
         if self.pending_context.is_some_and(|at| now >= at) {
             self.pending_context = None;
@@ -2501,7 +2605,7 @@ impl Actor {
                 self.state.status = "failed".into();
             }
         }
-        if visible && self.pending_display {
+        if visible && self.pending_display && self.overlay_resize.is_none() {
             match self
                 .engine
                 .translation_presented(self.viewport.0, self.viewport.1)
@@ -2611,6 +2715,7 @@ impl Actor {
                     "saved" => "已自动收录整句".into(),
                     "already_saved" => "本句已收录".into(),
                     "cancelled" => "本次不收录".into(),
+                    "verifying" => "正在校验视频，完成后显示本句资料".into(),
                     "missing_translation" => "暂无已保存译文".into(),
                     "recognizing" => "正在识别暂停帧字幕…".into(),
                     "ocr_review" => "按 Esc 核对识别原文".into(),
@@ -2628,7 +2733,17 @@ impl Actor {
             self.state.duration = self.engine.number("duration").unwrap_or(0.0);
             self.state.playing = self.state.loaded && !self.engine.flag("pause");
             self.state.volume = self.engine.number("volume").unwrap_or(self.state.volume);
-            if self.engine.number("playlist-count").unwrap_or(0.0) > 0.0
+            // Explicit edits already sync the list. Poll only its cursor and length
+            // instead of cloning and rematching every episode five times a second.
+            let count = self.engine.number("playlist-count").unwrap_or(0.0) as usize;
+            let index = self
+                .engine
+                .number("playlist-pos")
+                .filter(|n| *n >= 0.0)
+                .map(|n| n as usize);
+            if count > 0
+                && (count != self.state.playback.playlist.len()
+                    || index != self.state.playlist_index)
                 && let Err(error) = self.sync_playlist()
             {
                 self.state.error = Some(error.message);
@@ -2730,6 +2845,14 @@ impl Actor {
         }
         .into();
         if old != *p {
+            if self.fullscreen && (old.volume != p.volume || old.muted != p.muted) {
+                let text = if p.muted {
+                    "静音".to_string()
+                } else {
+                    format!("音量 {:.0}%", p.volume)
+                };
+                let _ = self.engine.command(json!(["show-text", text, 1000]));
+            }
             if old.speed != p.speed {
                 let _ = self.engine.command(json!([
                     "show-text",

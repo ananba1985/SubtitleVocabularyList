@@ -155,7 +155,8 @@ impl Engine {
                     (
                         "script-opts",
                         concat!(
-                            "osc-showwindowed=yes,osc-showfullscreen=yes,osc-boxvideo=no,",
+                            "osc-showwindowed=no,osc-showfullscreen=yes,osc-boxvideo=no,",
+                            "osc-hidetimeout=1800,osc-deadzonesize=0.15,osc-seekbarstyle=knob,",
                             "osc-windowcontrols=no,osc-idlescreen=no,",
                             "osc-volume_mbtn_left_command=script-message svl-volume,",
                             "osc-custom_button_1_content=⚙,",
@@ -167,6 +168,7 @@ impl Engine {
                     ("osd-align-x", "right"),
                     ("osd-align-y", "top"),
                     ("input-default-bindings", "yes"),
+                    ("input-doubleclick-time", "300"),
                     ("input-vo-keyboard", "no"),
                     ("terminal", "no"),
                     ("idle", "yes"),
@@ -175,8 +177,14 @@ impl Engine {
                     ("slang", "en,eng"),
                     ("subs-with-matching-audio", "yes"),
                     ("hwdec", "auto-safe"),
+                    ("scale", "spline36"),
+                    ("cscale", "spline36"),
+                    ("dscale", "mitchell"),
                     ("osd-level", "0"),
                     ("sub-font-size", "30"),
+                    // The native bottom bar is about 54 units high at 720p.
+                    // Keep both subtitle lines stationary when it fades in/out.
+                    ("sub-margin-y", "68"),
                     ("screenshot-directory", cache.to_str().unwrap_or("")),
                     ("gpu-shader-cache-dir", cache.to_str().unwrap_or("")),
                 ] {
@@ -203,7 +211,7 @@ impl Engine {
                 destroy(handle);
                 return Err(e);
             }
-            Ok(Self {
+            let engine = Self {
                 command_ret: sym!(
                     "mpv_command_ret",
                     unsafe extern "C" fn(*mut c_void, *const *const c_char, *mut Node) -> i32
@@ -229,7 +237,17 @@ impl Engine {
                 handle,
                 destroy,
                 pending_display: Cell::new(None),
-            })
+            };
+            // A default section lets mpv's OSC and input console keep precedence
+            // inside their own hit areas, including an in-progress seek drag.
+            engine.command(json!([
+                "define-section",
+                "svl-video",
+                "MBTN_LEFT script-message svl-click\nMBTN_LEFT_DBL script-message svl-double",
+                "default"
+            ]))?;
+            engine.command(json!(["enable-section", "svl-video", "allow-hide-cursor"]))?;
+            Ok(engine)
         }
     }
     pub fn command(&self, args: Value) -> Result<Value, AppError> {
@@ -536,14 +554,22 @@ impl Engine {
             .map(|s| s.lines().count().max(1))
             .unwrap_or(1);
         let font = detected
-            .map(|b| (b[3] - b[1]) / line_count as f64 * 0.9)
+            .map(|b| (b[3] - b[1]) / line_count as f64 * 1.15)
             .unwrap_or(height as f64 * 0.046)
-            .clamp(18.0, 48.0);
+            .clamp(22.0, 48.0);
         let line_width = ((width as f64 - 32.0) / font).floor().max(1.0) as usize;
-        let lines = text.chars().count().div_ceil(line_width).max(1);
+        let lines = text
+            .lines()
+            .map(|line| line.chars().count().div_ceil(line_width).max(1))
+            .sum::<usize>()
+            .max(1);
         let translation_height = font * 1.35 * lines as f64;
-        let gap = (font * 0.25).max(6.0);
-        let below = bounds[3] + gap + translation_height < height as f64 - 8.0;
+        // The native subtitle can extend into the letterbox when the video
+        // viewport changes shape. Place the translation toward the picture's
+        // centre, never into the narrow margin underneath a bottom subtitle.
+        let gap = (font * 0.4).max(8.0);
+        let below = (bounds[1] < height as f64 * 0.5 || bounds[1] < translation_height + gap + 8.0)
+            && bounds[3] + gap + translation_height < height as f64 - 8.0;
         let y = if below {
             bounds[3] + gap
         } else {

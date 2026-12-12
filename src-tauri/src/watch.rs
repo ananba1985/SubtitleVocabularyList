@@ -99,6 +99,18 @@ pub struct WatchProgress {
     pub external_subtitles: Vec<String>,
 }
 
+/// Decoder hints only. Learning data is bound after the video digest is verified.
+pub struct WatchTarget {
+    pub source_id: Option<String>,
+    pub path: PathBuf,
+    pub title: String,
+    pub subtitle_stream: Option<usize>,
+    pub audio_stream: Option<usize>,
+    fingerprint: String,
+    text_source: String,
+    imported: Option<ImportedMedia>,
+}
+
 pub struct WatchMedia {
     pub source_id: Option<String>,
     pub path: PathBuf,
@@ -134,6 +146,14 @@ impl Store {
         path: Option<&str>,
         source_id: Option<&str>,
     ) -> Result<WatchMedia, AppError> {
+        self.verify_watch_target(self.watch_target(path, source_id)?, || false)
+    }
+
+    pub(crate) fn watch_target(
+        &self,
+        path: Option<&str>,
+        source_id: Option<&str>,
+    ) -> Result<WatchTarget, AppError> {
         let source_id = if let Some(id) = source_id {
             Some(id.to_owned())
         } else if let Some(path) = path {
@@ -165,12 +185,53 @@ impl Store {
         if !file.is_file() {
             return Err(AppError::new("invalid_input", "请选择视频文件。"));
         }
-        let media_sha256 = crate::corpus::file_hash(&file)?;
-        if let Some((id, _, title, fingerprint, corpus, text_source)) = record {
-            let subtitles = self.subtitle_bundle(&id)?;
-            let imported = corpus
-                .and_then(|p| std::fs::File::open(p).ok())
-                .and_then(|f| serde_json::from_reader::<_, ImportedMedia>(f).ok());
+        let (title, fingerprint, corpus, text_source) = match record {
+            Some((_, _, title, fingerprint, corpus, text_source)) => {
+                (title, fingerprint, corpus, text_source)
+            }
+            None => (
+                file.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                String::new(),
+                None,
+                "subtitle".into(),
+            ),
+        };
+        let imported = corpus
+            .and_then(|p| std::fs::File::open(p).ok())
+            .and_then(|f| serde_json::from_reader::<_, ImportedMedia>(f).ok());
+        Ok(WatchTarget {
+            source_id,
+            path: file,
+            title,
+            subtitle_stream: imported.as_ref().and_then(|v| v.subtitle_stream),
+            audio_stream: imported.as_ref().map(|v| v.audio_stream),
+            fingerprint,
+            text_source,
+            imported,
+        })
+    }
+
+    pub(crate) fn verify_watch_target(
+        &self,
+        target: WatchTarget,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<WatchMedia, AppError> {
+        let WatchTarget {
+            source_id,
+            path: file,
+            title,
+            subtitle_stream,
+            audio_stream,
+            fingerprint,
+            text_source,
+            imported,
+        } = target;
+        let media_sha256 = crate::corpus::file_hash_until(&file, cancelled)?;
+        let (subtitles, examples) = if let Some(id) = &source_id {
+            let subtitles = self.subtitle_bundle(id)?;
             let matches = if let Some(bundle) = &subtitles {
                 bundle.media_sha256 == media_sha256
             } else {
@@ -205,34 +266,21 @@ impl Store {
                 })?
                 .collect::<Result<Vec<_>, _>>()?
             };
-            Ok(WatchMedia {
-                source_id: Some(id),
-                path: file,
-                title,
-                subtitle_stream: imported.as_ref().and_then(|v| v.subtitle_stream),
-                audio_stream: imported.as_ref().map(|v| v.audio_stream),
-                text_source,
-                examples,
-                subtitles,
-                media_sha256,
-            })
+            (subtitles, examples)
         } else {
-            Ok(WatchMedia {
-                source_id: None,
-                title: file
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                path: file,
-                subtitle_stream: None,
-                audio_stream: None,
-                text_source: "subtitle".into(),
-                examples: vec![],
-                subtitles: None,
-                media_sha256,
-            })
-        }
+            (None, Vec::new())
+        };
+        Ok(WatchMedia {
+            source_id,
+            path: file,
+            title,
+            subtitle_stream,
+            audio_stream,
+            text_source,
+            examples,
+            subtitles,
+            media_sha256,
+        })
     }
 
     pub fn watch_context(

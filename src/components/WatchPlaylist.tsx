@@ -4,13 +4,15 @@ import type { PlayerSnapshot } from "../generated/ipc";
 
 export function WatchPlaylist({
   state,
-  studying,
+  close,
+  autoNext,
   busy,
   change,
   add,
 }: {
   state: PlayerSnapshot;
-  studying: boolean;
+  close: () => void;
+  autoNext: (enabled: boolean) => void;
   busy: boolean;
   change: (
     action: string,
@@ -20,16 +22,45 @@ export function WatchPlaylist({
   add: (directory: boolean) => Promise<void>;
 }) {
   const items = state.playback.playlist;
-  const details = useRef<HTMLDetailsElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (studying && details.current) details.current.open = false;
-  }, [studying]);
+    panel.current?.scrollIntoView({ block: "nearest" });
+  }, []);
   return (
-    <details className="watch-playlist" ref={details}>
-      <summary>
-        播放列表（{items.length}）{state.title ? ` · ${state.title}` : ""}
-      </summary>
+    <div className="watch-playlist" id="watch-playlist" ref={panel}>
       <div className="watch-playlist-actions">
+        <strong>播放列表（{items.length}）</strong>
+        {items.length > 1 && (
+          <>
+            <button
+              disabled={
+                busy || !state.loaded || (state.playlistIndex ?? 0) <= 0
+              }
+              onClick={() => void change("previous")}
+            >
+              上一集
+            </button>
+            <button
+              disabled={
+                busy ||
+                !state.loaded ||
+                state.playlistIndex === null ||
+                state.playlistIndex >= items.length - 1
+              }
+              onClick={() => void change("next")}
+            >
+              下一集
+            </button>
+          </>
+        )}
+        <label className="check-label">
+          <input
+            type="checkbox"
+            checked={state.playback.preferences.autoNext}
+            onChange={(event) => autoNext(event.target.checked)}
+          />
+          自动连播
+        </label>
         <button disabled={busy} onClick={() => void add(false)}>
           添加视频
         </button>
@@ -41,6 +72,13 @@ export function WatchPlaylist({
           onClick={() => void change("clear")}
         >
           清空列表
+        </button>
+        <button
+          className="icon-button"
+          aria-label="收起播放列表"
+          onClick={close}
+        >
+          <UiIcon name="close" />
         </button>
       </div>
       {items.length ? (
@@ -89,6 +127,6 @@ export function WatchPlaylist({
       ) : (
         <p>添加多个视频或一个目录，按文件名中的集数排序。</p>
       )}
-    </details>
+    </div>
   );
 }

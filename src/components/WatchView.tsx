@@ -10,6 +10,7 @@ import { PreparedEpisodeSharing } from "./PreparedEpisodeSharing";
 import { WatchQuery, type WatchRequest } from "./WatchQuery";
 import { WatchOcr } from "./WatchOcr";
 import { WatchClip } from "./WatchClip";
+import { WatchTransport } from "./WatchTransport";
 import { WatchPlaylist } from "./WatchPlaylist";
 import { RelatedEpisodes } from "./RelatedEpisodes";
 import { SourcePicker } from "./SourcePicker";
@@ -31,7 +32,9 @@ export function WatchView({
 }: {
   settings: Settings | null;
   settingsSaving: boolean;
-  savePreferences: (fields: CommandArgs<"watch_settings_update">) => Promise<boolean>;
+  savePreferences: (
+    fields: CommandArgs<"watch_settings_update">,
+  ) => Promise<boolean>;
   collect: (seed: CollectionSeed) => void;
   collectionOpen: boolean;
   onFullscreenChange: (value: boolean) => void;
@@ -64,6 +67,13 @@ export function WatchView({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const [options, setOptions] = useState(false);
+  const [playlistOpen, setPlaylistOpen] = useState(false);
+  useEffect(() => {
+    setPlaylistOpen(false);
+  }, [state?.sessionId, state?.playing]);
+  useEffect(() => {
+    if (state?.loaded) video.current?.focus({ preventScroll: true });
+  }, [state?.sessionId, state?.loaded]);
   const [delayDraft, setDelayDraft] = useState<string | null>(null);
   const [query, setQuery] = useState<
     (WatchRequest & { revision: number; playerSession: string }) | null
@@ -143,6 +153,7 @@ export function WatchView({
           expectedRevision: expectedRevision ?? null,
         } satisfies WatchControl,
       });
+      ++request.current;
       setState(next);
     } catch (e) {
       setError(message(e));
@@ -279,17 +290,36 @@ export function WatchView({
           ))
       )
         return;
-      if (fullscreen && state?.loaded && event.code === "Space") {
+      if (!state?.loaded && !fullscreen) return;
+      if (event.key === "F11" || (event.key === "Escape" && fullscreen)) {
+        event.preventDefault();
+        if (!event.repeat) void current.setFullscreen(!fullscreen).then(update);
+        return;
+      }
+      if (
+        !fullscreen &&
+        event.target instanceof Element &&
+        event.target.closest('button, a, summary, [role="button"]')
+      )
+        return;
+      if (event.code === "Space") {
         event.preventDefault();
         event.stopPropagation();
         if (!event.repeat) void control("toggle");
         return;
       }
-      if (event.key === "F11" || (event.key === "Escape" && fullscreen)) {
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         event.preventDefault();
-        void current
-          .setFullscreen(event.key === "Escape" ? false : !fullscreen)
-          .then(update);
+        void control(
+          "seek_relative",
+          (event.key === "ArrowLeft" ? -1 : 1) * (event.shiftKey ? 1 : 5),
+        );
+      } else if (event.code === "KeyM" && !event.repeat) {
+        event.preventDefault();
+        void control("mute", state?.playback.preferences.muted ? 0 : 1);
+      } else if (event.code === "KeyF" && !event.repeat) {
+        event.preventDefault();
+        void current.setFullscreen(!fullscreen).then(update);
       }
     };
     document.addEventListener("keydown", key, true);
@@ -298,7 +328,13 @@ export function WatchView({
       void stop.then((fn) => fn());
       document.removeEventListener("keydown", key, true);
     };
-  }, [fullscreen, collectionOpen, onFullscreenChange, state?.loaded]);
+  }, [
+    fullscreen,
+    collectionOpen,
+    onFullscreenChange,
+    state?.loaded,
+    state?.playback.preferences.muted,
+  ]);
   useEffect(
     () => () => {
       onFullscreenChange(false);
@@ -349,7 +385,7 @@ export function WatchView({
       window.removeEventListener("scroll", update, true);
       document.removeEventListener("visibilitychange", update);
     };
-  }, [!!state?.path, collectionOpen]);
+  }, [state?.sessionId, !!state?.path, collectionOpen]);
   const start = async (path?: string, sourceId?: string) => {
     setBusy(true);
     setError("");
@@ -432,25 +468,29 @@ export function WatchView({
   const studying = state?.loaded && !state.playing;
   const status = state?.status;
   const statusText =
-    status === "counting"
-      ? `${Math.ceil(state?.remainingSeconds ?? settings?.watchCollectDelaySeconds ?? 5)} 秒后自动收录整句`
-      : status === "saving"
-        ? "正在保存当前整句…"
-        : status === "saved"
-          ? "已自动收录"
-          : status === "already_saved"
-            ? "本句已收录"
-            : status === "missing_translation"
-              ? "暂无已保存译文，可先在后台准备中文资料。"
-              : status === "no_subtitle"
-                ? "此处没有已导入的对白。可先导入字幕资料，或继续观看。"
-                : status === "subtitle_changed"
-                  ? "字幕轨已切换，暂不使用原导入版本的译文。"
-                  : status === "reading" || status === "awaiting_display"
-                    ? "正在读取当前句…"
-                    : status === "cancelled"
-                      ? "本次不自动收录"
-                      : "";
+    status === "verifying"
+      ? "正在校验视频，完成后显示本句资料"
+      : status === "failed"
+        ? "当前句资料暂不可用"
+        : status === "counting"
+          ? `${Math.ceil(state?.remainingSeconds ?? settings?.watchCollectDelaySeconds ?? 5)} 秒后自动收录整句`
+          : status === "saving"
+            ? "正在保存当前整句…"
+            : status === "saved"
+              ? "已自动收录"
+              : status === "already_saved"
+                ? "本句已收录"
+                : status === "missing_translation"
+                  ? "暂无已保存译文，可先在后台准备中文资料。"
+                  : status === "no_subtitle"
+                    ? "此处没有已导入的对白。可先导入字幕资料，或继续观看。"
+                    : status === "subtitle_changed"
+                      ? "字幕轨已切换，暂不使用原导入版本的译文。"
+                      : status === "reading" || status === "awaiting_display"
+                        ? "正在读取当前句…"
+                        : status === "cancelled"
+                          ? "本次不自动收录"
+                          : "";
   const lookup = async (target: string, mode: "explain" | "translate") => {
     if (!context || !state || !target.trim()) return;
     await control("cancel_auto");
@@ -503,15 +543,18 @@ export function WatchView({
     <section className={studying ? "watch-view watch-studying" : "watch-view"}>
       <div className="watch-controls" ref={controls}>
         <div className="watch-toolbar">
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() =>
-              void chooseVideo().catch((e) => setError(message(e)))
-            }
-          >
-            {busy ? "正在打开…" : state?.loaded ? "添加视频" : "打开视频"}
-          </button>
+          <strong className="watch-title" title={state?.path || undefined}>
+            {state?.path ? state.title : "边看边学"}
+          </strong>
+          {state?.path && (
+            <button
+              className="with-icon"
+              disabled={busy}
+              onClick={() => void chooseVideo()}
+            >
+              <UiIcon name="add" /> 添加视频
+            </button>
+          )}
           {!!selectionSources.length && (
             <button
               aria-expanded={sourcePickerOpen}
@@ -543,110 +586,33 @@ export function WatchView({
               继续上次观看 · {time(progress.position * 1000)}
             </button>
           )}
+          {state && (
+            <button
+              className="with-icon"
+              aria-expanded={playlistOpen}
+              aria-controls="watch-playlist"
+              onClick={() => setPlaylistOpen((open) => !open)}
+            >
+              <UiIcon name="tasks" /> 播放列表{" "}
+              {state.playback.playlist.length || ""}
+            </button>
+          )}
           <button
-            className="with-icon"
-            disabled={busy || !state?.path}
-            onClick={() => void control("close")}
-            title="停止并关闭当前视频，保留播放列表和观看进度"
+            aria-expanded={options}
+            onClick={() => setOptions((open) => !open)}
           >
-            <UiIcon name="stop" /> 停止播放
+            学习设置
           </button>
-          <details
-            className="watch-more"
-            onToggle={(event) => {
-              if (!event.currentTarget.open) setOptions(false);
-            }}
-          >
-            <summary>更多控制</summary>
-            <div className="watch-more-panel">
-              <div className="watch-playback-controls">
-                <button
-                  aria-label="上一集"
-                  disabled={
-                    busy || !state?.loaded || (state.playlistIndex ?? 0) <= 0
-                  }
-                  onClick={() => void playlistChange("previous")}
-                >
-                  上一集
-                </button>
-                <button
-                  aria-label="下一集"
-                  disabled={
-                    busy ||
-                    !state?.loaded ||
-                    state.playlistIndex === null ||
-                    state.playlistIndex >= state.playback.playlist.length - 1
-                  }
-                  onClick={() => void playlistChange("next")}
-                >
-                  下一集
-                </button>
-                <label>
-                  倍速{" "}
-                  <select
-                    aria-label="播放倍速"
-                    value={state?.playback.preferences.speed ?? 1}
-                    onChange={(e) =>
-                      void control("speed", Number(e.target.value))
-                    }
-                  >
-                    {[
-                      ...new Set([
-                        0.5,
-                        0.75,
-                        1,
-                        1.25,
-                        1.5,
-                        1.75,
-                        2,
-                        3,
-                        4,
-                        state?.playback.preferences.speed ?? 1,
-                      ]),
-                    ]
-                      .sort((a, b) => a - b)
-                      .map((speed) => (
-                        <option key={speed} value={speed}>
-                          {Number(speed.toFixed(2))}×
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <label className="check-label">
-                  <input
-                    type="checkbox"
-                    checked={state?.playback.preferences.autoNext ?? true}
-                    onChange={(e) =>
-                      void control("auto_next", e.target.checked ? 1 : 0)
-                    }
-                  />
-                  自动连播
-                </label>
-              </div>
-              <button
-                className="with-icon"
-                disabled={!state?.loaded}
-                onClick={() => void control("menu")}
-              >
-                <UiIcon name="settings" /> 播放器设置
-              </button>
-              <button
-                className="text-button"
-                aria-expanded={options}
-                onClick={() => setOptions((v) => !v)}
-              >
-                学习设置
-              </button>
-            </div>
-          </details>
-          <button
-            onClick={async () => {
-              const window = getCurrentWindow();
-              await window.setFullscreen(!(await window.isFullscreen()));
-            }}
-          >
-            {fullscreen ? "退出全屏" : "全屏"}
-          </button>
+          {state?.path && (
+            <button
+              className="with-icon"
+              disabled={busy}
+              onClick={() => void control("close")}
+              title="停止并关闭当前视频，保留播放列表和观看进度"
+            >
+              <UiIcon name="stop" /> 停止播放
+            </button>
+          )}
         </div>
         {!!selectionSources.length && sourcePickerOpen && (
           <div id="watch-source-picker" className="watch-source-picker">
@@ -707,7 +673,7 @@ export function WatchView({
               <input
                 type="number"
                 min="1"
-                value={delayDraft ?? (settings?.watchCollectDelaySeconds ?? 5)}
+                value={delayDraft ?? settings?.watchCollectDelaySeconds ?? 5}
                 disabled={!settings || settingsSaving}
                 onChange={(e) => setDelayDraft(e.target.value)}
                 onBlur={async (e) => {
@@ -735,40 +701,57 @@ export function WatchView({
       <div
         className="watch-stage"
         ref={video}
-        tabIndex={0}
-        aria-label="视频画面，空格播放或暂停"
-        onKeyDown={(e) => {
-          if (e.code === "Space" && e.target === e.currentTarget) {
-            e.preventDefault();
-            void control("toggle");
-          }
-        }}
+        tabIndex={state?.loaded ? 0 : -1}
+        aria-label="视频画面，单击或空格播放和暂停，双击全屏，左右键跳转，右键打开播放设置"
       >
         {!state?.loaded && (
           <div className="watch-empty">
-            <strong>
-              {status === "loading" ? "正在打开视频…" : "先看剧，不懂时再暂停"}
-            </strong>
-            <p>
-              {status === "loading"
-                ? state?.title
-                : "打开或拖入视频、目录；字幕可直接拖到当前画面。"}
-            </p>
+            {status === "loading" ? (
+              <strong role="status">正在打开视频…</strong>
+            ) : (
+              <>
+                <UiIcon name="watch" />
+                <strong>打开本地视频</strong>
+                <p>拖入视频或目录即可播放，暂停后查看原句和译文。</p>
+                <div className="watch-open">
+                  <button
+                    disabled={busy}
+                    className="with-icon"
+                    onClick={() => void chooseVideo()}
+                  >
+                    <UiIcon name="play" /> 打开视频
+                  </button>
+                  <button
+                    disabled={busy}
+                    className="with-icon"
+                    onClick={() => void chooseVideo(true)}
+                  >
+                    <UiIcon name="folder" /> 打开目录
+                  </button>
+                </div>
+                <small>播放时可直接拖入外置字幕</small>
+              </>
+            )}
           </div>
         )}
       </div>
+      {state?.loaded && !fullscreen && (
+        <WatchTransport key={state.sessionId} state={state} control={control} />
+      )}
       {studying && (
         <div className="watch-caption">
           <div className="watch-caption-heading">
-            <span role="status">
-              {statusText ||
-                "空格播放；观看中暂停可显示当前句译文"}
-            </span>
+            <span role="status">{statusText || "已暂停 · 空格继续播放"}</span>
             {status === "counting" && (
               <button
                 className="text-button"
                 onClick={() =>
-                  void control("cancel_auto", undefined, undefined, state.revision)
+                  void control(
+                    "cancel_auto",
+                    undefined,
+                    undefined,
+                    state.revision,
+                  )
                 }
               >
                 本次不收录
@@ -778,47 +761,47 @@ export function WatchView({
           {context && (
             <>
               <div className="watch-caption-lines">
-              <div
-                className="watch-sentence"
-                onMouseUp={() => {
-                  const selection = window.getSelection();
-                  const target = selection?.toString().trim();
-                  if (
-                    target &&
-                    selection?.anchorNode &&
-                    selection.focusNode &&
-                    selection.anchorNode.parentElement?.closest(
-                      ".watch-sentence",
-                    ) &&
-                    selection.focusNode.parentElement?.closest(
-                      ".watch-sentence",
+                <div
+                  className="watch-sentence"
+                  onMouseUp={() => {
+                    const selection = window.getSelection();
+                    const target = selection?.toString().trim();
+                    if (
+                      target &&
+                      selection?.anchorNode &&
+                      selection.focusNode &&
+                      selection.anchorNode.parentElement?.closest(
+                        ".watch-sentence",
+                      ) &&
+                      selection.focusNode.parentElement?.closest(
+                        ".watch-sentence",
+                      )
                     )
-                  )
-                    void lookup(target, "explain");
-                }}
-              >
-                {context.text
-                  .split(/([A-Za-z]+(?:['’\-][A-Za-z]+)*)/)
-                  .map((part, index) =>
-                    /^[A-Za-z]/.test(part) ? (
-                      <button
-                        key={index}
-                        className="watch-word"
-                        onClick={() => {
-                          if (!window.getSelection()?.toString().trim())
-                            void lookup(part, "explain");
-                        }}
-                      >
-                        {part}
-                      </button>
-                    ) : (
-                      <span key={index}>{part}</span>
-                    ),
-                  )}
-              </div>
-              <p className="watch-translation">
-                {context.translation || "暂无已保存译文"}
-              </p>
+                      void lookup(target, "explain");
+                  }}
+                >
+                  {context.text
+                    .split(/([A-Za-z]+(?:['’\-][A-Za-z]+)*)/)
+                    .map((part, index) =>
+                      /^[A-Za-z]/.test(part) ? (
+                        <button
+                          key={index}
+                          className="watch-word"
+                          onClick={() => {
+                            if (!window.getSelection()?.toString().trim())
+                              void lookup(part, "explain");
+                          }}
+                        >
+                          {part}
+                        </button>
+                      ) : (
+                        <span key={index}>{part}</span>
+                      ),
+                    )}
+                </div>
+                <p className="watch-translation">
+                  {context.translation || "暂无已保存译文"}
+                </p>
               </div>
               <div className="watch-caption-actions">
                 <small>
@@ -827,6 +810,21 @@ export function WatchView({
                     ? `${time(context.startMs)}—${time(context.endMs)}`
                     : `OCR 采集位置 ${time(context.startMs)} · 无精确原声区间`}
                 </small>
+                {context.preciseTiming && (
+                  <button
+                    className="text-button with-icon"
+                    onClick={() =>
+                      void control(
+                        "subtitle_seek",
+                        0,
+                        undefined,
+                        context.revision,
+                      )
+                    }
+                  >
+                    <UiIcon name="replay" /> 重播本句
+                  </button>
+                )}
                 <button
                   className="text-button"
                   onClick={() => void manual(context.text, "sentence")}
@@ -912,10 +910,11 @@ export function WatchView({
               : ""}
           </small>
         )}
-      {state && (
+      {state && playlistOpen && (
         <WatchPlaylist
           state={state}
-          studying={!!studying}
+          close={() => setPlaylistOpen(false)}
+          autoNext={(enabled) => void control("auto_next", enabled ? 1 : 0)}
           busy={busy}
           change={playlistChange}
           add={chooseVideo}

@@ -17,6 +17,12 @@ const paths = {
   up: "m6 10 6-6 6 6m-6-6v16",
   down: "m6 14 6 6 6-6m-6 6V4",
   play: "M8 5v14l11-7Z",
+  pause: "M8 5v14M16 5v14",
+  fullscreen: "M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5",
+  sound: "M3 9h4l5-4v14l-5-4H3Zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14",
+  silent: "M3 9h4l5-4v14l-5-4H3Zm13 0 6 6m0-6-6 6",
+  replay: "M4 10a8 8 0 1 1 1 7M4 5v5h5",
+  folder: "M3 6h7l2 2h9v11H3Z",
   stop: "M7 7h10v10H7Z",
   close: "m6 6 12 12M18 6 6 18",
 } as const;

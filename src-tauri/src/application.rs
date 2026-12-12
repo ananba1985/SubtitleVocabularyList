@@ -944,7 +944,9 @@ fn stage_name(stage: &str) -> &str {
         "probe" => "检查音轨与字幕",
         "audio" => "提取原声音轨",
         "pgs_ocr" => "识别图片字幕",
-        "transcribe" => "本地语音转写",
+        "pgs_repair" => "仅补识图片字幕缺失的片段",
+        "speech_fallback" => "未取得可用英文字幕，正在转写整集语音",
+        "transcribe" => "按指定方式转写整集语音",
         "ready" => "对白已准备",
         _ => "正在处理",
     }

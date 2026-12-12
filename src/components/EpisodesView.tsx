@@ -14,6 +14,16 @@ import { SubtitleSettings } from "./SubtitleSettings";
 import { PreparedEpisodeSharing } from "./PreparedEpisodeSharing";
 export type { EpisodePanel } from "../episodes/useEpisodePreview";
 
+const sourceLabels: Record<string, string> = {
+  pgs_ocr: "图片字幕 OCR，可纠错",
+  pgs_ocr_partial: "图片字幕 OCR，部分片段未识别，可纠错",
+  pgs_ocr_speech: "图片字幕 OCR，部分片段由语音补充，可纠错",
+  local_speech: "本地语音转写，可纠错",
+  external_text: "外置文本字幕",
+  embedded_text: "原始文本字幕",
+  android_text: "原始文本字幕",
+};
+
 export function EpisodesView({
   sourceCount,
   refreshKey,
@@ -222,7 +232,7 @@ export function EpisodesView({
                 }
               >
                 <option value="auto">
-                  自动：同名外置字幕、内嵌字幕或本地转写
+                  自动：优先读取字幕，缺失片段用语音补充
                 </option>
                 <option value="embedded">选择内嵌字幕轨</option>
                 <option value="external">选择外置字幕</option>
@@ -378,16 +388,7 @@ export function EpisodesView({
             </div>
             <p className="muted">
               已掌握默认隐藏；已收录仍可再次判断。文本来源：
-              {sources.find((source) => source.id === sourceId)?.textSource ===
-              "pgs_ocr"
-                ? "图片字幕 OCR，可纠错"
-                : sources.find((source) => source.id === sourceId)
-                      ?.textSource === "local_speech"
-                  ? "本地语音转写，可纠错"
-                  : sources.find((source) => source.id === sourceId)
-                        ?.textSource === "external_text"
-                    ? "外置文本字幕"
-                    : "原始文本字幕"}
+              {sourceLabels[currentSource?.textSource ?? ""] ?? "未标注"}
             </p>
           </div>
           <div className="split-view">

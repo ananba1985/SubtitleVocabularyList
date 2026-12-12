@@ -407,15 +407,6 @@ pub(crate) fn import_resolved_media(
             "素材没有所选字幕轨，请选择其他轨道或本地转写。",
         ));
     }
-    let text_subtitle = subtitles.iter().find(|s| {
-        matches!(
-            s.codec_name.as_str(),
-            "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text"
-        )
-    });
-    let pgs_subtitle = subtitles
-        .iter()
-        .find(|s| s.codec_name == "hdmv_pgs_subtitle");
     let audio = directory.join("audio.m4a");
     progress("audio", 0, 1);
     run_tool(
@@ -442,7 +433,6 @@ pub(crate) fn import_resolved_media(
     )?;
     progress("audio", 1, 1);
     let mut warnings = Vec::new();
-    let mut subtitle_index = None;
     let external = if matches!(options.subtitle_mode.as_str(), "auto" | "external")
         && let Some(path) = &options.external_subtitle
     {
@@ -460,98 +450,103 @@ pub(crate) fn import_resolved_media(
     } else {
         None
     };
-    let (segments, text_source) = if let Some(segments) = external {
-        (segments, "external_text".into())
-    } else if options.subtitle_mode != "speech"
-        && let Some(stream) = text_subtitle
-    {
-        subtitle_index = Some(stream.index);
-        let path = directory.join("original-subtitles.srt");
-        let subtitles = (|| {
-            run_tool(
-                &tools.ffmpeg,
-                &strings(&[
-                    "-nostdin",
-                    "-y",
-                    "-v",
-                    "error",
-                    "-i",
-                    &input.to_string_lossy(),
-                    "-map",
-                    &format!("0:{}", stream.index),
-                    "-f",
-                    "srt",
-                    &path.to_string_lossy(),
-                ]),
-                cancelled,
-            )?;
-            let segments = parse_srt(&std::fs::read_to_string(path)?)?;
-            if segments.is_empty() {
-                return Err(AppError::new("invalid_data", "文本字幕没有有效对白。"));
+    let automatic = options.subtitle_mode == "auto";
+    let mut selected = external.map(|segments| (segments, "external_text", None));
+    if options.subtitle_mode != "speech" && selected.is_none() {
+        // Try every eligible text stream before resorting to bitmap OCR.
+        for stream in subtitles.iter().filter(|s| {
+            matches!(
+                s.codec_name.as_str(),
+                "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text"
+            )
+        }) {
+            let result = (|| {
+                let path = directory.join("original-subtitles.srt");
+                extract_stream(tools, input, stream.index, &path, false, cancelled)?;
+                let segments = parse_srt(&std::fs::read_to_string(path)?)?;
+                if segments.is_empty() {
+                    return Err(AppError::new("invalid_data", "文本字幕没有有效对白。"));
+                }
+                Ok(segments)
+            })();
+            match result {
+                Ok(segments) => {
+                    selected = Some((segments, "embedded_text", Some(stream.index)));
+                    break;
+                }
+                Err(e) if automatic && e.code != "cancelled" => {
+                    warnings.push(format!("文本字幕轨 {} 不可用：{}", stream.index, e.message));
+                }
+                Err(e) => return Err(e),
             }
-            Ok(segments)
-        })();
-        match subtitles {
-            Ok(segments) => (segments, "embedded_text".to_owned()),
-            Err(error) if options.subtitle_mode == "auto" && error.code != "cancelled" => {
-                warnings.push(format!(
-                    "文本字幕不可用，改用本地语音转写：{}",
-                    error.message
-                ));
-                (
-                    transcribe(tools, &audio, directory, cancelled, progress)?,
-                    "local_speech".to_owned(),
-                )
-            }
-            Err(error) => return Err(error),
         }
-    } else if options.subtitle_mode != "speech"
-        && let Some(stream) = pgs_subtitle
-    {
-        subtitle_index = Some(stream.index);
-        let path = directory.join("original-subtitles.sup");
-        run_tool(
-            &tools.ffmpeg,
-            &strings(&[
-                "-nostdin",
-                "-y",
-                "-v",
-                "error",
-                "-i",
-                &input.to_string_lossy(),
-                "-map",
-                &format!("0:{}", stream.index),
-                "-c",
-                "copy",
-                &path.to_string_lossy(),
-            ]),
-            cancelled,
-        )?;
-        match ocr_pgs(tools, &path, directory, duration_ms, cancelled, progress) {
-            Ok(segments) => (segments, "pgs_ocr".to_owned()),
-            Err(error) if options.subtitle_mode == "auto" && error.code != "cancelled" => {
-                warnings.push(format!(
-                    "图片字幕识别未完成，改用本地语音转写：{}",
-                    error.message
-                ));
-                (
-                    transcribe(tools, &audio, directory, cancelled, progress)?,
-                    "local_speech".to_owned(),
-                )
+    }
+    if options.subtitle_mode != "speech" && selected.is_none() {
+        for stream in subtitles
+            .iter()
+            .filter(|s| s.codec_name == "hdmv_pgs_subtitle")
+        {
+            let path = directory.join("original-subtitles.sup");
+            let result = extract_stream(tools, input, stream.index, &path, true, cancelled)
+                .and_then(|()| scan_pgs(tools, &path, directory, duration_ms, cancelled, progress));
+            match result {
+                Ok(mut track) => {
+                    let repaired = if automatic && !track.gaps.is_empty() {
+                        track.repair(&mut warnings, progress, |start, end| {
+                            recognize_speech(
+                                tools,
+                                &audio,
+                                directory,
+                                Some((start, end)),
+                                cancelled,
+                            )
+                        })?
+                    } else {
+                        0
+                    };
+                    if repaired < track.gaps.len() {
+                        warnings.push(format!(
+                            "已保留识别出的图片字幕，另有 {} 个片段未取得对白。",
+                            track.gaps.len() - repaired
+                        ));
+                    }
+                    let source = if repaired > 0 {
+                        "pgs_ocr_speech"
+                    } else if !track.gaps.is_empty() {
+                        "pgs_ocr_partial"
+                    } else {
+                        "pgs_ocr"
+                    };
+                    selected = Some((track.segments, source, Some(stream.index)));
+                    break;
+                }
+                Err(e) if automatic && e.code != "cancelled" => {
+                    warnings.push(format!("图片字幕轨 {} 不可用：{}", stream.index, e.message));
+                }
+                Err(e) => return Err(e),
             }
-            Err(error) => return Err(error),
         }
-    } else {
-        if options.subtitle_mode == "embedded" {
+    }
+    let (segments, text_source, subtitle_index) = match selected {
+        Some(selection) => selection,
+        None if options.subtitle_mode == "embedded" => {
             return Err(AppError::new(
                 "unsupported",
                 "所选字幕格式无法读取，请选择本地转写。",
             ));
         }
-        (
-            transcribe(tools, &audio, directory, cancelled, progress)?,
-            "local_speech".to_owned(),
-        )
+        None => {
+            let stage = if automatic {
+                "speech_fallback"
+            } else {
+                "transcribe"
+            };
+            let segments =
+                transcribe(tools, &audio, directory, cancelled, &|_, current, total| {
+                    progress(stage, current, total)
+                })?;
+            (segments, "local_speech", None)
+        }
     };
     if segments.is_empty() {
         return Err(AppError::new(
@@ -580,7 +575,7 @@ pub(crate) fn import_resolved_media(
         audio_path: audio,
         audio_stream: audio_stream.index,
         subtitle_stream: subtitle_index,
-        text_source,
+        text_source: text_source.into(),
         warnings,
         segments,
     };
@@ -590,6 +585,39 @@ pub(crate) fn import_resolved_media(
     )?;
     progress("ready", 1, 1);
     Ok(result)
+}
+
+fn extract_stream(
+    tools: &MediaTools,
+    input: &Path,
+    index: usize,
+    output: &Path,
+    bitmap: bool,
+    cancelled: &AtomicBool,
+) -> Result<(), AppError> {
+    let (option, value) = if bitmap {
+        ("-c", "copy")
+    } else {
+        ("-f", "srt")
+    };
+    run_tool(
+        &tools.ffmpeg,
+        &strings(&[
+            "-nostdin",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            &input.to_string_lossy(),
+            "-map",
+            &format!("0:{index}"),
+            option,
+            value,
+            &output.to_string_lossy(),
+        ]),
+        cancelled,
+    )?;
+    Ok(())
 }
 
 pub(crate) fn external_segments(
@@ -740,32 +768,45 @@ pub fn transcribe(
     cancelled: &AtomicBool,
     progress: &dyn Fn(&str, usize, usize),
 ) -> Result<Vec<Segment>, AppError> {
+    progress("transcribe", 0, 1);
+    let segments = recognize_speech(tools, audio, directory, None, cancelled)?;
+    progress("transcribe", 1, 1);
+    Ok(segments)
+}
+
+fn recognize_speech(
+    tools: &MediaTools,
+    audio: &Path,
+    directory: &Path,
+    window: Option<(i64, i64)>,
+    cancelled: &AtomicBool,
+) -> Result<Vec<Segment>, AppError> {
     if !tools.whisper.is_file() || !tools.whisper_model.is_file() {
         return Err(AppError::new(
             "resource_missing",
             "本地语音识别程序或模型尚未准备完成。",
         ));
     }
-    let wav = directory.join("speech-16k.wav");
-    run_tool(
-        &tools.ffmpeg,
-        &strings(&[
-            "-nostdin",
-            "-y",
-            "-v",
-            "error",
-            "-i",
-            &audio.to_string_lossy(),
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-            &wav.to_string_lossy(),
-        ]),
-        cancelled,
-    )?;
-    progress("transcribe", 0, 1);
-    let base = directory.join("transcribed");
+    // A fresh directory prevents a previous cue's JSON being mistaken for this one.
+    let scratch = tempfile::tempdir_in(directory)?;
+    let wav = scratch.path().join("speech-16k.wav");
+    let mut args = strings(&["-nostdin", "-y", "-v", "error"]);
+    if let Some((start, _)) = window {
+        args.extend(["-ss".into(), format!("{start}ms")]);
+    }
+    args.extend(["-i".into(), audio.to_string_lossy().into_owned()]);
+    if let Some((start, end)) = window {
+        args.extend(["-t".into(), format!("{}ms", end - start)]);
+    }
+    args.extend(strings(&[
+        "-ar",
+        "16000",
+        "-ac",
+        "1",
+        &wav.to_string_lossy(),
+    ]));
+    run_tool(&tools.ffmpeg, &args, cancelled)?;
+    let base = scratch.path().join("transcribed");
     run_tool(
         &tools.whisper,
         &strings(&[
@@ -777,7 +818,9 @@ pub fn transcribe(
             "en",
             "-t",
             "2",
-            "-ojf",
+            // Full JSON includes token fragments which can split a UTF-8 character (e.g. ♪).
+            // Segment JSON supplies the complete text and all offsets used below.
+            "-oj",
             "-of",
             &base.to_string_lossy(),
         ]),
@@ -806,8 +849,80 @@ pub fn transcribe(
             });
         }
     }
-    progress("transcribe", 1, 1);
     Ok(result)
+}
+
+struct PgsGap {
+    index: usize,
+    start_ms: i64,
+    end_ms: i64,
+}
+
+#[derive(Default)]
+struct PgsTrack {
+    segments: Vec<Segment>,
+    gaps: Vec<PgsGap>,
+}
+
+impl PgsTrack {
+    fn repair(
+        &mut self,
+        warnings: &mut Vec<String>,
+        progress: &dyn Fn(&str, usize, usize),
+        recognize: impl Fn(i64, i64) -> Result<Vec<Segment>, AppError>,
+    ) -> Result<usize, AppError> {
+        let total = self.gaps.len();
+        let mut repaired = 0;
+        let mut reported_error = false;
+        for (position, gap) in self.gaps.iter().enumerate() {
+            progress("pgs_repair", position, total);
+            // Never overlay a second transcription on dialogue already present.
+            if self
+                .segments
+                .iter()
+                .any(|s| s.start_ms < gap.end_ms && gap.start_ms < s.end_ms)
+            {
+                continue;
+            }
+            let lines = match recognize(gap.start_ms, gap.end_ms) {
+                Ok(lines) => lines,
+                Err(e) if e.code == "cancelled" => return Err(e),
+                Err(e) => {
+                    if !reported_error {
+                        reported_error = true;
+                        warnings.push(format!("片段语音补识失败：{}", e.message));
+                    }
+                    if e.code == "resource_missing" {
+                        break;
+                    }
+                    continue;
+                }
+            };
+            // Whisper offsets are relative to the clip. Keep the original cue boundaries.
+            let text = lines
+                .iter()
+                .map(|line| line.text.trim())
+                .filter(|s| s.chars().any(|c| c.is_ascii_alphabetic()))
+                .filter(|s| {
+                    !(s.starts_with('[') && s.ends_with(']')
+                        || s.starts_with('(') && s.ends_with(')'))
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !text.is_empty() {
+                self.segments.push(Segment {
+                    location_key: format!("speech:pgs:{}", gap.index),
+                    text,
+                    start_ms: gap.start_ms,
+                    end_ms: gap.end_ms,
+                });
+                repaired += 1;
+            }
+        }
+        self.segments.sort_by_key(|s| s.start_ms);
+        progress("pgs_repair", total, total);
+        Ok(repaired)
+    }
 }
 
 pub fn ocr_pgs(
@@ -818,6 +933,17 @@ pub fn ocr_pgs(
     cancelled: &AtomicBool,
     progress: &dyn Fn(&str, usize, usize),
 ) -> Result<Vec<Segment>, AppError> {
+    Ok(scan_pgs(tools, sup, directory, duration_ms, cancelled, progress)?.segments)
+}
+
+fn scan_pgs(
+    tools: &MediaTools,
+    sup: &Path,
+    directory: &Path,
+    duration_ms: i64,
+    cancelled: &AtomicBool,
+    progress: &dyn Fn(&str, usize, usize),
+) -> Result<PgsTrack, AppError> {
     let bytes = std::fs::read(sup)?;
     let mut parser = PgsParser::new();
     let count = parser.parse(&bytes);
@@ -827,9 +953,9 @@ pub fn ocr_pgs(
             "PGS 字幕没有有效的显示片段。",
         ));
     }
-    let mut results: Vec<Segment> = Vec::new();
-    let mut recognized = HashMap::<String, String>::new();
-    let mut empty_visible_cues = 0;
+    let mut track = PgsTrack::default();
+    let mut recognized = HashMap::new();
+    let mut first_error = None;
     for index in 0..count {
         if cancelled.load(Ordering::Relaxed) {
             return Err(AppError::new("cancelled", "图片字幕识别已取消。"));
@@ -839,156 +965,192 @@ pub fn ocr_pgs(
         }
         let start = parser.get_cue_start_time(index).round() as i64;
         let end = (parser.get_cue_end_time(index).round() as i64).min(duration_ms);
-        if end <= start {
+        if end <= start || start < 0 {
             continue;
         }
-        let frame = parser.render_at_index(index).ok_or_else(|| {
-            AppError::new(
-                "invalid_data",
-                format!("PGS 片段 {index} 解码失败：{}", parser.last_render_issue()),
-            )
-        })?;
-        if frame.compositions.is_empty() {
-            return Err(AppError::new("invalid_data", "PGS 可见片段没有图像。"));
-        }
-        let min_x = frame
-            .compositions
-            .iter()
-            .map(|c| c.x as u32)
-            .min()
-            .unwrap_or(0);
-        let min_y = frame
-            .compositions
-            .iter()
-            .map(|c| c.y as u32)
-            .min()
-            .unwrap_or(0);
-        let max_x = frame
-            .compositions
-            .iter()
-            .map(|c| c.x as u32 + c.width as u32)
-            .max()
-            .unwrap_or(0);
-        let max_y = frame
-            .compositions
-            .iter()
-            .map(|c| c.y as u32 + c.height as u32)
-            .max()
-            .unwrap_or(0);
-        if max_x <= min_x
-            || max_y <= min_y
-            || (max_x - min_x) as u64 * (max_y - min_y) as u64 > 16_777_216
-        {
-            return Err(AppError::new("invalid_data", "PGS 图像尺寸无效。"));
-        }
-        let mut image = GrayImage::from_pixel(max_x - min_x + 40, max_y - min_y + 40, Luma([255]));
-        for composition in frame.compositions {
-            if composition.rgba.len()
-                != composition.width as usize * composition.height as usize * 4
-            {
-                return Err(AppError::new("invalid_data", "PGS 图像数据长度无效。"));
-            }
-            for y in 0..composition.height as u32 {
-                for x in 0..composition.width as u32 {
-                    let pos = ((y * composition.width as u32 + x) * 4) as usize;
-                    let pixel = &composition.rgba[pos..pos + 4];
-                    if pixel[3] < 24 {
-                        continue;
-                    }
-                    let luminance =
-                        ((pixel[0] as u32 * 299 + pixel[1] as u32 * 587 + pixel[2] as u32 * 114)
-                            / 1000) as u8;
-                    if luminance > 128 {
-                        image.put_pixel(
-                            composition.x as u32 - min_x + x + 20,
-                            composition.y as u32 - min_y + y + 20,
-                            Luma([255 - luminance]),
-                        );
-                    }
-                }
-            }
-        }
-        let key = format!(
-            "{}x{}:{}",
-            image.width(),
-            image.height(),
-            digest(image.as_raw())
+        let cue = recognize_pgs_cue(
+            tools,
+            &mut parser,
+            index,
+            directory,
+            &mut recognized,
+            cancelled,
         );
-        let text = if let Some(text) = recognized.get(&key) {
-            text.clone()
-        } else {
-            // PGS contains small italic glyphs. Keep spacing at a useful OCR
-            // resolution, and treat a single printed line as a line, not a block.
-            let mut line_count = 0;
-            let mut in_line = false;
-            for row in image.rows() {
-                let ink = row.into_iter().any(|pixel| pixel[0] < 128);
-                if ink && !in_line {
-                    line_count += 1;
-                }
-                in_line = ink;
+        progress("pgs_ocr", index + 1, count);
+        let text = match cue {
+            Ok(None) => continue, // A clear frame has no dialogue to recover.
+            Ok(Some(text)) => text,
+            Err(e) if e.code == "cancelled" => return Err(e),
+            Err(e) => {
+                first_error.get_or_insert(e);
+                String::new()
             }
-            let image = if image.height() <= 300 && image.width() <= 4096 {
-                image::imageops::resize(&image, image.width() * 2, image.height() * 2, image::imageops::FilterType::Lanczos3)
-            } else { image };
-            let path = directory.join(format!("pgs-{index}.png"));
-            image
-                .save(&path)
-                .map_err(|e| AppError::new("io_error", e.to_string()))?;
-            let mut arguments = strings(&[
-                    &path.to_string_lossy(),
-                    "stdout",
-                    "-l",
-                    "eng",
-                    "--psm",
-                    if line_count == 1 { "7" } else { "6" },
-                    "--oem",
-                    "1",
-                    "--dpi",
-                    "300",
-                ]);
-            if let Some(data) = &tools.pgs_tessdata {
-                arguments.extend(["--tessdata-dir".into(), data.to_string_lossy().into_owned()]);
-            }
-            let output = run_tool(
-                &tools.tesseract,
-                &arguments,
-                cancelled,
-            )?;
-            let text = String::from_utf8_lossy(&output).trim().to_owned();
-            if index > 4 {
-                let _ = std::fs::remove_file(&path);
-            }
-            recognized.insert(key, text.clone());
-            text
         };
         if text.is_empty() {
-            empty_visible_cues += 1;
+            track.gaps.push(PgsGap {
+                index,
+                start_ms: start,
+                end_ms: end,
+            });
             continue;
         }
-        if let Some(previous) = results.last_mut()
+        if !text.chars().any(char::is_alphanumeric) {
+            continue;
+        }
+        if let Some(previous) = track.segments.last_mut()
             && previous.text == text
             && start <= previous.end_ms + 50
         {
-            previous.end_ms = end;
+            previous.end_ms = previous.end_ms.max(end);
             continue;
         }
-        results.push(Segment {
+        track.segments.push(Segment {
             location_key: format!("pgs:{index}"),
             text,
             start_ms: start,
             end_ms: end,
         });
-        progress("pgs_ocr", index + 1, count);
     }
-    if results.is_empty() || empty_visible_cues > 0 {
-        return Err(AppError::new(
-            "invalid_data",
-            format!("图片字幕有 {empty_visible_cues} 个可见片段未能识别。"),
-        ));
+    if track.segments.is_empty() {
+        return Err(first_error
+            .unwrap_or_else(|| AppError::new("invalid_data", "图片字幕没有识别出可用对白。")));
     }
     progress("pgs_ocr", count, count);
-    Ok(results)
+    Ok(track)
+}
+
+fn recognize_pgs_cue(
+    tools: &MediaTools,
+    parser: &mut PgsParser,
+    index: usize,
+    directory: &Path,
+    recognized: &mut HashMap<String, String>,
+    cancelled: &AtomicBool,
+) -> Result<Option<String>, AppError> {
+    let frame = parser.render_at_index(index).ok_or_else(|| {
+        AppError::new(
+            "invalid_data",
+            format!("PGS 片段 {index} 解码失败：{}", parser.last_render_issue()),
+        )
+    })?;
+    if frame.compositions.is_empty() {
+        return Err(AppError::new("invalid_data", "PGS 可见片段没有图像。"));
+    }
+    let min_x = frame
+        .compositions
+        .iter()
+        .map(|c| c.x as u32)
+        .min()
+        .unwrap_or(0);
+    let min_y = frame
+        .compositions
+        .iter()
+        .map(|c| c.y as u32)
+        .min()
+        .unwrap_or(0);
+    let max_x = frame
+        .compositions
+        .iter()
+        .map(|c| c.x as u32 + c.width as u32)
+        .max()
+        .unwrap_or(0);
+    let max_y = frame
+        .compositions
+        .iter()
+        .map(|c| c.y as u32 + c.height as u32)
+        .max()
+        .unwrap_or(0);
+    if max_x <= min_x
+        || max_y <= min_y
+        || (max_x - min_x) as u64 * (max_y - min_y) as u64 > 16_777_216
+    {
+        return Err(AppError::new("invalid_data", "PGS 图像尺寸无效。"));
+    }
+    let mut image = GrayImage::from_pixel(max_x - min_x + 40, max_y - min_y + 40, Luma([255]));
+    for composition in frame.compositions {
+        if composition.rgba.len() != composition.width as usize * composition.height as usize * 4 {
+            return Err(AppError::new("invalid_data", "PGS 图像数据长度无效。"));
+        }
+        for y in 0..composition.height as u32 {
+            for x in 0..composition.width as u32 {
+                let pos = ((y * composition.width as u32 + x) * 4) as usize;
+                let pixel = &composition.rgba[pos..pos + 4];
+                if pixel[3] < 24 {
+                    continue;
+                }
+                let luminance = ((pixel[0] as u32 * 299
+                    + pixel[1] as u32 * 587
+                    + pixel[2] as u32 * 114)
+                    / 1000) as u8;
+                if luminance > 128 {
+                    image.put_pixel(
+                        composition.x as u32 - min_x + x + 20,
+                        composition.y as u32 - min_y + y + 20,
+                        Luma([255 - luminance]),
+                    );
+                }
+            }
+        }
+    }
+    if !image.as_raw().iter().any(|&pixel| pixel < 128) {
+        return Ok(None);
+    }
+    let key = format!(
+        "{}x{}:{}",
+        image.width(),
+        image.height(),
+        digest(image.as_raw())
+    );
+    let text = if let Some(text) = recognized.get(&key) {
+        text.clone()
+    } else {
+        // PGS contains small italic glyphs. Keep spacing at a useful OCR
+        // resolution, and treat a single printed line as a line, not a block.
+        let mut line_count = 0;
+        let mut in_line = false;
+        for row in image.rows() {
+            let ink = row.into_iter().any(|pixel| pixel[0] < 128);
+            if ink && !in_line {
+                line_count += 1;
+            }
+            in_line = ink;
+        }
+        let image = if image.height() <= 300 && image.width() <= 4096 {
+            image::imageops::resize(
+                &image,
+                image.width() * 2,
+                image.height() * 2,
+                image::imageops::FilterType::Lanczos3,
+            )
+        } else {
+            image
+        };
+        let path = directory.join(format!("pgs-{index}.png"));
+        image
+            .save(&path)
+            .map_err(|e| AppError::new("io_error", e.to_string()))?;
+        let mut arguments = strings(&[
+            &path.to_string_lossy(),
+            "stdout",
+            "-l",
+            "eng",
+            "--psm",
+            if line_count == 1 { "7" } else { "6" },
+            "--oem",
+            "1",
+            "--dpi",
+            "300",
+        ]);
+        if let Some(data) = &tools.pgs_tessdata {
+            arguments.extend(["--tessdata-dir".into(), data.to_string_lossy().into_owned()]);
+        }
+        let output = run_tool(&tools.tesseract, &arguments, cancelled);
+        let _ = std::fs::remove_file(&path);
+        let text = String::from_utf8_lossy(&output?).trim().to_owned();
+        recognized.insert(key, text.clone());
+        text
+    };
+    Ok(Some(text))
 }
 
 pub fn extract_clip(

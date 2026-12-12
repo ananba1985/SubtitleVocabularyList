@@ -100,7 +100,7 @@ impl Store {
     pub(crate) fn ocr_dictionary_explanation(&self, text: &str) -> Result<Option<Explanation>, AppError> {
         let Some(value) = self.base_dictionary()?.ocr_explanation(text)? else { return Ok(None); };
         let witnessed: bool = self.connection()?.query_row(
-            "SELECT EXISTS(SELECT 1 FROM occurrences o JOIN sources s ON s.id=o.source_id JOIN examples e ON e.id=o.example_id WHERE o.candidate_key=? AND s.text_source='pgs_ocr' AND e.archived=0)",
+            "SELECT EXISTS(SELECT 1 FROM occurrences o JOIN sources s ON s.id=o.source_id JOIN examples e ON e.id=o.example_id WHERE o.candidate_key=? AND s.text_source IN ('pgs_ocr','pgs_ocr_partial','pgs_ocr_speech') AND e.location_key NOT LIKE 'speech:%' AND e.archived=0)",
             [crate::vocabulary::normalize(text)], |row| row.get(0),
         )?;
         Ok(witnessed.then_some(value))
@@ -109,7 +109,7 @@ impl Store {
     pub(crate) fn model_sentence_text(&self, sentence: &str) -> Result<String, AppError> {
         if !sentence.contains('|') { return Ok(sentence.to_owned()); }
         let ocr: bool = self.connection()?.query_row(
-            "SELECT EXISTS(SELECT 1 FROM examples e JOIN sources s ON s.id=e.source_id WHERE e.text=? AND s.text_source='pgs_ocr' AND e.archived=0)",
+            "SELECT EXISTS(SELECT 1 FROM examples e JOIN sources s ON s.id=e.source_id WHERE e.text=? AND s.text_source IN ('pgs_ocr','pgs_ocr_partial','pgs_ocr_speech') AND e.location_key NOT LIKE 'speech:%' AND e.archived=0)",
             [sentence], |row| row.get(0),
         )?;
         if !ocr { return Ok(sentence.to_owned()); }

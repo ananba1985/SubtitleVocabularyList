@@ -203,6 +203,10 @@ svl_ipc_macros::catalog! {
         corpus::candidate_decide,
         corpus::source_example_update,
         vocabulary::entries_list,
+        vocabulary::library_rows,
+        vocabulary::library_sources,
+        vocabulary::study_counts,
+        vocabulary::study_resume,
         vocabulary::entry_get,
         vocabulary::entry_update,
         vocabulary::collection_prepare,
@@ -227,6 +231,8 @@ svl_ipc_macros::catalog! {
         learning::practice_file_pick,
         #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
         learning::practice_import,
+        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
+        learning::practice_episode,
         #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
         learning::practice_progress_save,
         #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]

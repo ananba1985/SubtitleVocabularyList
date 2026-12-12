@@ -7,7 +7,7 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PracticeSentence {
@@ -16,7 +16,7 @@ pub struct PracticeSentence {
     pub end_ms: Option<i64>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PracticeChapter {
@@ -82,7 +82,12 @@ struct SavedProgress {
 fn save_state(connection: &Connection, state: &PracticeState) -> Result<SavedProgress, AppError> {
     let saved = SavedProgress {
         document_id: state.document.id.clone(),
-        chapter_lengths: state.document.chapters.iter().map(|chapter| chapter.sentences.len()).collect(),
+        chapter_lengths: state
+            .document
+            .chapters
+            .iter()
+            .map(|chapter| chapter.sentences.len())
+            .collect(),
         progress: state.progress.clone(),
     };
     connection.execute("INSERT INTO settings(key,value_json) VALUES ('practice_document',?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json", [serde_json::to_string(&state.document)?])?;
@@ -97,28 +102,51 @@ fn save_progress(connection: &Connection, saved: &SavedProgress) -> Result<(), A
 }
 
 fn load_progress(connection: &Connection) -> Result<Option<SavedProgress>, AppError> {
-    let value: Option<String> = connection.query_row("SELECT value_json FROM settings WHERE key='practice_progress'", [], |row| row.get(0)).optional()?;
+    let value: Option<String> = connection
+        .query_row(
+            "SELECT value_json FROM settings WHERE key='practice_progress'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
     if let Some(value) = value {
         return Ok(Some(serde_json::from_str(&value)?));
     }
     // Upgrade the old combined record only when this feature is read or saved.
-    let legacy: Option<String> = connection.query_row("SELECT value_json FROM settings WHERE key='practice'", [], |row| row.get(0)).optional()?;
-    legacy.map(|value| {
-        let state: PracticeState = serde_json::from_str(&value)?;
-        save_state(connection, &state)
-    }).transpose()
+    let legacy: Option<String> = connection
+        .query_row(
+            "SELECT value_json FROM settings WHERE key='practice'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    legacy
+        .map(|value| {
+            let state: PracticeState = serde_json::from_str(&value)?;
+            save_state(connection, &state)
+        })
+        .transpose()
 }
 
 impl Store {
     pub fn practice_get(&self) -> Result<Option<PracticeState>, AppError> {
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
-        let Some(saved) = load_progress(&transaction)? else { return Ok(None); };
-        let value: String = transaction.query_row("SELECT value_json FROM settings WHERE key='practice_document'", [], |row| row.get(0))?;
+        let Some(saved) = load_progress(&transaction)? else {
+            return Ok(None);
+        };
+        let value: String = transaction.query_row(
+            "SELECT value_json FROM settings WHERE key='practice_document'",
+            [],
+            |row| row.get(0),
+        )?;
         transaction.commit()?;
         drop(connection);
         let document: PracticeDocument = serde_json::from_str(&value)?;
-        Ok(Some(PracticeState { document, progress: saved.progress }))
+        Ok(Some(PracticeState {
+            document,
+            progress: saved.progress,
+        }))
     }
 
     fn practice_save(&self, state: &PracticeState) -> Result<(), AppError> {
@@ -129,11 +157,101 @@ impl Store {
         Ok(())
     }
 
+    pub fn practice_episode(&self, source_id: Option<String>) -> Result<PracticeState, AppError> {
+        let previous = self.practice_get()?;
+        let mut db = self.connection()?;
+        let tx = db.transaction()?;
+        let Some(id) = source_id else {
+            let json: String = tx
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key='practice_reading'",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| AppError::new("not_found", "还没有可以恢复的阅读或课程。"))?;
+            let reading = serde_json::from_str(&json)?;
+            save_state(&tx, &reading)?;
+            tx.execute("DELETE FROM settings WHERE key='practice_reading'", [])?;
+            tx.commit()?;
+            return Ok(reading);
+        };
+        let (title, audio): (String,Option<String>) = tx.query_row(
+            "SELECT title,audio_path FROM sources WHERE id=? AND kind='video' AND corpus_path IS NOT NULL", [&id],
+            |row| Ok((row.get(0)?,row.get(1)?)))?;
+        let audio_file = audio.and_then(|path| {
+            let file = dunce::canonicalize(path).ok()?;
+            let relative = file
+                .strip_prefix(dunce::canonicalize(self.root()).ok()?)
+                .ok()?;
+            if !file.is_file()
+                || !(relative.starts_with("corpora")
+                    || relative.starts_with("jobs")
+                    || relative.starts_with("media"))
+            {
+                return None;
+            }
+            Some(relative.to_string_lossy().replace('\\', "/"))
+        });
+        let sentences = tx.prepare("SELECT DISTINCT text,start_ms,end_ms FROM examples WHERE source_id=? AND archived=0 AND start_ms>=0 AND end_ms>start_ms AND trim(text)<>'' ORDER BY start_ms,end_ms,text")?
+            .query_map([&id],|row|Ok(PracticeSentence{text:row.get(0)?, start_ms:row.get(1)?,end_ms:row.get(2)?}))?
+            .collect::<Result<Vec<_>,_>>()?;
+        if sentences.is_empty() {
+            return Err(AppError::new(
+                "not_found",
+                "没有带时间的对白，请先完成字幕导入。",
+            ));
+        }
+        let chapters = sentences
+            .chunks(30)
+            .enumerate()
+            .map(|(i, lines)| PracticeChapter {
+                title: format!("对白 {}–{}", i * 30 + 1, i * 30 + lines.len()),
+                sentences: lines.to_vec(),
+            })
+            .collect();
+        let mut progress = PracticeProgress {
+            audio_mode: if audio_file.is_some() {
+                "original"
+            } else {
+                "voice"
+            }
+            .into(),
+            ..Default::default()
+        };
+        if let Some(old) = previous {
+            if old.document.kind != "影视对白" {
+                tx.execute(
+                    "INSERT OR REPLACE INTO settings(key,value_json) VALUES ('practice_reading',?)",
+                    [serde_json::to_string(&old)?],
+                )?;
+            } else if old.document.id == id && old.document.chapters == chapters {
+                progress = old.progress;
+                if audio_file.is_none() {
+                    progress.audio_mode = "voice".into();
+                }
+            }
+        }
+        let state = PracticeState {
+            document: PracticeDocument {
+                id,
+                title,
+                kind: "影视对白".into(),
+                chapters,
+                audio_file,
+            },
+            progress,
+        };
+        save_state(&tx, &state)?;
+        tx.commit()?;
+        Ok(state)
+    }
+
     pub fn practice_import(
         &self,
         mut document: PracticeDocument,
     ) -> Result<PracticeState, AppError> {
-        if document.title.trim().is_empty() || document.chapters.is_empty() || document.chapters.iter().any(|chapter| chapter.sentences.is_empty() || chapter.sentences.iter().any(|sentence| sentence.text.trim().is_empty() || !matches!((sentence.start_ms, sentence.end_ms), (None, None)) && !matches!((sentence.start_ms, sentence.end_ms), (Some(start), Some(end)) if start >= 0 && end > start))) {
+        if document.kind == "影视对白" || document.title.trim().is_empty() || document.chapters.is_empty() || document.chapters.iter().any(|chapter| chapter.sentences.is_empty() || chapter.sentences.iter().any(|sentence| sentence.text.trim().is_empty() || !matches!((sentence.start_ms, sentence.end_ms), (None, None)) && !matches!((sentence.start_ms, sentence.end_ms), (Some(start), Some(end)) if start >= 0 && end > start))) {
             return Err(AppError::new("invalid_input", "练习文字或时间位置无效。"));
         }
         if let Some(file) = &document.audio_file {
@@ -222,6 +340,7 @@ impl Store {
         let state = PracticeState { document, progress };
         self.practice_save(&state)?;
         if let Some(old_file) = previous.and_then(|state| state.document.audio_file)
+            && old_file.starts_with("media/practice/")
             && Some(&old_file) != state.document.audio_file.as_ref()
         {
             let _ = std::fs::remove_file(self.root().join(old_file));
@@ -286,6 +405,11 @@ impl Store {
             .get(chapter)
             .and_then(|value| value.sentences.get(sentence))
             .ok_or_else(|| AppError::new("not_found", "练习句子不存在。"))?;
+        if state.document.kind == "影视对白" {
+            let id: String = self.connection()?.query_row("SELECT id FROM examples WHERE source_id=? AND text=? AND start_ms=? AND end_ms=? AND archived=0 ORDER BY id LIMIT 1",
+                params![document_id, sentence_text.text, sentence_text.start_ms, sentence_text.end_ms], |row|row.get(0))?;
+            return self.source_example(document_id, &id);
+        }
         let input = ExampleInput {
             text: sentence_text.text.clone(),
             source_id: Some(document_id.into()),
@@ -332,7 +456,15 @@ mod tests {
                 audio_file: Some(file.clone()),
             })
             .unwrap();
-        let saved_document: String = store.connection().unwrap().query_row("SELECT value_json FROM settings WHERE key='practice_document'", [], |row| row.get(0)).unwrap();
+        let saved_document: String = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT value_json FROM settings WHERE key='practice_document'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         let changes = store.connection().unwrap().total_changes();
         store
             .practice_progress_save(
@@ -346,7 +478,18 @@ mod tests {
             )
             .unwrap();
         assert_eq!(store.connection().unwrap().total_changes() - changes, 1);
-        assert_eq!(store.connection().unwrap().query_row("SELECT value_json FROM settings WHERE key='practice_document'", [], |row| row.get::<_, String>(0)).unwrap(), saved_document);
+        assert_eq!(
+            store
+                .connection()
+                .unwrap()
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key='practice_document'",
+                    [],
+                    |row| row.get::<_, String>(0)
+                )
+                .unwrap(),
+            saved_document
+        );
         let example = store.practice_example(&state.document.id, 0, 0).unwrap();
         let result = store
             .collect(&vocabulary::CollectionInput {
@@ -382,11 +525,20 @@ mod tests {
         assert_eq!(same.document.id, resumed.document.id);
         assert_eq!(same.progress.copy, "Every small");
         let new_file = reopened.practice_audio_save(b"second recording").unwrap();
-        let replacement = reopened.practice_import(PracticeDocument {
-            audio_file: Some(new_file), ..resumed.document
-        }).unwrap();
+        let replacement = reopened
+            .practice_import(PracticeDocument {
+                audio_file: Some(new_file),
+                ..resumed.document
+            })
+            .unwrap();
         assert_ne!(replacement.document.id, same.document.id);
-        assert_ne!(reopened.practice_example(&replacement.document.id, 0, 0).unwrap().id, entry.examples[0].id);
+        assert_ne!(
+            reopened
+                .practice_example(&replacement.document.id, 0, 0)
+                .unwrap()
+                .id,
+            entry.examples[0].id
+        );
     }
 
     #[test]
@@ -398,18 +550,47 @@ mod tests {
                 "chapters":[{"title":"Chapter","sentences":[{"text":"Every small step helps.","startMs":null,"endMs":null}]}],"audioFile":null},
             "chapterIndex":0,"sentenceIndex":0,"copy":"Every small","speed":0.85,"audioMode":"voice","voiceId":"fixture-voice"
         });
-        store.connection().unwrap().execute("INSERT INTO settings(key,value_json) VALUES ('practice',?)", [legacy.to_string()]).unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO settings(key,value_json) VALUES ('practice',?)",
+                [legacy.to_string()],
+            )
+            .unwrap();
         let state = store.practice_get().unwrap().unwrap();
         assert_eq!(state.document.title, "Saved reading");
         assert_eq!(state.progress.copy, "Every small");
         assert_eq!(state.progress.voice_id, "fixture-voice");
-        store.practice_progress_save(&state.document.id, PracticeProgress { copy:"Every small step".into(), ..state.progress }).unwrap();
+        store
+            .practice_progress_save(
+                &state.document.id,
+                PracticeProgress {
+                    copy: "Every small step".into(),
+                    ..state.progress
+                },
+            )
+            .unwrap();
         drop(store);
         let reopened = Store::open(directory.path()).unwrap();
         let resumed = reopened.practice_get().unwrap().unwrap();
-        assert_eq!(resumed.document.chapters[0].sentences[0].text, "Every small step helps.");
+        assert_eq!(
+            resumed.document.chapters[0].sentences[0].text,
+            "Every small step helps."
+        );
         assert_eq!(resumed.progress.copy, "Every small step");
         assert_eq!(resumed.progress.speed, 0.85);
-        assert_eq!(reopened.connection().unwrap().query_row("SELECT COUNT(*) FROM settings WHERE key='practice'", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(
+            reopened
+                .connection()
+                .unwrap()
+                .query_row(
+                    "SELECT COUNT(*) FROM settings WHERE key='practice'",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+            0
+        );
     }
 }

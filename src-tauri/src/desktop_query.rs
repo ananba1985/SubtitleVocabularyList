@@ -429,9 +429,12 @@ fn create_query(app: &AppHandle, focus: bool) -> Result<(), AppError> {
         let size = window.outer_size().unwrap_or_default();
         let right = work.position.x + work.size.width as i32 - size.width as i32;
         let bottom = work.position.y + work.size.height as i32 - size.height as i32;
+        let gap = (12.0 * scale).round() as i32;
+        let x = if point.x + gap <= right { point.x + gap } else { point.x - gap - size.width as i32 };
+        let y = if point.y + gap <= bottom { point.y + gap } else { point.y - gap - size.height as i32 };
         let _ = window.set_position(tauri::PhysicalPosition::new(
-            (point.x + 12).clamp(work.position.x, right.max(work.position.x)),
-            (point.y + 12).clamp(work.position.y, bottom.max(work.position.y)),
+            x.clamp(work.position.x, right.max(work.position.x)),
+            y.clamp(work.position.y, bottom.max(work.position.y)),
         ));
     }
     Ok(())

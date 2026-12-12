@@ -37,11 +37,15 @@ pub(crate) async fn review_units(
     app: AppState<'_>,
     mode: String,
     dimension: String,
+    entry_id: Option<String>,
     offset: u32,
     limit: u32,
 ) -> Result<Vec<ReviewUnit>, AppError> {
     let app = app.inner().clone();
-    background(move || app.store.review_units(&mode, &dimension, offset, limit)).await
+    background(move || match entry_id {
+        Some(id) => app.store.review_for_entry(&mode, &dimension, offset, limit, &id),
+        None => app.store.review_units(&mode, &dimension, offset, limit),
+    }).await
 }
 
 #[svl_ipc_macros::command]
@@ -120,6 +124,16 @@ pub(crate) async fn practice_import(
 ) -> Result<crate::practice::PracticeState, AppError> {
     let app = app.inner().clone();
     background(move || app.store.practice_import(document)).await
+}
+
+#[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
+#[svl_ipc_macros::command]
+pub(crate) async fn practice_episode(
+    app: AppState<'_>,
+    source_id: Option<String>,
+) -> Result<crate::practice::PracticeState, AppError> {
+    let app = app.inner().clone();
+    background(move || app.store.practice_episode(source_id)).await
 }
 
 #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]

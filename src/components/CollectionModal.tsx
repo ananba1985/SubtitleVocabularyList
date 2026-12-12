@@ -22,7 +22,7 @@ export function CollectionModal({
 }: {
   seed: CollectionSeed;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (notice: string, entryId: string) => void;
   onMarked: () => void;
   onDraftChanged?: (seed: CollectionSeed) => void;
 }) {
@@ -190,8 +190,44 @@ export function CollectionModal({
         expectedRevision: match?.revision ?? null,
         saveAudio,
       });
-      await waitTask(started, setTask);
-      onSaved();
+      const receipt = await waitTask(started, setTask);
+      const saved = await call("entry_get", { entryId: receipt.entryId }).catch(
+        () => null,
+      );
+      const oldExamples = new Set(match?.examples.map((x) => x.id));
+      const oldAudio = new Set(
+        match?.examples.flatMap((x) => x.audio.map((a) => a.id)),
+      );
+      const related =
+        saved?.examples.filter((x) => receipt.exampleIds.includes(x.id)) ?? [];
+      const newExamples = related.filter((x) => !oldExamples.has(x.id)).length;
+      const newAudio = new Set(
+        related.flatMap((x) =>
+          x.audio
+            .filter((a) => a.state === "ready" && !oldAudio.has(a.id))
+            .map((a) => a.id),
+        ),
+      ).size;
+      const detail = saved
+        ? " · 新增例句 " +
+          newExamples +
+          " 条，原声 " +
+          newAudio +
+          " 段 · 主动收录 " +
+          saved.collectionCount +
+          " 次"
+        : "";
+      window.dispatchEvent(
+        new CustomEvent("svl_collected", {
+          detail: { text: saved?.text ?? text, sourceId: seed.sourceId },
+        }),
+      );
+      onSaved(
+        (receipt.created ? "已新增 " : "已合并到 ") +
+          (saved?.text ?? text) +
+          detail,
+        receipt.entryId,
+      );
     } catch (error) {
       setError(message(error));
     } finally {
@@ -288,22 +324,42 @@ export function CollectionModal({
           placeholder="没有自动上下文时可手动补充"
         />
       </label>
-      {seed.example && (
-        <p className="muted">
-          {seed.locationKey?.startsWith("practice:")
-            ? "原句和时间位置来自已导入课程；需要纠正时，请修订课程包后重新导入。"
-            : seed.locationKey?.startsWith("watch-ocr:")
-              ? "原句来自已核对的暂停帧；原声区间由你手动选择，不是字幕自动识别的起止时间。"
-              : features.mobile
-                ? "原句来自所选对白，本次保存会保留来源和时间。"
-                : "原句来自已选对白；需要纠正文字或时间时，可先在预习面板中修改。"}
-        </p>
+      {(seed.example || seed.sourceTitle) && (
+        <details className="source-options">
+          <summary>
+            来源与原声
+            {seed.example ? (saveAudio ? " · 保存原声" : " · 不保存原声") : ""}
+          </summary>
+          {seed.example && (
+            <p className="muted">
+              {seed.locationKey?.startsWith("practice:")
+                ? "原句和时间位置来自已导入课程；需要纠正时，请修订课程包后重新导入。"
+                : seed.locationKey?.startsWith("watch-ocr:")
+                  ? "原句来自已核对的暂停帧；原声区间由你手动选择，不是字幕自动识别的起止时间。"
+                  : features.mobile
+                    ? "原句来自所选对白，本次保存会保留来源和时间。"
+                    : "原句来自已选对白；需要纠正文字或时间时，可先在预习面板中修改。"}
+            </p>
+          )}
+          {seed.sourceTitle && (
+            <p className="muted">
+              来源：{seed.sourceTitle}。自动语境可在上方补充或修订。
+            </p>
+          )}
+          {seed.example && (
+            <label className="check-label">
+              <input
+                type="checkbox"
+                checked={saveAudio}
+                disabled={busy}
+                onChange={(event) => setSaveAudio(event.target.checked)}
+              />
+              保存对应原声，之后复习时使用
+            </label>
+          )}
+        </details>
       )}
-      {seed.sourceTitle && (
-        <p className="muted">
-          来源：{seed.sourceTitle}。自动语境可在上方补充或修订。
-        </p>
-      )}
+
       {features.mobile && (
         <details className="supplementary-lookup">
           <summary>按需查询／中文转英文</summary>
@@ -363,18 +419,7 @@ export function CollectionModal({
           />
         </details>
       )}
-      {seed.example && (
-        <label className="check-label">
-          <input
-            type="checkbox"
-            checked={saveAudio}
-            disabled={busy}
-            onChange={(event) => setSaveAudio(event.target.checked)}
-          />
-          保存对应原声，之后复习时使用
-        </label>
-      )}
-      {prepared && (
+      {prepared && prepared.matches.length > 0 && (
         <div className="merge-choice">
           <h3>保存到哪里</h3>
           <label className="check-label">

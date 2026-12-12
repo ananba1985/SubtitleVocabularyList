@@ -22,15 +22,24 @@ export type PracticePanel =
 export function usePracticeSession({
   dataDirectory,
   panel,
+  initialDictation = false,
   onPanelChange,
   collect,
 }: {
   dataDirectory: string;
   collect: (seed: CollectionSeed) => void;
   panel: PracticePanel;
+  initialDictation?: boolean;
   onPanelChange: (panel: PracticePanel) => void;
 }) {
   const { mobile } = useRuntimeFeatures();
+  const [repeat, setRepeat] = useState(1);
+  const remaining = useRef(1);
+  const [hints, setHints] = useState(0);
+  const [dictation, setDictation] = useState(initialDictation);
+  const [summary, setSummary] = useState("");
+  const results = useRef(new Map<string, boolean>());
+  const mistake = useRef(false);
   const nativeAudio = useRef("");
   const nativeTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const [state, setState] = useState<PracticeState | null>(null);
@@ -88,8 +97,17 @@ export function usePracticeSession({
   }
   function stopPlayback() {
     generation.current++;
-    if(nativeTimer.current){clearInterval(nativeTimer.current);nativeTimer.current=null;}
-    if(nativeAudio.current){void call("audio_control",{sessionId:nativeAudio.current,action:"close"}).catch(()=>{});nativeAudio.current="";}
+    if (nativeTimer.current) {
+      clearInterval(nativeTimer.current);
+      nativeTimer.current = null;
+    }
+    if (nativeAudio.current) {
+      void call("audio_control", {
+        sessionId: nativeAudio.current,
+        action: "close",
+      }).catch(() => {});
+      nativeAudio.current = "";
+    }
     audio.current?.pause();
     if (speechTask.current) {
       call("task_cancel", { taskId: speechTask.current }).catch(() => {});
@@ -114,7 +132,8 @@ export function usePracticeSession({
     }
     setStatus(notice);
   }
-  async function play(value: PracticeState) {
+  async function play(value: PracticeState, count = repeat) {
+    remaining.current = count;
     stopPlayback();
     const request = generation.current;
     setError("");
@@ -150,23 +169,48 @@ export function usePracticeSession({
         return;
       speechTask.current = null;
       if (mobile) {
-        const original=value.audioMode === "original" && !!value.document.audioFile;
-        const native=await call("audio_open",{path,startMs:original?line.startMs ?? 0:0,endMs:original?line.endMs:null,speed:value.speed});
-        if(request!==generation.current){void call("audio_control",{sessionId:native.sessionId,action:"close"});return;}
-        nativeAudio.current=native.sessionId;
-        let polling=false;
-        nativeTimer.current=setInterval(async()=>{
-          if(polling || request!==generation.current)return;polling=true;
+        const original =
+          value.audioMode === "original" && !!value.document.audioFile;
+        const native = await call("audio_open", {
+          path,
+          startMs: original ? (line.startMs ?? 0) : 0,
+          endMs: original ? line.endMs : null,
+          speed: value.speed,
+        });
+        if (request !== generation.current) {
+          void call("audio_control", {
+            sessionId: native.sessionId,
+            action: "close",
+          });
+          return;
+        }
+        nativeAudio.current = native.sessionId;
+        let polling = false;
+        nativeTimer.current = setInterval(async () => {
+          if (polling || request !== generation.current) return;
+          polling = true;
           try {
-            const next:ClipAudioState=await call("audio_state",{sessionId:native.sessionId});
-            if(request!==generation.current)return;
-            if(next.error)throw Error(next.error);
-            if(next.active && next.ended && next.played)finishPlayback();
-            else if(!next.active || (!next.playing && next.played)){stopWatching(false,"播放已暂停，可继续当前句。");}
-          }catch(e){if(request===generation.current){stopPlayback();setError(message(e));}}
-          finally{polling=false;}
-        },100);
-        setStatus(original?"正在播放课程原声。":"正在播放本机离线英语语音。");
+            const next: ClipAudioState = await call("audio_state", {
+              sessionId: native.sessionId,
+            });
+            if (request !== generation.current) return;
+            if (next.error) throw Error(next.error);
+            if (next.active && next.ended && next.played) finishPlayback();
+            else if (!next.active || (!next.playing && next.played)) {
+              stopWatching(false, "播放已暂停，可继续当前句。");
+            }
+          } catch (e) {
+            if (request === generation.current) {
+              stopPlayback();
+              setError(message(e));
+            }
+          } finally {
+            polling = false;
+          }
+        }, 100);
+        setStatus(
+          original ? "正在播放课程原声。" : "正在播放本机离线英语语音。",
+        );
         return;
       }
       audio.current.src = audioUrl(path);
@@ -203,6 +247,8 @@ export function usePracticeSession({
         void play(target);
       } else
         stopWatching(true, "已听到结尾，已返回开始听读时的位置和输入草稿。");
+    } else if (remaining.current !== 1) {
+      void play(value, Math.max(0, remaining.current - 1));
     } else {
       stopPlayback();
       setStatus("播放完成，可以重听或继续输入。");
@@ -301,6 +347,8 @@ export function usePracticeSession({
   useEffect(() => {
     setSelected("");
     setExplanation(null);
+    setHints(0);
+    mistake.current = false;
   }, [state?.document.id, state?.chapterIndex, state?.sentenceIndex]);
   useEffect(() => {
     activeSentence.current?.scrollIntoView({ block: "nearest" });
@@ -333,12 +381,34 @@ export function usePracticeSession({
     if (saveTimer.current) clearTimeout(saveTimer.current);
     if (current.current) save(current.current);
     await saveQueue.current;
-    if (bytes) document.audioFile = await call("practice_audio_save", {bytes:Array.from(bytes)});
+    if (bytes)
+      document.audioFile = await call("practice_audio_save", {
+        bytes: Array.from(bytes),
+      });
     const value = await call("practice_import", { document });
     update(value, false);
     onPanelChange(null);
     setStatus("已保存到本机，可离线练习并在下次打开时继续。");
     editor.current?.focus();
+  }
+  async function importEpisode(sourceId: string | null) {
+    if (watchReturn.current) stopWatching(true);
+    else stopPlayback();
+    setImporting(true);
+    setError("");
+    try {
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+      if (current.current) save(current.current);
+      await saveQueue.current;
+      const value = await call("practice_episode", { sourceId });
+      update(value, false);
+      onPanelChange(null);
+      setStatus(sourceId ? "已载入剧集对白。" : "已返回阅读进度。");
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setImporting(false);
+    }
   }
   async function importFile(file: File) {
     setImporting(true);
@@ -368,7 +438,31 @@ export function usePracticeSession({
     setState(changed);
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => save(changed), 250);
-    if (!composing && compareCopy(sentence!.text, copy).complete) {
+    if (composing) return;
+    const check = compareCopy(sentence!.text, copy);
+    if (check.wrong >= 0) mistake.current = true;
+    if (check.complete) {
+      const prefix = value.document.id + ":" + value.chapterIndex + ":";
+      results.current.set(
+        prefix + value.sentenceIndex,
+        !mistake.current && !hints,
+      );
+      if (value.sentenceIndex === chapter!.sentences.length - 1) {
+        const marks = chapter!.sentences.map((_, i) =>
+          results.current.get(prefix + i),
+        );
+        const mastered = marks.filter(Boolean).length;
+        setSummary(
+          chapter!.title +
+            " · 本次独立完成 " +
+            mastered +
+            " / " +
+            marks.length +
+            " 句，待加强 " +
+            (marks.length - mastered) +
+            " 句",
+        );
+      }
       const next = adjacentSentence(changed, 1);
       if (next) {
         move(next);
@@ -403,7 +497,8 @@ export function usePracticeSession({
     else stopPlayback();
     try {
       const example =
-        state.document.audioFile && sentence.startMs !== null
+        (state.document.audioFile || state.document.kind === "影视对白") &&
+        sentence.startMs !== null
           ? await call("practice_example", {
               documentId: state.document.id,
               chapter: state.chapterIndex,
@@ -429,7 +524,36 @@ export function usePracticeSession({
     }
   }
 
+  function nextUnmastered() {
+    if (!state || !chapter) return;
+    const prefix = state.document.id + ":" + state.chapterIndex + ":";
+    for (let n = 1; n <= chapter.sentences.length; n++) {
+      const i = (state.sentenceIndex + n) % chapter.sentences.length;
+      if (!results.current.get(prefix + i)) {
+        const target = { ...state, sentenceIndex: i, copy: "" };
+        move(target);
+        setHints(0);
+        mistake.current = false;
+        void play(target);
+        return;
+      }
+    }
+    setSummary("本章已全部独立完成。");
+  }
+  useEffect(() => {
+    setSummary("");
+  }, [state?.document.id]);
   return {
+    nextUnmastered,
+    repeat,
+    setRepeat,
+    dictation,
+    setDictation,
+    hints,
+    setHints,
+    summary,
+    setSummary,
+    importEpisode,
     error,
     state,
     sentence,

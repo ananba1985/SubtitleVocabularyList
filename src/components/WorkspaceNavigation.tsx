@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import brandIcon from "../assets/icon.svg";
 
 export const workspaceLabels = {
+  home: "学习首页",
   library: "我的单词本",
   watch: "边看边学",
   practice: "听读练习",
@@ -18,6 +19,7 @@ export const workspaceLabels = {
 export type WorkspaceTab = keyof typeof workspaceLabels;
 
 const daily = [
+  "home",
   "library",
   "watch",
   "practice",
@@ -29,6 +31,11 @@ export function WorkspaceNavigation({
   current,
   onSelect,
   activeTasks,
+  due,
+  failed,
+  collapsed,
+  onCollapse,
+  onHelp,
   network,
   offline,
   version,
@@ -36,6 +43,11 @@ export function WorkspaceNavigation({
   current: WorkspaceTab;
   onSelect: (tab: WorkspaceTab) => void;
   activeTasks: number;
+  due: number;
+  failed: number;
+  collapsed: boolean;
+  onCollapse: () => void;
+  onHelp: () => void;
   network: string;
   offline: boolean;
   version?: string;
@@ -50,6 +62,11 @@ export function WorkspaceNavigation({
     <button
       type="button"
       key={tab}
+      title={workspaceLabels[tab]}
+      aria-label={
+        workspaceLabels[tab] +
+        (tab === "reviews" && due ? "，" + due + " 项到期" : "")
+      }
       aria-current={current === tab ? "page" : undefined}
       onClick={() => {
         if (daily.some((item) => item === tab)) setExpanded(false);
@@ -58,6 +75,12 @@ export function WorkspaceNavigation({
     >
       <UiIcon name={tab} />
       <span>{workspaceLabels[tab]}</span>
+      {tab === "reviews" && due > 0 && <span className="nav-count">{due}</span>}
+      {tab === "tasks" && failed > 0 && (
+        <span className="nav-count issue" aria-label="任务失败">
+          !
+        </span>
+      )}
       {tab === "tasks" && activeTasks > 0 && (
         <span className="nav-count" aria-label={`${activeTasks} 个进行中`}>
           {activeTasks}
@@ -69,7 +92,19 @@ export function WorkspaceNavigation({
   return (
     <aside className="sidebar">
       <div className="brand">
-        <img className="brand-mark" src={brandIcon} alt="" />
+        <button
+          className="nav-collapse"
+          aria-pressed={collapsed}
+          onClick={onCollapse}
+          aria-label={collapsed ? "展开导航" : "收起导航"}
+          title={collapsed ? "展开导航" : "收起导航"}
+        >
+          {collapsed ? (
+            <UiIcon name="sidebar" />
+          ) : (
+            <img className="brand-mark" src={brandIcon} alt="" />
+          )}
+        </button>
         <span aria-label="SubtitleVocabularyList">
           Subtitle
           <br />
@@ -82,6 +117,8 @@ export function WorkspaceNavigation({
           <button
             type="button"
             className="workspace-nav-toggle"
+            title="更多功能"
+            aria-label="更多功能"
             aria-expanded={expanded}
             aria-controls="workspace-auxiliary"
             onClick={() => setExpanded((value) => !value)}
@@ -92,6 +129,11 @@ export function WorkspaceNavigation({
                 ? workspaceLabels[current]
                 : "更多功能"}
             </span>
+            {!expanded && failed > 0 && (
+              <span className="nav-count issue" title="有任务未完成">
+                !
+              </span>
+            )}
             {!expanded && activeTasks > 0 && (
               <span
                 className="nav-count"
@@ -106,7 +148,16 @@ export function WorkspaceNavigation({
           </div>
         </div>
       </nav>
-      <div className="sidebar-footer">
+      <button
+        className="shortcut-help with-icon"
+        title="快捷键说明（F1）"
+        aria-label="快捷键说明"
+        onClick={onHelp}
+      >
+        <UiIcon name="help" />
+        <span>快捷键 · F1</span>
+      </button>
+      <div className="sidebar-footer" title={network}>
         <span
           className={`offline-dot${offline ? " is-offline" : ""}`}
           aria-hidden="true"

@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-IF-001 |
-| 文档版本 | 0.71 |
+| 文档版本 | 0.72 |
 | 更新日期 | 2026-12-11 |
 | 状态 | 主要命令已实现；同步边界与整体验证继续 |
 | 需求依据 | [PRD](../requirements/PRD.md) 的 FR-01 至 FR-24；FR-25 至 FR-29 核心接入、其余实施中；NFR-02 至 NFR-05 |
@@ -415,6 +415,15 @@ NFR-02／NFR-03／NFR-04，沿用 system 适配层、background 和同一生成�
 
 原生错误码为 `autostart_failed`，包含具体动作及 Windows 错误编号；路径无法表示或超过容量时不写入登记。读取错误只影响本项组件，不使正常设置读取、学习或模型服务失败。这里的 boolean 表示本产品启动项已登记，不代替任务管理器／系统策略的外部审批状态，也不自动重启或重新启用外部禁用的登记。相关守卫仅接入代码，不把未执行的故障／边界分支写成验收通过。
 
+### 9.1 工作台本地命令（FR-39）
+
+| 编号 | 契约与作用 |
+| --- | --- |
+| CMD-88 | `library_rows` 按 search、kind、filter、order、sourceId、offset 返回最多 41 条摘要。`library_sources` 仅列出关联词条的来源和本地视频标志，完整词条沿用 `entry_get`。 |
+| CMD-89 | `study_counts` 返回到期单元数、易忘词条数及本地当天新增词条数。`study_resume` 返回上次听读标题与位置和最近四个已准备剧集，不读取完整课程。 |
+| CMD-90 | `practice_episode` 以 sourceId 载入本地视频对白，传空值恢复此前阅读课程。进度及例句沿用原练习命令。 |
+| 既有命令增量 | `review_units` 可传 entryId 限定单词练习。`watch_open` 可传 preview 毫秒范围，`watch_control` 支持 preview_close，结束向主窗口发送 watch_preview_ended。`sync_status` 增加可空 lastSuccessAt 和 recent 资料摘要，不修改服务端协议。 |
+
 ## 10 修订记录
 
 | 版本 | 日期 | 内容 |
@@ -495,3 +504,4 @@ NFR-02／NFR-03／NFR-04，沿用 system 适配层、background 和同一生成�
 | 0.69 | 2026-10-22 | 登记 WatchProgress.subtitleSelectionManual 及旧记录恢复语义，保持原命令入口 |
 | 0.70 | 2026-12-01 | 明确 CMD-87 对旧版完整剧集资料的过滤条件 |
 | 0.71 | 2026-12-11 | 补充 CMD-65 的会话定位、音量浮窗、校验状态和本句重播 |
+| 0.72 | 2026-12-11 | 登记 CMD-88 至 90 和既有命令的兼容增量 |

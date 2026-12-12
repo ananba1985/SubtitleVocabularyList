@@ -572,6 +572,10 @@ impl Application {
             if result.conflicts==0 && store.synchronization_status(&scope)?.pending==0 && assessment.conflicts==0 && assessment.pending==0 && assessment.pending_references==0 {
                 crate::device_sync::completed(&store, &scope)?;
             }
+            store.connection()?.execute(
+                "INSERT OR REPLACE INTO settings(key,value_json) VALUES (?,?)",
+                [format!("sync_success:{scope}"), chrono::Utc::now().timestamp_millis().to_string()],
+            )?;
             Ok(SyncTaskResult { entries: result, assessment })
         })
     }

@@ -1,5 +1,13 @@
+import { Appearance } from "../components/Appearance";
 import { UiIcon } from "../components/UiIcon";
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import { listen } from "@tauri-apps/api/event";
 import { call, message, terminal, uid } from "../api";
 import type { CommandResult } from "../commands";
@@ -26,9 +34,9 @@ import { SubtitleServiceSettings } from "../components/OnlineSubtitlePanel";
 import "./mobile.css";
 
 export default function MobileApp() {
-  const [page, setPage] = useState<"library" | "watch" | "reviews" | "learning" | "account">(
-    "library",
-  );
+  const [page, setPage] = useState<
+    "library" | "watch" | "reviews" | "learning" | "account"
+  >("library");
   const [learning, setLearning] = useState("practice");
   const [practicePanel, setPracticePanel] = useState<PracticePanel>(null);
   const [episodePanel, setEpisodePanel] = useState<EpisodePanel>("sources");
@@ -44,7 +52,59 @@ export default function MobileApp() {
     useState<CommandResult<"app_capabilities"> | null>(null);
   const [tasks, setTasks] = useState<TaskSnapshot[]>([]);
   const activeTasks = tasks.filter((task) => !terminal(task)).length;
+  const [targetId, setTargetId] = useState<string>();
+  const [practiceId, setPracticeId] = useState<string>();
+  const [savedId, setSavedId] = useState("");
+  const [pending, setPending] = useState(0);
+  const [savedNotice, setSavedNotice] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  useEffect(() => {
+    if (!savedNotice) return;
+    const timer = setTimeout(() => setSavedNotice(""), 6000);
+    return () => clearTimeout(timer);
+  }, [savedNotice]);
+  useEffect(() => {
+    if (!capabilities?.synchronization) return;
+    let active = true;
+    void Promise.all([call("sync_status"), call("assessment_sync_status")])
+      .then(([sync, tests]) => {
+        if (active) setPending(sync.pending + tests.pending);
+      })
+      .catch(() => {
+        if (active) setPending(0);
+      });
+    return () => {
+      active = false;
+    };
+  }, [capabilities?.synchronization, refreshKey]);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    let maxHeight = viewport.height;
+    const update = () => {
+      maxHeight = Math.max(viewport.height, maxHeight);
+      const field = document.activeElement;
+      const typing =
+        field instanceof HTMLTextAreaElement ||
+        field instanceof HTMLInputElement;
+      const keyboard = typing && maxHeight - viewport.height > 100;
+      document.documentElement.classList.toggle("mobile-typing", keyboard);
+      document.documentElement.style.setProperty(
+        "--visible-height",
+        viewport.height + "px",
+      );
+      if (keyboard) field.scrollIntoView({ block: "nearest" });
+    };
+    viewport.addEventListener("resize", update);
+    document.addEventListener("focusin", update);
+    document.addEventListener("focusout", update);
+    return () => {
+      viewport.removeEventListener("resize", update);
+      document.removeEventListener("focusin", update);
+      document.removeEventListener("focusout", update);
+      document.documentElement.classList.remove("mobile-typing");
+    };
+  }, []);
   const [error, setError] = useState("");
   const [resources, setResources] =
     useState<CommandResult<"mobile_resources_get"> | null>(null);
@@ -61,7 +121,9 @@ export default function MobileApp() {
     uri: string;
     nonce: string;
   }>();
-  useLayoutEffect(() => { window.scrollTo(0, 0); }, [page]);
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [page]);
   useLayoutEffect(() => {
     if (page === "account" && accountTasksOpen)
       accountTasks.current?.querySelector("summary")?.focus();
@@ -109,6 +171,11 @@ export default function MobileApp() {
       receive.then((fn) => fn());
     };
   }, [refresh]);
+  function openEntry(id: string) {
+    setTargetId(id);
+    setPage("library");
+    setSavedNotice("");
+  }
   const collect = (seed: CollectionSeed) =>
     dispatch({
       type: "open",
@@ -165,11 +232,17 @@ export default function MobileApp() {
                   ? "边看边学"
                   : page === "reviews"
                     ? "复习"
-                    : page === "learning" ? "学习" : "我的"}
+                    : page === "learning"
+                      ? "学习"
+                      : "我的"}
             </h1>
           </div>
           <div className="actions">
-            <button className="with-icon" disabled={!inputs.loaded} onClick={pickImage}>
+            <button
+              className="with-icon"
+              disabled={!inputs.loaded}
+              onClick={pickImage}
+            >
               <UiIcon name="capture" /> 图片 OCR
             </button>
             <button
@@ -195,6 +268,30 @@ export default function MobileApp() {
               </button>
             </div>
           )}
+          {page !== "account" &&
+            page !== "watch" &&
+            (!!pending ||
+              settings?.offlineMode ||
+              info?.networkUnavailable) && (
+              <button
+                className="mobile-sync-state"
+                onClick={() => setPage("account")}
+              >
+                {settings?.offlineMode
+                  ? "手动离线"
+                  : info?.networkUnavailable
+                    ? "离线使用"
+                    : "同步"}
+                {pending ? " · " + pending + " 项待同步" : ""} ›
+              </button>
+            )}
+          {savedNotice && (
+            <div className="notice banner" role="status">
+              {savedNotice}
+              <button onClick={() => openEntry(savedId)}>查看词条</button>
+              <button onClick={() => setSavedNotice("")}>关闭</button>
+            </div>
+          )}
           {inputs.error && (
             <p className="error" role="alert">
               {inputs.error}
@@ -204,6 +301,12 @@ export default function MobileApp() {
           {page === "library" && info && (
             <LibraryView
               compact
+              targetId={targetId}
+              onPractice={(id) => {
+                setPracticeId(id);
+                setSpecial(false);
+                setPage("reviews");
+              }}
               info={info}
               refreshKey={refreshKey}
               collect={collect}
@@ -227,20 +330,36 @@ export default function MobileApp() {
             <>
               <div className="toolbar" aria-label="复习方式">
                 <button
-                  aria-pressed={!special}
-                  onClick={() => setSpecial(false)}
+                  aria-pressed={!special && !practiceId}
+                  onClick={() => {
+                    setPracticeId(undefined);
+                    setSpecial(false);
+                  }}
                 >
                   计划复习
                 </button>
-                <button aria-pressed={special} onClick={() => setSpecial(true)}>
+                <button
+                  aria-pressed={special}
+                  onClick={() => {
+                    setPracticeId(undefined);
+                    setSpecial(true);
+                  }}
+                >
                   易忘词专项
                 </button>
               </div>
               <ReviewView
-                key={String(special)}
+                workspace={info.dataDirectory}
+                onLeech={!special ? () => setSpecial(true) : undefined}
+                entryId={special ? undefined : practiceId}
+                key={String(special) + practiceId}
+                autoStart={!!practiceId && !special}
+                onEntry={openEntry}
                 special={special}
                 refreshKey={refreshKey}
-                onCollect={() => collect({ text: "", kind: "word", context: "" })}
+                onCollect={() =>
+                  collect({ text: "", kind: "word", context: "" })
+                }
                 onChanged={() => {
                   changed();
                   automaticSync.request();
@@ -248,27 +367,66 @@ export default function MobileApp() {
               />
             </>
           )}
-          {page === "learning" && info && <section className="mobile-learning-hub">
-            <label>学习功能<select aria-label="学习功能" value={learning} onChange={e=>setLearning(e.target.value)}>
-              <option value="practice">听读与逐句输入</option><option value="preview">按词预习</option><option value="assessment">高频水平测试</option>
-            </select></label>
-            {learning === "practice" && <><button onClick={()=>setPracticePanel("import")}>导入阅读或课程</button><PracticeView dataDirectory={info.dataDirectory} collect={collect} review={()=>setPage("reviews")} panel={practicePanel} onPanelChange={setPracticePanel}/></>}
-            {learning === "preview" && <EpisodesView sourceCount={info.sourceCount} refreshKey={refreshKey} collect={collect} report={e=>setError(message(e))} notify={setError} panel={episodePanel} onPanelChange={setEpisodePanel} position={episodePosition} />}
-            {learning === "assessment" && (
-              <AssessmentView
-                dataDirectory={info.dataDirectory}
-                tasks={tasks}
-                preparation={assessmentPreparation}
-                showTasks={(context) => {
-                  setAssessmentPreparation(context);
-                  setAccountTasksOpen(true);
-                  setPage("account");
-                }}
-              />
-            )}
-          </section>}
+          {page === "learning" && info && (
+            <section className="mobile-learning-hub">
+              <label>
+                学习功能
+                <select
+                  aria-label="学习功能"
+                  value={learning}
+                  onChange={(e) => setLearning(e.target.value)}
+                >
+                  <option value="practice">听读与逐句输入</option>
+                  <option value="preview">按词预习</option>
+                  <option value="assessment">高频水平测试</option>
+                </select>
+              </label>
+              {learning === "practice" && (
+                <>
+                  <button onClick={() => setPracticePanel("import")}>
+                    导入阅读或课程
+                  </button>
+                  <PracticeView
+                    dataDirectory={info.dataDirectory}
+                    collect={collect}
+                    review={() => setPage("reviews")}
+                    panel={practicePanel}
+                    onPanelChange={setPracticePanel}
+                  />
+                </>
+              )}
+              {learning === "preview" && (
+                <EpisodesView
+                  sourceCount={info.sourceCount}
+                  refreshKey={refreshKey}
+                  collect={collect}
+                  report={(e) => setError(message(e))}
+                  notify={setError}
+                  panel={episodePanel}
+                  onPanelChange={setEpisodePanel}
+                  position={episodePosition}
+                />
+              )}
+              {learning === "assessment" && (
+                <AssessmentView
+                  dataDirectory={info.dataDirectory}
+                  tasks={tasks}
+                  preparation={assessmentPreparation}
+                  showTasks={(context) => {
+                    setAssessmentPreparation(context);
+                    setAccountTasksOpen(true);
+                    setPage("account");
+                  }}
+                />
+              )}
+            </section>
+          )}
           {page === "account" && (
             <>
+              <details className="mobile-card mobile-account-options">
+                <summary>外观设置</summary>
+                <Appearance mobile />
+              </details>
               <div className="mobile-account-toolbar">
                 <label className="check-label">
                   <input
@@ -278,11 +436,15 @@ export default function MobileApp() {
                   />
                   手动离线
                 </label>
-                <button className="with-icon" onClick={() => {
-                  setAccountTasksOpen(true);
-                  accountTasks.current?.querySelector("summary")?.focus();
-                }}>
-                  <UiIcon name="tasks" /> 后台任务{activeTasks ? `（${activeTasks} 个进行中）` : ""}
+                <button
+                  className="with-icon"
+                  onClick={() => {
+                    setAccountTasksOpen(true);
+                    accountTasks.current?.querySelector("summary")?.focus();
+                  }}
+                >
+                  <UiIcon name="tasks" /> 后台任务
+                  {activeTasks ? `（${activeTasks} 个进行中）` : ""}
                 </button>
               </div>
               {info && settings && capabilities?.synchronization && (
@@ -294,8 +456,13 @@ export default function MobileApp() {
                   autoNotice={automaticSync.notice}
                 />
               )}
-              <details className="mobile-card mobile-account-options" ref={accountTasks} open={accountTasksOpen}
-                onToggle={(event) => setAccountTasksOpen(event.currentTarget.open)}
+              <details
+                className="mobile-card mobile-account-options"
+                ref={accountTasks}
+                open={accountTasksOpen}
+                onToggle={(event) =>
+                  setAccountTasksOpen(event.currentTarget.open)
+                }
               >
                 <summary>任务记录</summary>
                 {accountTasksOpen && (
@@ -304,15 +471,22 @@ export default function MobileApp() {
                     refreshKey={refreshKey}
                     sourceCount={info?.sourceCount ?? 0}
                     openEpisode={(sourceId) => {
-                      episodePosition.current = { ...initialEpisodePosition, sourceId };
+                      episodePosition.current = {
+                        ...initialEpisodePosition,
+                        sourceId,
+                      };
                       setEpisodePanel(null);
                       setLearning("preview");
                       setPage("learning");
                     }}
-                    returnToPreparation={assessmentPreparation ? () => {
-                      setLearning("assessment");
-                      setPage("learning");
-                    } : undefined}
+                    returnToPreparation={
+                      assessmentPreparation
+                        ? () => {
+                            setLearning("assessment");
+                            setPage("learning");
+                          }
+                        : undefined
+                    }
                     cancel={(taskId) => {
                       call("task_cancel", { taskId })
                         .then(refresh)
@@ -323,17 +497,17 @@ export default function MobileApp() {
               </details>
               <details className="mobile-card mobile-account-options">
                 <summary>本机资源</summary>
-                <p>{info?.entryCount ?? 0} 个词条 · v{info?.version ?? ""}</p>
+                <p>
+                  {info?.entryCount ?? 0} 个词条 · v{info?.version ?? ""}
+                </p>
                 <p className="muted">
                   词库和学习记录保存在手机上，与桌面客户端独立运行。
                 </p>
                 {info && (
                   <p>
                     离线词库：
-                    {!resources?.dictionariesReady
-                      ? "未就绪"
-                      : "已准备"}{" "}
-                    · 英语 OCR 资源：
+                    {!resources?.dictionariesReady ? "未就绪" : "已准备"} · 英语
+                    OCR 资源：
                     {resources?.ocrReady ? "已准备" : "不可用，请检查离线资源"}
                   </p>
                 )}
@@ -344,13 +518,19 @@ export default function MobileApp() {
               {settings && capabilities?.systemSpeech && (
                 <details className="mobile-card mobile-account-options">
                   <summary>离线英语声音</summary>
-                  <MobileSpeechSettings settings={settings} saved={setSettings} />
+                  <MobileSpeechSettings
+                    settings={settings}
+                    saved={setSettings}
+                  />
                 </details>
               )}
               {settings && (
                 <details className="mobile-card mobile-account-options">
                   <summary>在线服务</summary>
-                  <MobileServiceSettings settings={settings} saved={setSettings} />
+                  <MobileServiceSettings
+                    settings={settings}
+                    saved={setSettings}
+                  />
                   <SubtitleServiceSettings />
                 </details>
               )}
@@ -365,7 +545,10 @@ export default function MobileApp() {
         <nav className="mobile-navigation" aria-label="主导航">
           <button
             aria-current={page === "library" ? "page" : undefined}
-            onClick={() => setPage("library")}
+            onClick={() => {
+              setTargetId(undefined);
+              setPage("library");
+            }}
           >
             <UiIcon name="library" /> 单词本
           </button>
@@ -377,11 +560,17 @@ export default function MobileApp() {
           </button>
           <button
             aria-current={page === "reviews" ? "page" : undefined}
-            onClick={() => setPage("reviews")}
+            onClick={() => {
+              setPracticeId(undefined);
+              setPage("reviews");
+            }}
           >
             <UiIcon name="reviews" /> 复习
           </button>
-          <button aria-current={page === "learning" ? "page" : undefined} onClick={() => setPage("learning")}>
+          <button
+            aria-current={page === "learning" ? "page" : undefined}
+            onClick={() => setPage("learning")}
+          >
             <UiIcon name="practice" /> 学习
           </button>
           <button
@@ -433,7 +622,10 @@ export default function MobileApp() {
               onDraftChanged={draftChanged}
               onClose={() => dispatch({ type: "close" })}
               onMarked={() => dispatch({ type: "close" })}
-              onSaved={() => {
+              onSaved={(notice, id) => {
+                setSavedId(id);
+                setSavedNotice(notice);
+                automaticSync.request();
                 dispatch({ type: "close" });
                 setRefreshKey((value) => value + 1);
                 refresh().catch((e) => setError(message(e)));

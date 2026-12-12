@@ -100,3 +100,35 @@ pub(crate) async fn media_path(app: AppState<'_>, asset_id: String) -> Result<Pa
     let app = Arc::clone(app.inner());
     background(move || app.store.media_file(&asset_id)).await
 }
+
+#[svl_ipc_macros::command]
+pub(crate) async fn library_rows(
+    app: AppState<'_>,
+    search: String,
+    kind: String,
+    filter: String,
+    order: String,
+    source_id: String,
+    offset: u32,
+) -> Result<Vec<crate::library::LibraryRow>, AppError> {
+    let app = app.inner().clone();
+    background(move || app.store.library_rows(&search, &kind, &filter, &order, &source_id, offset)).await
+}
+
+#[svl_ipc_macros::command]
+pub(crate) async fn study_resume(app: AppState<'_>) -> Result<crate::library::StudyResume, AppError> {
+    let app = app.inner().clone();
+    background(move || app.store.study_resume()).await
+}
+
+#[svl_ipc_macros::command]
+pub(crate) async fn study_counts(app: AppState<'_>) -> Result<crate::library::StudyCounts, AppError> {
+    let app = app.inner().clone();
+    background(move || app.store.study_counts()).await
+}
+
+#[svl_ipc_macros::command]
+pub(crate) async fn library_sources(app: AppState<'_>) -> Result<Vec<crate::library::LibrarySource>, AppError> {
+    let app = app.inner().clone();
+    background(move || app.store.library_sources()).await
+}

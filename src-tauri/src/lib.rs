@@ -58,6 +58,7 @@ mod sync_test_fixture;
 mod sync_tests;
 pub mod synchronization;
 pub mod tasks;
+mod library;
 pub mod vocabulary;
 pub mod watch;
 pub mod playback;

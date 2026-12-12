@@ -1,3 +1,4 @@
+import { initializeAppearance } from "./components/Appearance";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -36,7 +37,11 @@ function ReadyView() {
   React.useEffect(() => {
     window.dispatchEvent(new Event("svl-app-ready"));
   }, []);
-  if (import.meta.env.TAURI_ENV_PLATFORM === "android" || /Android/.test(navigator.userAgent)) return <MobileApp />;
+  if (
+    import.meta.env.TAURI_ENV_PLATFORM === "android" ||
+    /Android/.test(navigator.userAgent)
+  )
+    return <MobileApp />;
   return new URLSearchParams(location.search).get("translate") ? (
     <QueryView />
   ) : new URLSearchParams(location.search).get("capture") ? (
@@ -48,6 +53,7 @@ function ReadyView() {
   );
 }
 
+initializeAppearance();
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <AppBoundary>

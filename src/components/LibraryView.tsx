@@ -15,7 +15,83 @@ import { SystemSpeech } from "./SystemSpeech";
 import { OnlineLookup } from "./OnlineLookup";
 import { EntryLearningHistory } from "./EntryLearningHistory";
 
+import type { LibraryRow, LibrarySource } from "../generated/ipc";
+
+function Highlight({ text, query }: { text: string; query: string }) {
+  const needle = query.trim().toLowerCase();
+  const i = needle ? text.toLowerCase().indexOf(needle) : -1;
+  if (i < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, i)}
+      <mark>{text.slice(i, i + needle.length)}</mark>
+      {text.slice(i + needle.length)}
+    </>
+  );
+}
+
+const defaults = { kind: "", filter: "", order: "updated", sourceId: "" };
+export type ReplayClip = { sourceId: string; startMs: number; endMs: number };
+export function replayClip(
+  example: Entry["examples"][number],
+  sources: LibrarySource[],
+): ReplayClip | undefined {
+  const { sourceId, startMs, endMs } = example;
+  if (
+    sourceId &&
+    startMs !== null &&
+    endMs !== null &&
+    endMs > startMs &&
+    sources.some((s) => s.id === sourceId && s.video)
+  )
+    return { sourceId, startMs, endMs };
+}
+
+function LearningStatus({ entryId }: { entryId: string }) {
+  const [items, setItems] = useState<import("../types").ReviewUnit[]>([]);
+  useEffect(() => {
+    let alive = true;
+    call("review_units", {
+      entryId,
+      mode: "all",
+      dimension: "",
+      limit: 100,
+      offset: 0,
+    })
+      .then((units) => {
+        if (alive) setItems(units);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [entryId]);
+  return (
+    <div className="learning-status">
+      {["meaning", "listening"].map((d) => {
+        const units = items.filter((u) => u.dimension === d);
+        if (!units.length) return null;
+        const next = units[0];
+        return (
+          <span key={d}>
+            <b>{d === "meaning" ? "词义" : "听力"}</b> ·{" "}
+            {!next.available
+              ? "待补充"
+              : !next.state.lastReviewedAt
+                ? "尚未测验"
+                : next.state.dueAt <= Date.now()
+                  ? "待复习"
+                  : "下次 " +
+                    new Date(next.state.dueAt).toLocaleDateString()}{" "}
+            · 连续独立答对 {next.state.streak} 次
+          </span>
+        );
+      })}
+    </div>
+  );
+}
 export type LibraryPosition = {
+  filters?: typeof defaults;
   search: string;
   offset: number;
   top: number;
@@ -31,7 +107,13 @@ export function LibraryView({
   onChanged,
   actions,
   position,
+  targetId,
+  onPractice,
+  onReplay,
 }: {
+  onReplay?: (clip: ReplayClip) => void;
+  targetId?: string;
+  onPractice?: (entryId: string) => void;
   info: AppInfo | null;
   refreshKey: number;
   collect: (seed: CollectionSeed) => void;
@@ -43,10 +125,20 @@ export function LibraryView({
 }) {
   const [search, setSearch] = useState(position?.current.search ?? ""),
     [offset, setOffset] = useState(position?.current.offset ?? 0),
-    [entries, setEntries] = useState<Entry[]>([]),
+    [entries, setEntries] = useState<LibraryRow[]>([]),
+    [filters, setFilters] = useState(position?.current.filters ?? defaults),
+    [filterOpen, setFilterOpen] = useState(
+      !!position?.current.filters &&
+        Object.entries(position.current.filters).some(
+          ([k, v]) => defaults[k as keyof typeof defaults] !== v,
+        ),
+    ),
+    [sources, setSources] = useState<LibrarySource[]>([]),
+    [hasMore, setHasMore] = useState(false),
     [entry, setEntry] = useState<Entry | null>(null),
     [audioPath, setAudioPath] = useState("");
   const [editing, setEditing] = useState(false);
+  const [speed, setSpeed] = useState(1);
   const [playbackKey, setPlaybackKey] = useState(0);
   const [retry, setRetry] = useState(0);
   const [load, setLoad] = useState<"loading" | "ready" | "error">("loading");
@@ -58,7 +150,45 @@ export function LibraryView({
   const returnTo = useRef<{ row: HTMLButtonElement; top: number } | null>(null);
   const restore = useRef(position ? { ...position.current } : null);
   const activeEntryId = useRef(entry?.id);
-  activeEntryId.current = entry?.id;
+  const [opening, setOpening] = useState("");
+  function openEntry(entryId: string) {
+    activeEntryId.current = entryId;
+    setOpening(entryId);
+    setAudioPath("");
+    call("entry_get", { entryId })
+      .then((value) => {
+        if (activeEntryId.current === entryId) setEntry(value);
+      })
+      .catch(report)
+      .finally(() => {
+        if (activeEntryId.current === entryId) setOpening("");
+      });
+  }
+  useEffect(() => {
+    if (!filterOpen && !entry) return;
+    let alive = true;
+    call("library_sources")
+      .then((rows) => {
+        if (alive) setSources(rows);
+      })
+      .catch(report);
+    return () => {
+      alive = false;
+    };
+  }, [filterOpen, refreshKey, !!entry]);
+  useEffect(() => {
+    if (targetId) openEntry(targetId);
+  }, [targetId]);
+  const [wide, setWide] = useState(
+    () => !compact && matchMedia("(min-width: 1180px)").matches,
+  );
+  useEffect(() => {
+    if (compact) return;
+    const media = matchMedia("(min-width: 1180px)");
+    const resize = () => setWide(media.matches);
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, [compact]);
   const detailOpen = !!entry;
   useLayoutEffect(() => {
     const scrollRoot = compact ? document.scrollingElement : listPanel.current;
@@ -77,24 +207,40 @@ export function LibraryView({
   }, [compact, detailOpen]);
   useEffect(() => {
     let cancelled = false;
-    call("entries_list", { search, offset, limit: 40 })
-      .then((value) => {
-        if (cancelled) return;
-        setEntries(value);
-        setEntry(
-          (current) => value.find((item) => item.id === current?.id) ?? current,
-        );
-        setLoad("ready");
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        setLoadError(message(error));
-        setLoad("error");
-      });
+    const timer = setTimeout(
+      () =>
+        void call("library_rows", { search, offset, ...filters })
+          .then((value) => {
+            if (cancelled) return;
+            setEntries(value.slice(0, 40));
+            setHasMore(value.length > 40);
+            setLoad("ready");
+          })
+          .catch((error) => {
+            if (cancelled) return;
+            setLoadError(message(error));
+            setLoad("error");
+          }),
+      search ? 140 : 0,
+    );
     return () => {
+      clearTimeout(timer);
       cancelled = true;
     };
-  }, [search, offset, refreshKey, retry]);
+  }, [search, offset, refreshKey, retry, filters]);
+  useEffect(() => {
+    if (!entry) return;
+    const id = entry.id;
+    let live = true;
+    call("entry_get", { entryId: id })
+      .then((value) => {
+        if (live && activeEntryId.current === id) setEntry(value);
+      })
+      .catch(report);
+    return () => {
+      live = false;
+    };
+  }, [refreshKey]);
   useLayoutEffect(() => {
     if (load !== "ready" || !restore.current || !listPanel.current) return;
     const { top, anchorId } = restore.current;
@@ -106,21 +252,37 @@ export function LibraryView({
     );
     row?.focus({ preventScroll: true });
   }, [load]);
-  function navigateList(nextSearch: string, nextOffset: number) {
+  function changeFilters(next: Partial<typeof defaults>) {
+    const value = { ...filters, ...next };
+    setFilters(value);
+    navigateList(search, 0, value);
+  }
+  function navigateList(
+    nextSearch: string,
+    nextOffset: number,
+    applied = filters,
+  ) {
     restore.current = null;
     if (position) {
-      position.current = { search: nextSearch, offset: nextOffset, top: 0, anchorId: null };
+      position.current = {
+        search: nextSearch,
+        offset: nextOffset,
+        top: 0,
+        anchorId: null,
+        filters: applied,
+      };
     }
     if (listPanel.current) listPanel.current.scrollTop = 0;
     setLoad("loading");
     setSearch(nextSearch);
     setOffset(nextOffset);
   }
-  async function play(asset: AudioAsset) {
+  async function play(asset: AudioAsset, rate = 1) {
     const selectedEntryId = activeEntryId.current;
     try {
       const path = await call("media_path", { assetId: asset.id });
       if (selectedEntryId !== activeEntryId.current) return;
+      setSpeed(rate);
       setAudioPath(path);
       setPlaybackKey((value) => value + 1);
     } catch (error) {
@@ -128,18 +290,77 @@ export function LibraryView({
     }
   }
   return (
-    <div className="library-view">
-      {!detailOpen && (
+    <div
+      className={wide && entry ? "library-view library-split" : "library-view"}
+    >
+      {(!detailOpen || wide) && (
         <div className="toolbar library-toolbar library-filter-bar">
           <input
             ref={searchInput}
             type="search"
             aria-label="搜索词条"
-            placeholder="搜索单词、短语或整句"
+            placeholder="搜索英文、中文释义、例句或来源"
             value={search}
             onChange={(event) => navigateList(event.target.value, 0)}
           />
+          <button
+            aria-expanded={filterOpen}
+            onClick={() => setFilterOpen((v) => !v)}
+          >
+            筛选
+            {JSON.stringify(filters) !== JSON.stringify(defaults)
+              ? " · 已应用"
+              : ""}
+          </button>
           {actions}
+        </div>
+      )}
+      {(!detailOpen || wide) && filterOpen && (
+        <div className="library-filters">
+          <select
+            aria-label="词条类型"
+            value={filters.kind}
+            onChange={(e) => changeFilters({ kind: e.target.value })}
+          >
+            <option value="">全部类型</option>
+            <option value="word">单词</option>
+            <option value="phrase">短语</option>
+            <option value="sentence">整句</option>
+          </select>
+          <select
+            aria-label="学习状态"
+            value={filters.filter}
+            onChange={(e) => changeFilters({ filter: e.target.value })}
+          >
+            <option value="">全部状态</option>
+            <option value="leech">易忘词</option>
+            <option value="audio">缺少原声</option>
+            <option value="meaning">缺少释义</option>
+          </select>
+          <select
+            aria-label="来源剧集"
+            value={filters.sourceId}
+            onChange={(e) => changeFilters({ sourceId: e.target.value })}
+          >
+            <option value="">全部来源</option>
+            {sources.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="排序方式"
+            value={filters.order}
+            onChange={(e) => changeFilters({ order: e.target.value })}
+          >
+            <option value="updated">最近更新</option>
+            <option value="new">最近新增</option>
+            <option value="studied">最近复习</option>
+            <option value="collected">主动收录次数</option>
+            <option value="forgotten">遗忘次数</option>
+          </select>
+          <button onClick={() => changeFilters(defaults)}>重置</button>
         </div>
       )}
       {entry && (
@@ -155,6 +376,11 @@ export function LibraryView({
             <UiIcon name="back" /> 返回列表
           </button>
           <button onClick={() => setEditing(true)}>修改词条</button>
+          {onPractice && (
+            <button className="primary" onClick={() => onPractice(entry.id)}>
+              练习这个词条
+            </button>
+          )}
         </div>
       )}
       {editing && entry && (
@@ -163,11 +389,7 @@ export function LibraryView({
           onClose={() => setEditing(false)}
           onSaved={(updated) => {
             setEntry(updated);
-            setEntries((values) =>
-              values.map((value) =>
-                value.id === updated.id ? updated : value,
-              ),
-            );
+            setRetry((n) => n + 1);
             setEditing(false);
             onChanged?.();
           }}
@@ -176,7 +398,7 @@ export function LibraryView({
       <section
         className="list-panel library-list"
         aria-label="词条列表"
-        hidden={detailOpen}
+        hidden={detailOpen && !wide}
         ref={listPanel}
         aria-busy={load === "loading"}
         onScroll={(event) => {
@@ -212,7 +434,9 @@ export function LibraryView({
         {load === "ready" &&
           entries.map((value) => (
             <button
-              className="entry-row"
+              className={
+                value.id === entry?.id ? "entry-row selected" : "entry-row"
+              }
               key={value.id}
               data-entry-id={value.id}
               onFocus={() => {
@@ -230,42 +454,57 @@ export function LibraryView({
                   position.current.top = returnTo.current.top;
                   position.current.anchorId = value.id;
                 }
-                activeEntryId.current = value.id;
-                setEntry(value);
-                setAudioPath("");
+                openEntry(value.id);
               }}
             >
-              <span className="word">{value.text}</span>
+              <span className="word">
+                <Highlight text={value.text} query={search} />
+              </span>
               <span className="definition">
-                {value.meanings.map((meaning) => meaning.text).join("；") ||
-                  "释义待补充"}
+                <Highlight
+                  text={
+                    value.matchedContext || value.definition || "释义待补充"
+                  }
+                  query={search}
+                />
               </span>
               <small>
-                {value.examples.length} 条例句 · 主动收录{" "}
-                {value.collectionCount} 次
+                {opening === value.id
+                  ? "正在打开…"
+                  : value.exampleCount + " 条例句"}{" "}
+                · 主动收录 {value.collectionCount} 次
               </small>
             </button>
           ))}
         {load === "ready" && !entries.length && (
           <div className="empty">
             <h3>
-              {search.trim()
+              {search.trim() ||
+              filters.kind ||
+              filters.filter ||
+              filters.sourceId
                 ? "没有匹配的词条"
                 : offset
                   ? "这一页没有词条"
                   : "还没有收录词条"}
             </h3>
-            {!search.trim() && offset === 0 && (
-              <button
-                onClick={() => collect({ text: "", kind: "word", context: "" })}
-              >
-                收录词条
-              </button>
-            )}
+            {!search.trim() &&
+              !filters.kind &&
+              !filters.filter &&
+              !filters.sourceId &&
+              offset === 0 && (
+                <button
+                  onClick={() =>
+                    collect({ text: "", kind: "word", context: "" })
+                  }
+                >
+                  收录词条
+                </button>
+              )}
           </div>
         )}
       </section>
-      {!detailOpen && (
+      {(!detailOpen || wide) && (
         <div className="pagination">
           <button
             disabled={offset === 0}
@@ -275,10 +514,16 @@ export function LibraryView({
           </button>
           <span>
             第 {Math.floor(offset / 40) + 1} 页
-            {!search.trim() && info ? ` · 共 ${info.entryCount} 条` : ""}
+            {!search.trim() &&
+            !filters.kind &&
+            !filters.sourceId &&
+            !filters.filter &&
+            info
+              ? ` · 共 ${info.entryCount} 条`
+              : ""}
           </span>
           <button
-            disabled={load !== "ready" || entries.length < 40}
+            disabled={load !== "ready" || !hasMore}
             onClick={() => navigateList(search, offset + 40)}
           >
             下一页
@@ -311,6 +556,7 @@ export function LibraryView({
             来源出现 {entry.occurrenceCount} 次 · 主动收录{" "}
             {entry.collectionCount} 次
           </p>
+          <LearningStatus key={entry.id} entryId={entry.id} />
           <details className="library-lookup">
             <summary>在线查词与翻译</summary>
             <OnlineLookup key={`${entry.id}:${entry.text}`} text={entry.text} />
@@ -330,20 +576,32 @@ export function LibraryView({
               </small>
               <div className="actions">
                 {example.audio.map((asset) => (
-                  <button
-                    className="secondary"
-                    key={asset.id}
-                    onClick={() => play(asset)}
-                  >
-                    播放原声 · {time(asset.durationMs)}
-                  </button>
+                  <span className="clip-actions" key={asset.id}>
+                    <button onClick={() => play(asset)}>
+                      播放原声 · {time(asset.durationMs)}
+                    </button>
+                    <button onClick={() => play(asset, 0.75)}>
+                      慢速 0.75×
+                    </button>
+                  </span>
                 ))}
+                {onReplay && replayClip(example, sources) && (
+                  <button
+                    onClick={() => onReplay(replayClip(example, sources)!)}
+                  >
+                    回到原片
+                  </button>
+                )}
               </div>
               {!example.audio.length && <SystemSpeech text={example.text} />}
             </article>
           ))}
           {audioPath && (
-            <AudioPlayer path={audioPath} playbackKey={playbackKey} />
+            <AudioPlayer
+              path={audioPath}
+              playbackKey={playbackKey}
+              speed={speed}
+            />
           )}
           <EntryLearningHistory key={entry.id} entryId={entry.id} />
         </section>

@@ -24,7 +24,15 @@ const conflictFields: Record<string, string> = {
   "sources.title": "来源名称",
 };
 
-export function SyncView({ onChanged, refreshKey = 0, meteredAudio }: { onChanged: () => void; refreshKey?: number; meteredAudio?:{localBytes:number;limitBytes:number} }) {
+export function SyncView({
+  onChanged,
+  refreshKey = 0,
+  meteredAudio,
+}: {
+  onChanged: () => void;
+  refreshKey?: number;
+  meteredAudio?: { localBytes: number; limitBytes: number };
+}) {
   const { mobile } = useRuntimeFeatures();
   const [connection, setConnection] = useState<ConnectionStatus | null>(null),
     [busy, setBusy] = useState(false),
@@ -81,14 +89,17 @@ export function SyncView({ onChanged, refreshKey = 0, meteredAudio }: { onChange
       setTaskId(null);
     }
   }
-  async function synchronize(allowMetered=false) {
+  async function synchronize(allowMetered = false) {
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const task = await call(allowMetered ? "sync_metered_start" : "sync_start", {
-        operationId: uid(),
-      });
+      const task = await call(
+        allowMetered ? "sync_metered_start" : "sync_start",
+        {
+          operationId: uid(),
+        },
+      );
       setTaskId(task.id);
       const result = await waitTask(task);
       const a = result.assessment;
@@ -162,7 +173,8 @@ export function SyncView({ onChanged, refreshKey = 0, meteredAudio }: { onChange
     if (!bundle) return <p className="muted">尚未建立本地关联</p>;
     return (
       <>
-        <strong>{bundle.entry.text}</strong>
+        <strong>{bundle.entry.text}</strong>{" "}
+        <small>版本 {bundle.entry.revision}</small>
         <ul>
           {bundle.tables.meanings.map((m) => (
             <li key={String(m.id)}>{String(m.text)}</li>
@@ -207,13 +219,46 @@ export function SyncView({ onChanged, refreshKey = 0, meteredAudio }: { onChange
       )}
       {connection && (
         <>
+          {status && connection.accountScope && (
+            <section className="sync-status">
+              <strong>
+                {status.pending} 个词条待同步 · {status.conflicts} 项待确认
+              </strong>
+              <p className="muted">
+                {status.lastSuccessAt
+                  ? "上次同步成功 " +
+                    new Date(status.lastSuccessAt).toLocaleString()
+                  : "本机暂无该账号的成功同步时间"}
+              </p>
+              {!!status.recent.length && (
+                <details>
+                  <summary>
+                    查看最近 {status.recent.length} 个待同步词条
+                  </summary>
+                  {status.recent.map((r, i) => (
+                    <p key={i}>
+                      {r.title} · 关联 {r.recordings} 段原声 · {r.attempts}{" "}
+                      次作答
+                    </p>
+                  ))}
+                  <small>
+                    同步包含词义与学习记录，原声仅传输站点缺少的文件。
+                  </small>
+                </details>
+              )}
+            </section>
+          )}
           <p className="directory">{connection.siteUrl}</p>
           <p role="status">
             {stateNames[connection.state] ?? connection.state}
           </p>
           {connection.offline && (
             <p className="notice banner">
-              已启用手动离线。{mobile ? "请在上方取消手动离线，再发起连接。" : "请在“本地设置”取消手动离线并保存，再发起连接。"}已有词库和测验仍可使用。
+              已启用手动离线。
+              {mobile
+                ? "请在上方取消手动离线，再发起连接。"
+                : "请在“本地设置”取消手动离线并保存，再发起连接。"}
+              已有词库和测验仍可使用。
             </p>
           )}
           {connection.deviceName && (
@@ -238,11 +283,30 @@ export function SyncView({ onChanged, refreshKey = 0, meteredAudio }: { onChange
             >
               立即同步全部资料
             </button>
-            {mobile && meteredAudio && <div className="suggestion">
-              <p>本机原声总量约 {(meteredAudio.localBytes/1024/1024).toFixed(2)} MiB；实际只发送缺少的原声。下载量由账号资料决定。</p>
-              <p>本次可授权上传与下载原声内容合计最多 {(meteredAudio.limitBytes/1024/1024).toFixed(0)} MiB。结束、失败或取消即失效；自动同步仍等待不计费网络。</p>
-              <button disabled={busy || connection.offline || connection.state!=="connected"} onClick={()=>synchronize(true)}>本次允许计费网络同步原声</button>
-            </div>}
+            {mobile && meteredAudio && (
+              <div className="suggestion">
+                <p>
+                  本机原声总量约{" "}
+                  {(meteredAudio.localBytes / 1024 / 1024).toFixed(2)}{" "}
+                  MiB；实际只发送缺少的原声。下载量由账号资料决定。
+                </p>
+                <p>
+                  本次可授权上传与下载原声内容合计最多{" "}
+                  {(meteredAudio.limitBytes / 1024 / 1024).toFixed(0)}{" "}
+                  MiB。结束、失败或取消即失效；自动同步仍等待不计费网络。
+                </p>
+                <button
+                  disabled={
+                    busy ||
+                    connection.offline ||
+                    connection.state !== "connected"
+                  }
+                  onClick={() => synchronize(true)}
+                >
+                  本次允许计费网络同步原声
+                </button>
+              </div>
+            )}
             {taskId && (
               <button
                 onClick={() =>
@@ -290,11 +354,7 @@ export function SyncView({ onChanged, refreshKey = 0, meteredAudio }: { onChange
               刷新本机状态
             </button>
           </div>
-          {status && (
-            <p className="muted">
-              {status.pending} 个词条待同步 · {status.conflicts} 项待确认
-            </p>
-          )}
+
           {assessment && (
             <p className="muted">
               水平测试：{assessment.pending} 次待发送 · {assessment.conflicts}{" "}
@@ -431,10 +491,14 @@ export function SyncView({ onChanged, refreshKey = 0, meteredAudio }: { onChange
             </article>
           ))}
           <p className="muted">
-            {mobile ? "连接凭据由 Android Keystore 保护。" : "连接凭据由 Windows 当前用户保护。"}可以在站点连接页撤销设备访问。
+            {mobile
+              ? "连接凭据由 Android Keystore 保护。"
+              : "连接凭据由 Windows 当前用户保护。"}
+            可以在站点连接页撤销设备访问。
           </p>
           <p className="muted">
-            浏览器批准后返回此页检查连接；{mobile ? "自动同步可在上方自主开启。" : "所有同步都由你主动发起。"}
+            浏览器批准后返回此页检查连接；
+            {mobile ? "自动同步可在上方自主开启。" : "所有同步都由你主动发起。"}
           </p>
         </>
       )}

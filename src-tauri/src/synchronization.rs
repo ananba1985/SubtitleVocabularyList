@@ -755,7 +755,18 @@ pub struct ResolutionInput {
 #[derive(Debug, Clone, Serialize, Default)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
+pub struct PendingEntry {
+    pub title: String,
+    pub recordings: usize,
+    pub attempts: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct SyncStatus {
+    pub last_success_at: Option<i64>,
+    pub recent: Vec<PendingEntry>,
     pub cursor: i64,
     pub pending: usize,
     pub conflicts: usize,
@@ -818,7 +829,20 @@ fn check_cancel(cancelled: &AtomicBool) -> Result<(), AppError> {
 impl Store {
     pub fn synchronization_status(&self, scope: &str) -> Result<SyncStatus, AppError> {
         let c = self.connection()?;
+        let recent = c.prepare("WITH pending AS (
+                SELECT e.id,e.text FROM sync_dirty_entries x JOIN entries e ON e.id=x.entry_id
+                WHERE NOT EXISTS(SELECT 1 FROM sync_documents d WHERE d.account_scope=?1 AND d.local_id=x.entry_id AND d.acknowledged_epoch>=x.epoch)
+                ORDER BY x.updated_at DESC,x.entry_id LIMIT 6)
+            SELECT p.text,
+                (SELECT COUNT(DISTINCT m.id) FROM entry_examples a JOIN example_media em ON em.example_id=a.example_id JOIN media_assets m ON m.id=em.asset_id WHERE a.entry_id=p.id AND m.kind='original' AND m.state='ready'),
+                (SELECT COUNT(*) FROM review_attempts r JOIN learning_units u ON r.unit_id=u.id WHERE u.entry_id=p.id)
+            FROM pending p")?.query_map([scope], |row| Ok(PendingEntry {
+                title: row.get(0)?, recordings: row.get(1)?, attempts: row.get(2)?,
+            }))?.collect::<Result<Vec<_>,_>>()?;
         Ok(SyncStatus {
+            last_success_at: c.query_row("SELECT CAST(value_json AS INTEGER) FROM settings WHERE key=?",
+                [format!("sync_success:{scope}")],|row|row.get(0)).optional()?,
+            recent,
             cursor: c
                 .query_row(
                     "SELECT state_json FROM sync_state WHERE account_scope=?",

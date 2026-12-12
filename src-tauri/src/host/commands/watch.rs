@@ -46,6 +46,7 @@ pub(crate) async fn watch_open(
     handle: tauri::AppHandle,
     path: Option<String>,
     source_id: Option<String>,
+    preview: Option<crate::watch::WatchClipRange>,
 ) -> Result<PlayerSnapshot, AppError> {
     let application = app.inner().clone();
     background(move || {
@@ -55,9 +56,15 @@ pub(crate) async fn watch_open(
             text: None,
             expected_revision: None,
         })?;
-        let media = application
+        let mut media = application
             .store
             .watch_target(path.as_deref(), source_id.as_deref())?;
+        if let Some(range) = preview {
+            if range.start_ms < 0 || range.end_ms <= range.start_ms || media.source_id.is_none() {
+                return Err(AppError::new("invalid_input", "当前例句没有可用的原片位置。"));
+            }
+            media.preview = Some(range);
+        }
         handle.state::<NativePlayer>().open(&handle, media)
     })
     .await

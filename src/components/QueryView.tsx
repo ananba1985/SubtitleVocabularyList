@@ -47,6 +47,55 @@ export function QueryView() {
   const [speechBusy, setSpeechBusy] = useState(false),
     [speechPath, setSpeechPath] = useState("");
   const [windowVisible, setWindowVisible] = useState(true);
+  const [history, setHistory] = useState<QuerySession[]>([]);
+  const [past, setPast] = useState<QuerySession>();
+  const [known, setKnown] = useState<import("../generated/ipc").LibraryRow>();
+  useEffect(() => {
+    setPast(undefined);
+    setKnown(undefined);
+    const target = session?.input.target.trim();
+    if (!target || dirty || !windowVisible) return;
+    let live = true;
+    const timer = setTimeout(
+      () =>
+        void call("library_rows", {
+          search: target,
+          kind: "",
+          filter: "",
+          order: "updated",
+          offset: 0,
+          sourceId: "",
+        })
+          .then((rows) => {
+            if (live)
+              setKnown(
+                rows.find(
+                  (row) => row.text.toLowerCase() === target.toLowerCase(),
+                ),
+              );
+          })
+          .catch(() => {}),
+      120,
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [session?.sessionId, session?.inputRevision, dirty, windowVisible]);
+  useEffect(() => {
+    if (
+      !session ||
+      session.input.origin.kind === "clipboard" ||
+      !session.results.some((r) => r.state === "ready" && r.value)
+    )
+      return;
+    setHistory((old) =>
+      [
+        session,
+        ...old.filter((v) => v.input.target !== session.input.target),
+      ].slice(0, 12),
+    );
+  }, [session]);
   const current = useRef<QuerySession | null>(null),
     input = useRef<HTMLTextAreaElement>(null),
     audio = useRef<HTMLAudioElement>(null),
@@ -303,12 +352,33 @@ export function QueryView() {
       if (epoch === speechEpoch.current) setSpeechBusy(false);
     }
   }
-  const visible = !dirty ? (session?.results ?? []) : [];
+  const visible = !dirty
+    ? [...(session?.results ?? [])].sort((a, b) => {
+        const score = (r: ProviderResult) =>
+          !r.value
+            ? 0
+            : r.state === "ready"
+              ? session?.input.context && r.cacheSource !== "dictionary"
+                ? 4
+                : 3
+              : 1;
+        return score(b) - score(a);
+      })
+    : [];
+  const previous = history.filter((v) => v.input.target !== draft.target);
   return (
     <main className="query-window">
       <header className="query-header">
         <strong>查词与翻译</strong>
         <div>
+          {!!previous.length && (
+            <button
+              title="本次查词记录"
+              onClick={() => setPast(past ? undefined : previous[0])}
+            >
+              {past ? "当前" : "上一条"}
+            </button>
+          )}
           <button onClick={pin} aria-pressed={pinned} title="固定窗口">
             {pinned ? "已固定" : "固定"}
           </button>
@@ -411,7 +481,48 @@ export function QueryView() {
           onError={() => setError("语音播放失败，请重新朗读。")}
         />
       )}
-      <section className="query-results" aria-label="查询结果">
+      {past && (
+        <section className="query-past">
+          <select
+            aria-label="本次查词记录"
+            value={past.input.target}
+            onChange={(e) =>
+              setPast(previous.find((v) => v.input.target === e.target.value))
+            }
+          >
+            {previous.map((p) => (
+              <option key={p.input.target}>{p.input.target}</option>
+            ))}
+          </select>
+          {past.results
+            .filter((r) => r.state === "ready" && r.value)
+            .map((r) => (
+              <p key={r.providerId}>
+                {r.name} · {r.value?.meaning} {r.value?.translation}
+              </p>
+            ))}
+          <button
+            onClick={() => {
+              change({
+                ...empty,
+                target: past.input.target,
+                context: past.input.context,
+              });
+              setPast(undefined);
+            }}
+          >
+            放入查询框
+          </button>
+        </section>
+      )}
+      {known && !dirty && !past && (
+        <small className="query-known">
+          已在单词本 · 主动收录 {known.collectionCount} 次 ·{" "}
+          {known.exampleCount} 条例句
+          {known.definition && " · " + known.definition}
+        </small>
+      )}
+      <section hidden={!!past} className="query-results" aria-label="查询结果">
         {visible.length ? (
           visible.map((result, index) => (
             <details

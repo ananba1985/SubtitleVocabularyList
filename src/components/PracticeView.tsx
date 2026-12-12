@@ -1,3 +1,5 @@
+import { useState, useEffect } from "react";
+import type { SourceSummary } from "../generated/ipc";
 import { UiIcon } from "./UiIcon";
 import { useRuntimeFeatures } from "../runtimeFeatures";
 import { call, message } from "../api";
@@ -27,16 +29,28 @@ export function PracticeView({
   collect,
   review,
   panel,
+  initialDictation = false,
   onPanelChange,
 }: {
   dataDirectory: string;
   collect: (seed: CollectionSeed) => void;
   review: () => void;
   panel: PracticePanel;
+  initialDictation?: boolean;
   onPanelChange: (panel: PracticePanel) => void;
 }) {
   const { mobile } = useRuntimeFeatures();
   const {
+    nextUnmastered,
+    repeat,
+    setRepeat,
+    dictation,
+    setDictation,
+    hints,
+    setHints,
+    summary,
+    setSummary,
+    importEpisode,
     error,
     state,
     sentence,
@@ -81,11 +95,32 @@ export function PracticeView({
     finishPlayback,
     audioTick,
   } = usePracticeSession({
+    initialDictation,
     dataDirectory,
     collect,
     panel,
     onPanelChange,
   });
+  const [episodes, setEpisodes] = useState<SourceSummary[]>([]);
+  const [collected, setCollected] = useState<string[]>([]);
+  useEffect(() => {
+    if (panel === "import" && !mobile)
+      void call("sources_list")
+        .then(setEpisodes)
+        .catch((e) => setError(message(e)));
+  }, [panel, mobile]);
+  useEffect(() => {
+    setCollected([]);
+    function saved(event: Event) {
+      const { text, sourceId } = (event as CustomEvent).detail;
+      if (sourceId === state?.document.id)
+        setCollected((items) => Array.from(new Set([...items, text])));
+    }
+    window.addEventListener("svl_collected", saved);
+    return () => window.removeEventListener("svl_collected", saved);
+  }, [state?.document.id]);
+  const words = sentence?.text.split(/\s+/) ?? [];
+  const hidden = dictation && hints < words.length;
   return (
     <section className="practice-view">
       {error && (
@@ -130,6 +165,32 @@ export function PracticeView({
                   onClick={() => void play(state)}
                 >
                   <UiIcon name="play" /> 听这一句
+                </button>
+                <select
+                  aria-label="单句播放次数"
+                  value={repeat}
+                  disabled={watching}
+                  onChange={(e) => {
+                    stopPlayback();
+                    setRepeat(Number(e.target.value));
+                  }}
+                >
+                  {[1, 2, 3, 5, 0].map((n) => (
+                    <option key={n} value={n}>
+                      {n ? n + " 遍" : "单句循环"}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  aria-pressed={dictation}
+                  onClick={() => {
+                    setDictation(!dictation);
+                    setHints(0);
+                    setSelected("");
+                    setExplanation(null);
+                  }}
+                >
+                  {dictation ? "切回跟读" : "听写"}
                 </button>
                 <button
                   aria-pressed={watching}
@@ -212,6 +273,7 @@ export function PracticeView({
                 className="practice-original"
                 ref={reading}
                 onMouseUp={() => {
+                  if (hidden) return;
                   const selection = window.getSelection();
                   if (
                     selection?.anchorNode &&
@@ -224,8 +286,22 @@ export function PracticeView({
                   }
                 }}
               >
-                {sentence.text}
+                {hidden
+                  ? hints
+                    ? words.slice(0, hints).join(" ") + " …"
+                    : "原文已隐藏，请听音输入。"
+                  : sentence.text}
               </p>
+              {hidden && (
+                <div className="actions">
+                  <button onClick={() => setHints((n) => n + 1)}>
+                    提示下一个词
+                  </button>
+                  <button onClick={() => setHints(words.length)}>
+                    显示整句
+                  </button>
+                </div>
+              )}
             </section>
             <section className="practice-input-zone" aria-label="逐句输入">
               <div className="practice-section-heading practice-copy-heading">
@@ -255,7 +331,11 @@ export function PracticeView({
                   value={state.copy}
                   spellCheck={false}
                   autoComplete="off"
-                  placeholder="输入上方原句，正确后自动进入下一句…"
+                  placeholder={
+                    hidden
+                      ? "输入听到的内容，正确后自动进入下一句…"
+                      : "输入上方原句，正确后自动进入下一句…"
+                  }
                   onChange={(event) =>
                     inputCopy(
                       event.target.value,
@@ -297,23 +377,34 @@ export function PracticeView({
                         ? `请检查第 ${feedback.wrong + 1} 个字符。`
                         : "✓ 输入正确，请继续。"}
               </p>
-              <details className="practice-comparison-panel">
-                <summary>逐字比对</summary>
-                <div className="practice-comparison" aria-label="输入比对">
-                  {feedback.characters.map((character, index) => (
-                    <span className={character.state} key={index}>
-                      {character.text}
-                    </span>
-                  ))}
-                </div>
-              </details>
+              {!hidden && (
+                <details className="practice-comparison-panel">
+                  <summary>逐字比对</summary>
+                  <div className="practice-comparison" aria-label="输入比对">
+                    {feedback.characters.map((character, index) => (
+                      <span className={character.state} key={index}>
+                        {character.text}
+                      </span>
+                    ))}
+                  </div>
+                </details>
+              )}
             </div>
+            {summary && (
+              <div role="status" className="actions">
+                <span>{summary}</span>
+                <button onClick={() => setSummary("")}>知道了</button>
+              </div>
+            )}
             <footer className="practice-footer">
               <button
                 disabled={!adjacentSentence(state, -1)}
                 onClick={() => move(adjacentSentence(state, -1)!)}
               >
                 上一句
+              </button>
+              <button disabled={watching} onClick={nextUnmastered}>
+                下一句待加强
               </button>
               <div className="practice-position">
                 <span className="muted" title={chapter!.title}>
@@ -386,9 +477,57 @@ export function PracticeView({
               }
             }}
           >
-            {mobile && <button type="button" disabled={importing} onClick={async()=>{
-              setImporting(true);setError("");try{const picked=await call("practice_file_pick");const raw=Uint8Array.from(atob(picked.data),c=>c.charCodeAt(0));await importFile(new File([raw],picked.name));}catch(e){setError(message(e));}finally{setImporting(false);}
-            }}>选择 TXT、EPUB 或课程包</button>}
+            {episodes.length > 0 && (
+              <label>
+                使用已导入剧集
+                <select
+                  value=""
+                  disabled={importing}
+                  onChange={(e) => {
+                    if (e.target.value) void importEpisode(e.target.value);
+                  }}
+                >
+                  <option value="">选择剧集，按每 30 句分章</option>
+                  {episodes.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {state?.document.kind === "影视对白" && (
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => void importEpisode(null)}
+              >
+                返回上次阅读或课程
+              </button>
+            )}
+            {mobile && (
+              <button
+                type="button"
+                disabled={importing}
+                onClick={async () => {
+                  setImporting(true);
+                  setError("");
+                  try {
+                    const picked = await call("practice_file_pick");
+                    const raw = Uint8Array.from(atob(picked.data), (c) =>
+                      c.charCodeAt(0),
+                    );
+                    await importFile(new File([raw], picked.name));
+                  } catch (e) {
+                    setError(message(e));
+                  } finally {
+                    setImporting(false);
+                  }
+                }}
+              >
+                选择 TXT、EPUB 或课程包
+              </button>
+            )}
             <label hidden={mobile}>
               打开本地文件
               <input
@@ -438,6 +577,11 @@ export function PracticeView({
         )}
         {panel === "contents" && state && (
           <div className="practice-contents">
+            {collected.length > 0 && (
+              <p>
+                本次收录 {collected.length} 项 · {collected.join("、")}
+              </p>
+            )}
             <p className="muted">
               {state.document.title} · 共{" "}
               {state.document.chapters.reduce(
@@ -494,7 +638,7 @@ export function PracticeView({
                         onPanelChange(null);
                       }}
                     >
-                      {position + 1}. {line.text}
+                      {position + 1}. {dictation ? "听写练习" : line.text}
                     </button>
                   );
                 })}

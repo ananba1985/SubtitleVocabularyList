@@ -76,3 +76,17 @@
 .mobile-app .mobile-query-result { border-top:1px solid var(--ui-line); padding:10px 0; }
 .mobile-app .subtitle-service,.mobile-app .online-subtitle-panel { margin:12px 0; }
 .mobile-app .subtitle-service input:not([type=checkbox]) { width:100%; }
+
+.mobile-app .mobile-sync-state { color:var(--ui-link); border:0; padding:0 4px; margin-bottom:6px; }
+.mobile-app .review-card .actions { display:flex; gap:8px; flex-wrap:wrap; }
+.mobile-app .review-card .actions button { flex:1 1 auto; }
+.mobile-app .review-answer textarea, .mobile-app input, .mobile-app textarea { scroll-margin-block:12px 80px; }
+.mobile-app .review-card .toolbar button.primary { flex:1 0 100%; }
+.mobile-app .practice-playbar .actions { flex-wrap:wrap; }
+.mobile-app .practice-playbar select { min-height:var(--ui-touch-height); }
+.mobile-app .library-toolbar select { min-width:0; max-width:100%; }
+.mobile-app .sync-comparison { grid-template-columns:minmax(0,1fr); }
+.mobile-app .home-row,.mobile-app .banner { flex-wrap:wrap; overflow-wrap:anywhere; }
+.mobile-typing .mobile-app .mobile-navigation { display:none; }
+.mobile-typing .mobile-app { padding-bottom:0; }
+.mobile-typing .mobile-app dialog { max-height:calc(var(--visible-height,100dvh) - 16px); overflow:auto; }

@@ -709,6 +709,7 @@ struct Actor {
     ocr_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     audio_active: bool,
     prepared_media: Option<WatchTarget>,
+    preview: Option<crate::watch::WatchClipRange>,
     initial_tracks: (Option<usize>, Option<usize>),
     verification: Option<Arc<std::sync::atomic::AtomicBool>>,
     load_generation: u64,
@@ -815,6 +816,7 @@ impl Actor {
             ocr_cancel: None,
             audio_active: false,
             prepared_media: None,
+            preview: None,
             initial_tracks: (None, None),
             verification: None,
             load_generation: 0,
@@ -1069,8 +1071,21 @@ impl Actor {
     }
     fn open(&mut self, media: WatchTarget) -> Result<(), AppError> {
         self.save_progress();
-        self.hydrate_queue()?;
         let path = media.path.to_string_lossy().into_owned();
+        if let Some(range) = &media.preview {
+            // A temporary mpv queue keeps preview playback out of the saved queue
+            // and the user's per-file resume records.
+            self.engine.command(json!(["loadfile", path, "replace"]))?;
+            self.state.loaded = false;
+            self.state.playing = false;
+            self.preview = Some(range.clone());
+            self.prepared_media = Some(media);
+            self.progress = None;
+            self.engine.command(json!(["set_property", "pause", false]))?;
+            return Ok(());
+        }
+        self.preview = None;
+        self.hydrate_queue()?;
         let index = if let Some(index) = self
             .state
             .playback
@@ -1334,6 +1349,9 @@ impl Actor {
         Ok(())
     }
     fn sync_playlist(&mut self) -> Result<(), AppError> {
+        if self.preview.is_some() {
+            return Ok(());
+        }
         let before = self.state.playback.clone();
         let entries = self.engine.property("playlist");
         let old = &self.state.playback.playlist;
@@ -1422,6 +1440,18 @@ impl Actor {
             .is_some_and(|(target, _)| target != &path)
         {
             self.pending_subtitles = None;
+        }
+        if self.preview.is_some() {
+            if let Some(target) = self.prepared_media.take() {
+                self.state.title = target.title;
+                self.state.source_id = target.source_id;
+                self.initial_tracks = (target.subtitle_stream, target.audio_stream);
+            }
+            self.restore = self.application.store.watch_progress_for(&path).ok().flatten();
+            let _ = self.engine.command(json!(["set_property", "file-local-options/keep-open", "always"]));
+            let _ = self.engine.command(json!(["set_property", "file-local-options/loop-file", "no"]));
+            let _ = self.engine.continue_load(hook);
+            return;
         }
         self.state.playback.current_path = Some(path.clone());
         let item = self.state.playback.playlist.iter().find(|i| i.path == path);
@@ -1992,11 +2022,17 @@ impl Actor {
                 self.state.playing = false;
                 self.save_progress();
             }
-            "close" => {
+            "preview_close" if self.preview.is_none() => return Ok(()),
+            "close" | "preview_close" => {
                 self.pending_subtitles = None;
                 self.save_progress();
                 self.invalidate();
                 self.engine.command(json!(["stop"]))?;
+                if self.preview.take().is_some() {
+                    self.progress = None;
+                    self.prepared_media = None;
+                    let _ = self.handle.emit_to("main", "watch_preview_ended", ());
+                }
                 self.cancel_verification();
                 self.media = None;
                 self.state.loaded = false;
@@ -2178,7 +2214,7 @@ impl Actor {
         }
         if let Some(progress) = self.restore.take() {
             let duration = self.engine.number("duration").unwrap_or(0.0);
-            if progress.position > 0.0 && progress.position < (duration - 0.5).max(0.0) {
+            if self.preview.is_none() && progress.position > 0.0 && progress.position < (duration - 0.5).max(0.0) {
                 let _ = self
                     .engine
                     .command(json!(["seek", progress.position, "absolute+exact"]));
@@ -2214,6 +2250,10 @@ impl Actor {
                 progress.subtitle_delay
             ]));
         }
+        if let Some(range) = &self.preview {
+            let from = (range.start_ms - 2500).max(0) as f64 / 1000.0;
+            let _ = self.engine.command(json!(["seek", from, "absolute+exact"]));
+        }
         self.state.playing = !self.engine.flag("pause");
         self.state.status = if self.state.playing {
             "playing"
@@ -2229,7 +2269,9 @@ impl Actor {
         }
         self.progress = self.current_progress();
         self.last_subtitle_id = Some(self.engine.number("sid").unwrap_or(0.0) as i64);
-        self.import_current();
+        if self.preview.is_none() {
+            self.import_current();
+        }
     }
     fn selected_audio_stream(&self) -> Option<usize> {
         self.engine
@@ -2245,6 +2287,7 @@ impl Actor {
     }
 
     fn prepare_context(&mut self) -> Result<(), AppError> {
+        if self.preview.is_some() { return Ok(()); }
         let Some(media) = &self.media else {
             self.state.status = if self.verification.is_some() {
                 "verifying"
@@ -2432,7 +2475,7 @@ impl Actor {
         self.overlay = context.translation.clone();
         self.engine
             .translation(&self.overlay, self.viewport.0, self.viewport.1)?;
-        self.pending_display = self.enabled && self.state.collected_entry_id.is_none();
+        self.pending_display = self.preview.is_none() && self.enabled && self.state.collected_entry_id.is_none();
         Ok(())
     }
     fn tick(&mut self) {
@@ -2533,6 +2576,15 @@ impl Actor {
             }
         }
         let now = Instant::now();
+        if self.state.loaded && let Some(range) = &self.preview
+            && !self.engine.flag("seeking")
+            && (self.engine.flag("eof-reached")
+                || self.engine.number("time-pos").is_some_and(|t| t >= range.end_ms as f64 / 1000.0 + 0.6))
+        {
+            let _ = self.control(WatchControl {
+                action: "preview_close".into(), value: None, text: None, expected_revision: None,
+            });
+        }
         // The built-in mouse controller changes pause directly. Route those user
         // transitions through the same context/timer path as Space and React.
         if self.state.loaded && self.state.playing == self.engine.flag("pause") {
@@ -2633,7 +2685,7 @@ impl Actor {
         self.state.remaining_seconds =
             self.clock
                 .remaining(self.state.revision, Instant::now(), self.delay);
-        if self.state.remaining_seconds.is_some_and(|n| n <= 0.0)
+        if self.preview.is_none() && self.state.remaining_seconds.is_some_and(|n| n <= 0.0)
             && visible
             && self.user_pause
             && self.engine.flag("pause")
@@ -2741,7 +2793,7 @@ impl Actor {
                 .number("playlist-pos")
                 .filter(|n| *n >= 0.0)
                 .map(|n| n as usize);
-            if count > 0
+            if self.preview.is_none() && count > 0
                 && (count != self.state.playback.playlist.len()
                     || index != self.state.playlist_index)
                 && let Err(error) = self.sync_playlist()
@@ -2824,6 +2876,7 @@ impl Actor {
         }
     }
     fn sync_preferences(&mut self) -> Result<(), AppError> {
+        if self.preview.is_some() { return Ok(()); }
         let old = self.state.playback.preferences.clone();
         let p = &mut self.state.playback.preferences;
         p.speed = self.engine.number("speed").unwrap_or(p.speed);
@@ -2893,6 +2946,7 @@ impl Actor {
             .collect();
     }
     fn current_progress(&self) -> Option<WatchProgress> {
+        if self.preview.is_some() { return None; }
         if !self.state.loaded
             || self.engine.property("path").as_str() != Some(self.state.path.as_str())
         {
@@ -2932,6 +2986,7 @@ impl Actor {
         })
     }
     fn save_progress(&mut self) {
+        if self.preview.is_some() { return; }
         if let Some(progress) = self.current_progress().or_else(|| self.progress.clone()) {
             // END_FILE/START_FILE can only use this cache after the old file unloads.
             // Keep it in step with immediate track/delay/subtitle-file saves.

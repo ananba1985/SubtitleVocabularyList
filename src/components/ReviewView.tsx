@@ -7,6 +7,7 @@ import type {
   ReviewQuestion,
   ReviewUnit,
 } from "../types";
+import { replayClip, type ReplayClip } from "./LibraryView";
 import { AudioPlayer } from "./AudioPlayer";
 import { useRuntimeFeatures } from "../runtimeFeatures";
 
@@ -21,19 +22,51 @@ const dimensionName = (value: string) =>
 const date = (value: number) =>
   value ? new Date(value).toLocaleString() : "现在";
 
+type Step = Pick<ReviewUnit, "id" | "revision" | "entryId">;
+type Round = { pending: Step[]; done: ReviewOutcome[] };
+const emptyRound: Round = { pending: [], done: [] };
+function resumeRound(key: string): Round {
+  try {
+    const stored = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (Array.isArray(stored?.pending) && Array.isArray(stored.done))
+      return stored;
+  } catch {
+    /* A session can still run in memory. */
+  }
+  return emptyRound;
+}
+
 export function ReviewView({
   special,
   refreshKey,
   onChanged,
   onCollect,
+  workspace,
+  entryId,
+  onLeech,
+  onEntry,
+  onReplay,
+  autoStart = false,
 }: {
+  workspace: string;
+  onReplay?: (clip: ReplayClip) => void;
+  entryId?: string;
+  autoStart?: boolean;
+  onLeech?: () => void;
+  onEntry?: (id: string) => void;
   special: boolean;
   refreshKey: number;
   onChanged?: () => void;
   onCollect: () => void;
 }) {
   const { mobile } = useRuntimeFeatures();
-  const [mode, setMode] = useState("due"),
+  const roundKey =
+    "svl:round:" + JSON.stringify([workspace, special, entryId ?? ""]);
+  const [round, setRound] = useState(() => resumeRound(roundKey));
+  const [summary, setSummary] = useState<ReviewOutcome[] | null>(null);
+  const [activeStep, setActiveStep] = useState<Step>();
+  const auto = useRef(autoStart);
+  const [mode, setMode] = useState(entryId ? "all" : "due"),
     [dimension, setDimension] = useState("");
   const [units, setUnits] = useState<ReviewUnit[]>([]),
     [history, setHistory] = useState<ReviewAttempt[]>([]);
@@ -43,6 +76,30 @@ export function ReviewView({
   const modePicker = useRef<HTMLSelectElement>(null);
   const [question, setQuestion] = useState<ReviewQuestion | null>(null),
     [result, setResult] = useState<ReviewAttempt | null>(null);
+  const [clip, setClip] = useState<ReplayClip>();
+  const [replaying, setReplaying] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setClip(undefined);
+    setReplaying(false);
+    if (result && onReplay)
+      void Promise.all([
+        call("entry_get", { entryId: result.question.entryId }),
+        call("library_sources"),
+      ])
+        .then(([entry, sources]) => {
+          const example = entry.examples.find((e) =>
+            result.question.assetId
+              ? e.audio.some((a) => a.id === result.question.assetId)
+              : e.text === result.question.context,
+          );
+          if (alive && example) setClip(replayClip(example, sources));
+        })
+        .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [result?.id]);
   const [answer, setAnswer] = useState(""),
     [hint, setHint] = useState(""),
     [error, setError] = useState("");
@@ -73,6 +130,7 @@ export function ReviewView({
       } else {
         const value = await call("review_units", {
           mode: special ? "leech" : mode,
+          entryId,
           dimension,
           offset,
           limit: 30,
@@ -84,12 +142,15 @@ export function ReviewView({
     } finally {
       if (request === listRequest.current) setListLoading(false);
     }
-  }, [mode, special, dimension, offset]);
+  }, [mode, special, dimension, offset, entryId]);
   useEffect(() => {
     void refresh();
-    return () => { listRequest.current++; };
+    return () => {
+      listRequest.current++;
+    };
   }, [refresh, refreshKey]);
-  const hasPage = (mode === "history" ? history : units).length > 0 || offset > 0;
+  const hasPage =
+    (mode === "history" ? history : units).length > 0 || offset > 0;
   useEffect(
     () => () => {
       generation.current++;
@@ -97,7 +158,35 @@ export function ReviewView({
     [],
   );
 
-  function closeQuestion() {
+  function remember(next: Round) {
+    setRound(next);
+    try {
+      if (next.pending.length)
+        localStorage.setItem(roundKey, JSON.stringify(next));
+      else localStorage.removeItem(roundKey);
+    } catch {
+      /* Navigation within this session still works. */
+    }
+  }
+  const ready = units.filter((u) => u.available);
+  const limit = Number(localStorage.getItem("svl:roundSize")) || 30;
+  function begin(first?: ReviewUnit) {
+    const rows = first
+      ? [first, ...ready.filter((u) => u.id !== first.id)]
+      : ready;
+    const pending = rows
+      .slice(0, limit)
+      .map(({ id, revision, entryId }) => ({ id, revision, entryId }));
+    if (pending.length) void start({ pending, done: [] });
+  }
+  useEffect(() => {
+    if (auto.current && !listLoading && !listError) {
+      auto.current = false;
+      if (round.pending.length) void start(round);
+      else begin();
+    }
+  }, [listLoading, listError]);
+  function resetQuestion() {
     generation.current++;
     setQuestion(null);
     setResult(null);
@@ -109,9 +198,22 @@ export function ReviewView({
     setError("");
     submitReceipt.current = null;
     correctionReceipt.current = null;
-    refresh().catch((e) => setError(message(e)));
+    setActiveStep(undefined);
   }
-  async function start(unit: ReviewUnit) {
+  function closeQuestion() {
+    resetQuestion();
+    void refresh();
+  }
+  function nextQuestion() {
+    if (round.pending.length) void start(round);
+    else {
+      setSummary(round.done);
+      closeQuestion();
+    }
+  }
+  async function start(batch: Round) {
+    const unit = batch.pending[0];
+    if (!unit || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -119,10 +221,20 @@ export function ReviewView({
         unitId: unit.id,
         expectedRevision: unit.revision,
       });
+      resetQuestion();
+      remember(batch);
+      setActiveStep(unit);
       setQuestion(q);
     } catch (e) {
+      if (
+        batch === round &&
+        ["conflict", "not_found"].includes((e as { code?: string })?.code ?? "")
+      ) {
+        resetQuestion();
+        remember({ ...batch, pending: batch.pending.slice(1) });
+      }
       setError(message(e));
-      refresh().catch(() => {});
+      void refresh();
     } finally {
       setBusy(false);
     }
@@ -161,16 +273,19 @@ export function ReviewView({
     if (submitReceipt.current?.signature !== signature)
       submitReceipt.current = { signature, id: uid() };
     try {
-      setResult(
-        await call("review_submit", {
-          input: {
-            operationId: submitReceipt.current.id,
-            questionId: question.id,
-            answer,
-            unable,
-          },
-        }),
-      );
+      const attempt = await call("review_submit", {
+        input: {
+          operationId: submitReceipt.current.id,
+          questionId: question.id,
+          answer,
+          unable,
+        },
+      });
+      setResult(attempt);
+      remember({
+        pending: round.pending.slice(1),
+        done: [...round.done, attempt.outcome],
+      });
       onChanged?.();
     } catch (e) {
       setError(message(e));
@@ -199,7 +314,13 @@ export function ReviewView({
           reason,
         },
       });
-      if (result?.id === next.id) setResult(next);
+      if (result?.id === next.id) {
+        setResult(next);
+        remember({
+          ...round,
+          done: [...round.done.slice(0, -1), next.outcome],
+        });
+      }
       onChanged?.();
       await refresh();
     } catch (e) {
@@ -225,23 +346,98 @@ export function ReviewView({
     }
   }
 
+  async function showHint() {
+    if (!question || hint || result || busy) return;
+    setBusy(true);
+    try {
+      setHint(await call("review_hint", { questionId: question.id }));
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const canSubmit =
+    !!answer.trim() && (question?.dimension !== "listening" || played);
   return (
-    <section className="review-view">
+    <section
+      className="review-view"
+      onKeyDown={(e) => {
+        if (!question || busy || e.nativeEvent.isComposing || e.repeat) return;
+        if (e.ctrlKey && e.key === "Enter") {
+          e.preventDefault();
+          if (result) nextQuestion();
+          else if (canSubmit) void submit(false);
+        } else if (
+          e.altKey &&
+          e.code === "KeyR" &&
+          question.dimension === "listening"
+        ) {
+          e.preventDefault();
+          if (result) setReplaying(true);
+          void play();
+        } else if (e.altKey && e.code === "KeyH") {
+          e.preventDefault();
+          void showHint();
+        }
+      }}
+    >
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      {question ? (
+      {summary && (
+        <article className="review-card" role="status">
+          <h2>本轮完成 {summary.length} 题</h2>
+          <div className="actions">
+            {(Object.keys(outcomeNames) as ReviewOutcome[]).map((name) => (
+              <span key={name}>
+                {outcomeNames[name]} {summary.filter((o) => o === name).length}
+              </span>
+            ))}
+          </div>
+          <div className="actions">
+            <button onClick={() => setSummary(null)}>返回练习</button>
+            {onLeech && <button onClick={onLeech}>易忘词专项</button>}
+          </div>
+        </article>
+      )}
+      {summary ? null : question ? (
         <article className="review-card">
           <div className="toolbar">
             <span className="badge">{dimensionName(question.dimension)}</span>
             <button disabled={busy} onClick={closeQuestion}>
-              {result ? "返回列表 / 继续下一题" : "退出本题（不计作答）"}
+              {result ? "返回列表" : "暂停本轮"}
             </button>
+            <span>
+              已完成 {round.done.length} /{" "}
+              {round.pending.length + round.done.length}
+            </span>
+            {result && (
+              <button
+                autoFocus
+                disabled={busy}
+                className="primary"
+                onClick={nextQuestion}
+              >
+                {round.pending.length ? "下一题" : "本轮小结"}
+              </button>
+            )}
+            {!mobile && (
+              <small>
+                Ctrl+Enter {result ? "继续" : "提交 · Alt+H 提示"}
+                {question.dimension === "listening" ? " · Alt+R 重听" : ""}
+              </small>
+            )}
           </div>
           <h2>{question.prompt}</h2>
-          {question.context && <p className="quote">{question.context}</p>}
+          {question.context &&
+            question.context !== question.prompt &&
+            (question.dimension !== "listening" ||
+              (!result && question.context.includes("____"))) && (
+              <p className="quote">{question.context}</p>
+            )}
           {!result && (
             <>
               {question.dimension === "listening" && (
@@ -283,23 +479,7 @@ export function ReviewView({
                 </p>
               )}
               <div className="actions">
-                <button
-                  disabled={busy || !!hint}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      setHint(
-                        await call("review_hint", {
-                          questionId: question.id,
-                        }),
-                      );
-                    } catch (e) {
-                      setError(message(e));
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
+                <button disabled={busy || !!hint} onClick={showHint}>
                   首字提示
                 </button>
                 <button
@@ -331,48 +511,78 @@ export function ReviewView({
                 你的回答：{result.answer || "暂时想不起来"}
                 {result.hinted && "（已使用提示）"}
               </p>
-              <p>参考答案：{result.question.expected.join("；")}</p>
-              {question.dimension === "listening" && (
-                <>
-                  <p>目标：{result.question.target}</p>
-                  <p className="quote">{result.question.context}</p>
-                </>
+              {result.answer !== result.question.expected.join("；") && (
+                <p>参考答案：{result.question.expected.join("；")}</p>
               )}
+              {question.dimension === "listening" &&
+                result.question.context &&
+                result.question.context !== result.question.target && (
+                  <p className="quote">{result.question.context}</p>
+                )}
               <p className="muted">
                 {result.outcome === "needs_confirmation"
                   ? "当前回答已保存，等待确认；复习安排暂未改变。"
                   : `下次复习：${date(result.state.dueAt)}。${result.state.leechActive ? "仍在专项中，需要三次到期独立回忆通过。" : ""}`}
               </p>
-              <label>
-                判分确认或修正理由
-                <input
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                />
-              </label>
               <div className="actions">
-                <button
-                  disabled={busy || !reason.trim()}
-                  onClick={() => correct(result, "correct")}
-                >
-                  符合语境，回答正确
-                </button>
-                <button
-                  disabled={busy || !reason.trim()}
-                  onClick={() => correct(result, "correct_with_hint")}
-                >
-                  借助提示才想起
-                </button>
-                <button
-                  disabled={busy || !reason.trim()}
-                  onClick={() => correct(result, "incorrect")}
-                >
-                  回答不正确
-                </button>
-                <button disabled={busy} onClick={() => explain(result)}>
-                  {mobile ? "查看离线释义" : "请本地模型解释用法"}
-                </button>
+                {activeStep && onEntry && (
+                  <button onClick={() => onEntry(activeStep.entryId)}>
+                    查看词条与原声
+                  </button>
+                )}
+                {clip && onReplay && (
+                  <button onClick={() => onReplay(clip)}>回到原片</button>
+                )}
+                {question.dimension === "listening" && (
+                  <button
+                    onClick={() => {
+                      setReplaying(true);
+                      void play();
+                    }}
+                  >
+                    再听一次
+                  </button>
+                )}
+                {onLeech && result.state.leechActive && (
+                  <button onClick={onLeech}>进入易忘词专项</button>
+                )}
               </div>
+              {replaying && question.dimension === "listening" && audio && (
+                <AudioPlayer path={audio.path} playbackKey={playKey} />
+              )}
+              <details>
+                <summary>修正判分或查看解释</summary>
+                <label>
+                  判分确认或修正理由
+                  <input
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                  />
+                </label>
+                <div className="actions">
+                  <button
+                    disabled={busy || !reason.trim()}
+                    onClick={() => correct(result, "correct")}
+                  >
+                    符合语境，回答正确
+                  </button>
+                  <button
+                    disabled={busy || !reason.trim()}
+                    onClick={() => correct(result, "correct_with_hint")}
+                  >
+                    借助提示才想起
+                  </button>
+                  <button
+                    disabled={busy || !reason.trim()}
+                    onClick={() => correct(result, "incorrect")}
+                  >
+                    回答不正确
+                  </button>
+                  <button disabled={busy} onClick={() => explain(result)}>
+                    {mobile ? "查看离线释义" : "请本地模型解释用法"}
+                  </button>
+                </div>
+              </details>
               {result.corrections.map((c, i) => (
                 <p className="muted" key={i}>
                   判分修正：{outcomeNames[c.outcome]} · {c.reason}
@@ -391,7 +601,7 @@ export function ReviewView({
       ) : (
         <>
           <div className="toolbar">
-            {!special && (
+            {!special && !entryId && (
               <select
                 ref={modePicker}
                 aria-label="复习列表"
@@ -434,10 +644,37 @@ export function ReviewView({
               ? "按薄弱维度练习。提前答对会保存历史；退出专项需要三次到期、无提示的正确回答。"
               : "词义与听力分别安排。自由浏览不计测验；提前答对不会延长间隔。"}
           </p>
+          {mode !== "history" && (
+            <div className="actions round-actions">
+              {round.pending.length > 0 && (
+                <>
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => void start(round)}
+                  >
+                    继续上次 · 剩余 {round.pending.length} 题
+                  </button>
+                  <button onClick={() => remember(emptyRound)}>结束上轮</button>
+                </>
+              )}
+              {!round.pending.length && !!ready.length && (
+                <button
+                  disabled={busy || listLoading}
+                  className="primary"
+                  onClick={() => begin()}
+                >
+                  连续练习本页 {Math.min(limit, ready.length)} 题
+                </button>
+              )}
+            </div>
+          )}
           {listLoading ? (
             <p role="status">正在读取复习资料…</p>
           ) : listError ? (
-            <p className="error" role="alert">{listError}</p>
+            <p className="error" role="alert">
+              {listError}
+            </p>
           ) : mode === "history" && !special ? (
             <div className="task-list">
               {history.map((a) => (
@@ -496,10 +733,14 @@ export function ReviewView({
             </div>
           ) : (
             <div className="review-grid">
-              {units.map((unit) => (
+              {units.map((unit, index) => (
                 <article className="task-card" key={unit.id}>
                   <span className="badge">{dimensionName(unit.dimension)}</span>
-                  <h3>{unit.text}</h3>
+                  <h3>
+                    {unit.dimension === "listening" || !dimension
+                      ? "练习 " + (offset + index + 1)
+                      : unit.text}
+                  </h3>
                   <p className="muted">
                     下次：{date(unit.state.dueAt)} · 独立成功{" "}
                     {unit.state.streak} 次 · 失败 {unit.state.lapses} 次
@@ -509,10 +750,10 @@ export function ReviewView({
                   ))}
                   <button
                     className="primary"
-                    disabled={busy || !unit.available}
-                    onClick={() => start(unit)}
+                    disabled={busy || !unit.available || !!round.pending.length}
+                    onClick={() => begin(unit)}
                   >
-                    开始练习
+                    从这里开始
                   </button>
                   {!unit.available && (
                     <p className="muted">请在单词本补充释义。</p>
@@ -521,52 +762,62 @@ export function ReviewView({
               ))}
               {!units.length && (
                 <div className="empty review-empty">
-                  <p>{offset
-                    ? "此页没有学习单元。"
-                    : special
-                      ? "当前没有易忘词专项。"
-                      : mode === "due"
-                        ? "当前没有到期的学习单元。"
-                        : dimension
-                          ? "这个能力维度暂无学习单元。"
-                          : "还没有学习单元。收录词条并补充释义后即可练习。"}</p>
-                  {!special && !offset && (
-                    mode === "due" ? (
-                      <button onClick={() => {
-                        setMode("all");
-                        setDimension("");
-                        modePicker.current?.focus();
-                      }}>
+                  <p>
+                    {offset
+                      ? "此页没有学习单元。"
+                      : special
+                        ? "当前没有易忘词专项。"
+                        : mode === "due"
+                          ? "当前没有到期的学习单元。"
+                          : dimension
+                            ? "这个能力维度暂无学习单元。"
+                            : "还没有学习单元。收录词条并补充释义后即可练习。"}
+                  </p>
+                  {!special &&
+                    !offset &&
+                    (mode === "due" ? (
+                      <button
+                        onClick={() => {
+                          setMode("all");
+                          setDimension("");
+                          modePicker.current?.focus();
+                        }}
+                      >
                         查看全部单元
                       </button>
                     ) : dimension ? (
-                      <button onClick={() => setDimension("")}>查看词义与听力</button>
+                      <button onClick={() => setDimension("")}>
+                        查看词义与听力
+                      </button>
                     ) : (
-                      <button className="primary" onClick={onCollect}>去收录</button>
-                    )
-                  )}
+                      <button className="primary" onClick={onCollect}>
+                        去收录
+                      </button>
+                    ))}
                 </div>
               )}
             </div>
           )}
-          {!listLoading && !listError && hasPage && <div className="pagination">
-            <button
-              disabled={busy || offset === 0}
-              onClick={() => setOffset(Math.max(0, offset - 30))}
-            >
-              上一页
-            </button>
-            <span>{Math.floor(offset / 30) + 1}</span>
-            <button
-              disabled={
-                busy ||
-                (mode === "history" ? history.length : units.length) < 30
-              }
-              onClick={() => setOffset(offset + 30)}
-            >
-              下一页
-            </button>
-          </div>}
+          {!listLoading && !listError && hasPage && (
+            <div className="pagination">
+              <button
+                disabled={busy || offset === 0}
+                onClick={() => setOffset(Math.max(0, offset - 30))}
+              >
+                上一页
+              </button>
+              <span>{Math.floor(offset / 30) + 1}</span>
+              <button
+                disabled={
+                  busy ||
+                  (mode === "history" ? history.length : units.length) < 30
+                }
+                onClick={() => setOffset(offset + 30)}
+              >
+                下一页
+              </button>
+            </div>
+          )}
         </>
       )}
     </section>

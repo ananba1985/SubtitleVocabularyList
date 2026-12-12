@@ -22,7 +22,11 @@ import type {
   WatchClipRange,
 } from "../generated/ipc";
 
+import type { ReplayClip } from "./LibraryView";
 export function WatchView({
+  preview,
+  onReturn,
+  openSource,
   settings,
   settingsSaving,
   savePreferences,
@@ -30,6 +34,9 @@ export function WatchView({
   collectionOpen,
   onFullscreenChange,
 }: {
+  preview?: ReplayClip;
+  onReturn?: () => void;
+  openSource?: { sourceId?: string; path?: string };
   settings: Settings | null;
   settingsSaving: boolean;
   savePreferences: (
@@ -93,6 +100,7 @@ export function WatchView({
     if (id === request.current) setState(next);
   }, []);
   useEffect(() => {
+    if (preview) return;
     let disposed = false,
       running = false,
       wake = false;
@@ -386,6 +394,45 @@ export function WatchView({
       document.removeEventListener("visibilitychange", update);
     };
   }, [state?.sessionId, !!state?.path, collectionOpen]);
+  useEffect(() => {
+    if (!preview && !openSource) return;
+    let disposed = false;
+    let requested = false;
+    const stop = preview
+      ? listen("watch_preview_ended", () => {
+          if (!disposed) onReturn?.();
+        })
+      : undefined;
+    void Promise.resolve(stop)
+      .then(async () => {
+        if (disposed) return;
+        requested = true;
+        const next = await call("watch_open", {
+          path: openSource?.path ?? null,
+          sourceId: preview?.sourceId ?? openSource?.sourceId ?? null,
+          preview: preview
+            ? { startMs: preview.startMs, endMs: preview.endMs }
+            : null,
+        });
+        if (!disposed) setState(next);
+      })
+      .catch((e) => {
+        if (!disposed) setError(message(e));
+      });
+    return () => {
+      disposed = true;
+      void stop?.then((fn) => fn());
+      if (preview && requested)
+        void call("watch_control", {
+          control: {
+            action: "preview_close",
+            value: null,
+            text: null,
+            expectedRevision: null,
+          },
+        }).catch(() => {});
+    };
+  }, [preview, openSource]);
   const start = async (path?: string, sourceId?: string) => {
     setBusy(true);
     setError("");
@@ -546,72 +593,80 @@ export function WatchView({
           <strong className="watch-title" title={state?.path || undefined}>
             {state?.path ? state.title : "边看边学"}
           </strong>
-          {state?.path && (
-            <button
-              className="with-icon"
-              disabled={busy}
-              onClick={() => void chooseVideo()}
-            >
-              <UiIcon name="add" /> 添加视频
-            </button>
-          )}
-          {!!selectionSources.length && (
-            <button
-              aria-expanded={sourcePickerOpen}
-              aria-controls="watch-source-picker"
-              onClick={() => setSourcePickerOpen((value) => !value)}
-            >
-              {sourcePickerOpen
-                ? "收起选择"
-                : state?.path
-                  ? "切换剧集"
-                  : "选择已导入剧集"}
-            </button>
-          )}
-          {!state?.loaded && !!state?.playback.playlist.length && (
-            <button
-              disabled={busy}
-              onClick={() => void playlistChange("restore")}
-            >
-              继续上次列表
-            </button>
-          )}
-          {!state?.loaded && !state?.playback.playlist.length && progress && (
-            <button
-              disabled={busy}
-              onClick={() =>
-                void start(progress.path, progress.sourceId ?? undefined)
-              }
-            >
-              继续上次观看 · {time(progress.position * 1000)}
-            </button>
-          )}
-          {state && (
-            <button
-              className="with-icon"
-              aria-expanded={playlistOpen}
-              aria-controls="watch-playlist"
-              onClick={() => setPlaylistOpen((open) => !open)}
-            >
-              <UiIcon name="tasks" /> 播放列表{" "}
-              {state.playback.playlist.length || ""}
-            </button>
-          )}
-          <button
-            aria-expanded={options}
-            onClick={() => setOptions((open) => !open)}
-          >
-            学习设置
-          </button>
-          {state?.path && (
-            <button
-              className="with-icon"
-              disabled={busy}
-              onClick={() => void control("close")}
-              title="停止并关闭当前视频，保留播放列表和观看进度"
-            >
-              <UiIcon name="stop" /> 停止播放
-            </button>
+          {preview ? (
+            <button onClick={onReturn}>返回学习</button>
+          ) : (
+            <>
+              {state?.path && (
+                <button
+                  className="with-icon"
+                  disabled={busy}
+                  onClick={() => void chooseVideo()}
+                >
+                  <UiIcon name="add" /> 添加视频
+                </button>
+              )}
+              {!!selectionSources.length && (
+                <button
+                  aria-expanded={sourcePickerOpen}
+                  aria-controls="watch-source-picker"
+                  onClick={() => setSourcePickerOpen((value) => !value)}
+                >
+                  {sourcePickerOpen
+                    ? "收起选择"
+                    : state?.path
+                      ? "切换剧集"
+                      : "选择已导入剧集"}
+                </button>
+              )}
+              {!state?.loaded && !!state?.playback.playlist.length && (
+                <button
+                  disabled={busy}
+                  onClick={() => void playlistChange("restore")}
+                >
+                  继续上次列表
+                </button>
+              )}
+              {!state?.loaded &&
+                !state?.playback.playlist.length &&
+                progress && (
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      void start(progress.path, progress.sourceId ?? undefined)
+                    }
+                  >
+                    继续上次观看 · {time(progress.position * 1000)}
+                  </button>
+                )}
+              {state && (
+                <button
+                  className="with-icon"
+                  aria-expanded={playlistOpen}
+                  aria-controls="watch-playlist"
+                  onClick={() => setPlaylistOpen((open) => !open)}
+                >
+                  <UiIcon name="tasks" /> 播放列表{" "}
+                  {state.playback.playlist.length || ""}
+                </button>
+              )}
+              <button
+                aria-expanded={options}
+                onClick={() => setOptions((open) => !open)}
+              >
+                学习设置
+              </button>
+              {state?.path && (
+                <button
+                  className="with-icon"
+                  disabled={busy}
+                  onClick={() => void control("close")}
+                  title="停止并关闭当前视频，保留播放列表和观看进度"
+                >
+                  <UiIcon name="stop" /> 停止播放
+                </button>
+              )}
+            </>
           )}
         </div>
         {!!selectionSources.length && sourcePickerOpen && (
@@ -706,7 +761,9 @@ export function WatchView({
       >
         {!state?.loaded && (
           <div className="watch-empty">
-            {status === "loading" ? (
+            {preview ? (
+              <strong>{error || state?.error || "正在定位原片…"}</strong>
+            ) : status === "loading" ? (
               <strong role="status">正在打开视频…</strong>
             ) : (
               <>
@@ -735,10 +792,10 @@ export function WatchView({
           </div>
         )}
       </div>
-      {state?.loaded && !fullscreen && (
+      {state?.loaded && !fullscreen && !preview && (
         <WatchTransport key={state.sessionId} state={state} control={control} />
       )}
-      {studying && (
+      {studying && !preview && (
         <div className="watch-caption">
           <div className="watch-caption-heading">
             <span role="status">{statusText || "已暂停 · 空格继续播放"}</span>
@@ -892,10 +949,12 @@ export function WatchView({
           )}
         </div>
       )}
-      <RelatedEpisodes
-        path={state?.path ?? ""}
-        loaded={state?.loaded ?? false}
-      />
+      {!preview && (
+        <RelatedEpisodes
+          path={state?.path ?? ""}
+          loaded={state?.loaded ?? false}
+        />
+      )}
       {state?.loaded &&
         (state.playback.preferences.loopMode !== "none" ||
           state.loopA !== null) && (

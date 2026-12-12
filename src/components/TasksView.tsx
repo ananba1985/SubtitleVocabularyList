@@ -80,12 +80,18 @@ function duration(value: number) {
   return `${Math.floor(seconds / 3600)} 小时 ${Math.floor((seconds % 3600) / 60)} 分`;
 }
 
+type TaskActions = {
+  watch: (id: string) => void;
+  practice: (id: string) => void;
+  recover: (kind: string) => void;
+};
 export function TasksView({
   tasks,
   refreshKey,
   sourceCount,
   cancel,
   openEpisode,
+  actions,
   returnToPreparation,
 }: {
   tasks: TaskSnapshot[];
@@ -93,6 +99,7 @@ export function TasksView({
   sourceCount: number;
   cancel: (id: string) => void;
   openEpisode: (sourceId: string) => void;
+  actions?: TaskActions;
   returnToPreparation?: () => void;
 }) {
   const active = tasks.filter((task) => !terminal(task));
@@ -172,6 +179,7 @@ export function TasksView({
             cancel={cancel}
             candidateCounts={candidateCounts}
             openEpisode={openEpisode}
+            actions={actions}
           />
         ))}
         {!active.length && <p className="muted">当前没有进行中的任务。</p>}
@@ -185,6 +193,7 @@ export function TasksView({
             cancel={cancel}
             candidateCounts={candidateCounts}
             openEpisode={openEpisode}
+            actions={actions}
           />
         </section>
       )}
@@ -221,6 +230,7 @@ export function TasksView({
                       cancel={cancel}
                       candidateCounts={candidateCounts}
                       openEpisode={openEpisode}
+                      actions={actions}
                     />
                   ))}
                   {!history.total && (
@@ -266,20 +276,20 @@ function TaskCard({
   cancel,
   candidateCounts,
   openEpisode,
+  actions,
 }: {
   task: TaskSnapshot;
   cancel: (id: string) => void;
   candidateCounts: Map<string, number>;
   openEpisode: (sourceId: string) => void;
+  actions?: TaskActions;
 }) {
   const [preparing, setPreparing] = useState(false);
   const [preparationNotice, setPreparationNotice] = useState("");
   async function prepare() {
     setPreparing(true);
     try {
-      const value = await call(
-        "explanations_prepare",
-      );
+      const value = await call("explanations_prepare");
       setPreparationNotice(
         value.task
           ? value.task.stage === "retry_wait"
@@ -325,15 +335,17 @@ function TaskCard({
         <span className={`badge ${task.state}`}>
           {retryWaiting
             ? "等待自动重试"
-            : task.kind === "assessment_bank" && task.state === "succeeded" &&
-                ((value.unfinishedTargets ?? 0) > 0 || (value.remainingTargets ?? 0) > 0)
-              ? "部分待准备"
-            : task.kind === "explanation_batch" &&
+            : task.kind === "assessment_bank" &&
                 task.state === "succeeded" &&
-                preparation &&
-                preparation.failed > 0
-              ? "部分未完成"
-              : (states[task.state] ?? task.state)}
+                ((value.unfinishedTargets ?? 0) > 0 ||
+                  (value.remainingTargets ?? 0) > 0)
+              ? "部分待准备"
+              : task.kind === "explanation_batch" &&
+                  task.state === "succeeded" &&
+                  preparation &&
+                  preparation.failed > 0
+                ? "部分未完成"
+                : (states[task.state] ?? task.state)}
         </span>
       </header>
       {subject && (
@@ -367,7 +379,12 @@ function TaskCard({
       </dl>
       {!ended && (
         <>
-          <p>{task.message}</p>
+          <p>
+            {task.message}
+            {task.total <= 0 && task.current > 0
+              ? " · 已处理 " + task.current + " 项"
+              : ""}
+          </p>
           {task.total > 0 && (
             <div className="task-progress">
               <progress
@@ -376,7 +393,11 @@ function TaskCard({
                 max={task.total}
               />
               <span>
-                {task.kind === "explanation_batch" ? (value.preparation?.unit === "words_and_sentences" ? "已处理资料项 " : "已处理词语语境 ") : ""}
+                {task.kind === "explanation_batch"
+                  ? value.preparation?.unit === "words_and_sentences"
+                    ? "已处理资料项 "
+                    : "已处理词语语境 "
+                  : ""}
                 {task.current.toLocaleString("zh-CN")} /{" "}
                 {task.total.toLocaleString("zh-CN")}
               </span>
@@ -392,14 +413,26 @@ function TaskCard({
         </>
       )}
       {task.kind === "import" && Boolean(task.result) && (
-        <ImportResult value={value} openEpisode={openEpisode} />
+        <ImportResult
+          value={value}
+          openEpisode={openEpisode}
+          actions={actions}
+        />
       )}
-      {task.kind === "assessment_bank" && value.processedTargets !== undefined && (
-        <div className="task-result">
-          <p>已处理 {value.processedTargets} 个目标 · 新增待核对题 {value.generatedItems ?? 0} 道 · 复用 {value.reusedTargets ?? 0} 个目标</p>
-          <p className="muted">未完成 {value.unfinishedTargets ?? 0} 个目标 · 本次上限外剩余 {value.remainingTargets ?? 0} 个目标。候选题核对并发布后才可测试。</p>
-        </div>
-      )}
+      {task.kind === "assessment_bank" &&
+        value.processedTargets !== undefined && (
+          <div className="task-result">
+            <p>
+              已处理 {value.processedTargets} 个目标 · 新增待核对题{" "}
+              {value.generatedItems ?? 0} 道 · 复用 {value.reusedTargets ?? 0}{" "}
+              个目标
+            </p>
+            <p className="muted">
+              未完成 {value.unfinishedTargets ?? 0} 个目标 · 本次上限外剩余{" "}
+              {value.remainingTargets ?? 0} 个目标。候选题核对并发布后才可测试。
+            </p>
+          </div>
+        )}
       {task.state === "succeeded" && task.kind === "preview" && value.asset && (
         <p className="task-result">
           原声已准备 · {(value.asset.durationMs / 1000).toFixed(1)} 秒
@@ -442,6 +475,18 @@ function TaskCard({
         </p>
       )}
       {task.error && <p className="error">{task.error.message}</p>}
+      {actions &&
+        ended &&
+        ["failed", "cancelled"].includes(task.state) &&
+        ["sync", "import", "assessment_bank"].includes(task.kind) && (
+          <button onClick={() => actions.recover(task.kind)}>
+            {task.kind === "sync"
+              ? "前往同步重试"
+              : task.kind === "import"
+                ? "重新选择视频"
+                : "返回题库准备"}
+          </button>
+        )}
       {task.kind === "explanation_batch" && task.state === "failed" && (
         <p className="muted">
           这是本次执行结束时的错误记录，不代表模型当前状态。重试会继续补充缺失资料。
@@ -468,7 +513,8 @@ function TaskCard({
         <div className="task-result">
           <p>
             涉及 {value.preparation.sources.length} 集
-            {value.preparation.unit !== "words_and_sentences" && preparationCandidates !== null &&
+            {value.preparation.unit !== "words_and_sentences" &&
+              preparationCandidates !== null &&
               ` · ${preparationCandidates.toLocaleString("zh-CN")} 个候选词和短语`}
           </p>
           <p className="muted">
@@ -476,16 +522,30 @@ function TaskCard({
               ? "通用词义按词去重、跨集复用；句子译文按整句单独准备。"
               : "旧版任务按词语语境计数，已保存的资料继续保留。"}
           </p>
-          {value.preparation.unit === "words_and_sentences" && <p>通用词义 {value.preparation.wordsCurrent.toLocaleString("zh-CN")} / {value.preparation.wordsTotal.toLocaleString("zh-CN")} · 句子译文 {value.preparation.sentencesCurrent.toLocaleString("zh-CN")} / {value.preparation.sentencesTotal.toLocaleString("zh-CN")}</p>}
+          {value.preparation.unit === "words_and_sentences" && (
+            <p>
+              通用词义 {value.preparation.wordsCurrent.toLocaleString("zh-CN")}{" "}
+              / {value.preparation.wordsTotal.toLocaleString("zh-CN")} ·
+              句子译文{" "}
+              {value.preparation.sentencesCurrent.toLocaleString("zh-CN")} /{" "}
+              {value.preparation.sentencesTotal.toLocaleString("zh-CN")}
+            </p>
+          )}
           {ended && task.total > 0 && (
             <p>
-              {value.preparation.unit === "words_and_sentences" ? "已处理资料项 " : "已处理词语语境 "}{task.current.toLocaleString("zh-CN")} /{" "}
+              {value.preparation.unit === "words_and_sentences"
+                ? "已处理资料项 "
+                : "已处理词语语境 "}
+              {task.current.toLocaleString("zh-CN")} /{" "}
               {task.total.toLocaleString("zh-CN")}
             </p>
           )}
           <p>
-            新生成 {value.preparation.generated} {value.preparation.unit === "words_and_sentences" ? "项中文资料" : "条语境解释"} · 复用{" "}
-            {value.preparation.reused} 条 · 跳过已掌握{" "}
+            新生成 {value.preparation.generated}{" "}
+            {value.preparation.unit === "words_and_sentences"
+              ? "项中文资料"
+              : "条语境解释"}{" "}
+            · 复用 {value.preparation.reused} 条 · 跳过已掌握{" "}
             {value.preparation.skipped} 条 · 未完成 {value.preparation.failed}{" "}
             条
           </p>
@@ -541,9 +601,14 @@ function TaskCard({
   );
 }
 
-function ImportResult({ value, openEpisode }: {
+function ImportResult({
+  value,
+  openEpisode,
+  actions,
+}: {
   value: Result;
   openEpisode: (sourceId: string) => void;
+  actions?: TaskActions;
 }) {
   const sources = value.sources ?? [],
     failures = value.failures ?? [];
@@ -555,7 +620,7 @@ function ImportResult({ value, openEpisode }: {
         {sources.reduce((sum, source) => sum + source.candidateCount, 0)} 个候选
       </p>
       {sources.length + failures.length > 0 && (
-        <details className="task-result-details">
+        <details className="task-result-details" open={sources.length === 1}>
           <summary>
             查看视频处理明细（{sources.length + failures.length}）
           </summary>
@@ -567,12 +632,24 @@ function ImportResult({ value, openEpisode }: {
                   {source.candidateCount} 个候选
                 </span>
                 {source.id && (
-                  <button
-                    aria-label={`打开本集预习 · ${source.title}`}
-                    onClick={() => openEpisode(source.id)}
-                  >
-                    打开本集预习
-                  </button>
+                  <div className="actions">
+                    {actions && (
+                      <button onClick={() => actions.watch(source.id)}>
+                        观看
+                      </button>
+                    )}
+                    <button
+                      aria-label={`打开本集预习 · ${source.title}`}
+                      onClick={() => openEpisode(source.id)}
+                    >
+                      打开本集预习
+                    </button>
+                    {actions && (
+                      <button onClick={() => actions.practice(source.id)}>
+                        听读练习
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             ))}

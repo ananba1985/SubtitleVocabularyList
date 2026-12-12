@@ -101,6 +101,7 @@ pub struct WatchProgress {
 
 /// Decoder hints only. Learning data is bound after the video digest is verified.
 pub struct WatchTarget {
+    pub preview: Option<WatchClipRange>,
     pub source_id: Option<String>,
     pub path: PathBuf,
     pub title: String,
@@ -203,6 +204,7 @@ impl Store {
             .and_then(|p| std::fs::File::open(p).ok())
             .and_then(|f| serde_json::from_reader::<_, ImportedMedia>(f).ok());
         Ok(WatchTarget {
+            preview: None,
             source_id,
             path: file,
             title,
@@ -220,6 +222,7 @@ impl Store {
         cancelled: impl Fn() -> bool,
     ) -> Result<WatchMedia, AppError> {
         let WatchTarget {
+            preview: _,
             source_id,
             path: file,
             title,

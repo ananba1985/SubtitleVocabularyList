@@ -162,6 +162,10 @@ export type KnownTarget = { kind: string, text: string, matchKey: string, marked
 
 export type KnownTargetPage = { items: Array<KnownTarget>, total: number, };
 
+export type LibraryRow = { id: string, text: string, definition: string, matchedContext: string, collectionCount: number, exampleCount: number, };
+
+export type LibrarySource = { id: string, title: string, video: boolean, };
+
 export type LookupResult = { query: string, source: string, sourceUrl: string, definitions: Array<Definition>, };
 
 export type Meaning = { id: string, text: string, origin: string, };
@@ -183,6 +187,8 @@ export type OcrText = { imageId: string, text: string, };
 export type Outcome = "correct" | "correct_with_hint" | "incorrect" | "needs_confirmation";
 
 export type Page<T> = { items: Array<T>, total: number, };
+
+export type PendingEntry = { title: string, recordings: number, attempts: number, };
 
 export type PixelRect = { x: number, y: number, width: number, height: number, };
 
@@ -292,6 +298,10 @@ export type StartAssessment = { config: AssessmentConfig, expectedInventoryRevis
 
 export type Stream = { index: number, codec_type: string, codec_name: string, tags: { [key in string]: string }, };
 
+export type StudyCounts = { due: number, leech: number, added: number, };
+
+export type StudyResume = { episodes: Array<LibrarySource>, reading: string | null, chapter: number, sentence: number, };
+
 export type SubtitleCandidate = { id: string, title: string, titleId: number, language: string, releaseName: string, name: string, url: string, season: number | null, episode: number | null, fps: string, };
 
 export type SubtitleDownload = { id: string, sourceId: string, mediaSha256: string, candidate: SubtitleCandidate, files: Array<SubtitleDownloadFile>, downloadedAt: number, };
@@ -326,7 +336,7 @@ export type SyncResolution = { resolved: boolean, };
 
 export type SyncResult = { pulled: number, pushed: number, conflicts: number, cursor: number, };
 
-export type SyncStatus = { cursor: number, pending: number, conflicts: number, };
+export type SyncStatus = { lastSuccessAt: number | null, recent: Array<PendingEntry>, cursor: number, pending: number, conflicts: number, };
 
 export type SyncTaskResult = { assessment: AssessmentSyncStatus, pulled: number, pushed: number, conflicts: number, cursor: number, };
 
@@ -446,6 +456,8 @@ export interface CommandMap {
   known_target_get: { args: { kind: string; text: string }; result: boolean };
   known_target_set: { args: { kind: string; text: string; known: boolean }; result: void };
   known_targets_list: { args: { search?: string | null; offset?: number | null; limit?: number | null }; result: KnownTargetPage };
+  library_rows: { args: { search: string; kind: string; filter: string; order: string; sourceId: string; offset: number }; result: Array<LibraryRow> };
+  library_sources: { args: undefined; result: Array<LibrarySource> };
   media_inspect: { args: { path: string }; result: MediaInspection };
   media_path: { args: { assetId: string }; result: string };
   mobile_copy: { args: { text: string }; result: void };
@@ -471,6 +483,7 @@ export interface CommandMap {
   plugin_install: { args: { path: string }; result: Provider };
   plugin_remove: { args: { pluginId: string }; result: Array<Provider> };
   practice_audio_save: { args: { bytes: Array<number> }; result: string };
+  practice_episode: { args: { sourceId?: string | null }; result: PracticeState };
   practice_example: { args: { documentId: string; chapter: number; sentence: number }; result: CandidateExample };
   practice_file_pick: { args: undefined; result: PracticeFile };
   practice_get: { args: undefined; result: PracticeState | null };
@@ -494,7 +507,7 @@ export interface CommandMap {
   review_history: { args: { unitId?: string | null; offset: number; limit: number }; result: Array<Attempt> };
   review_question: { args: { unitId: string; expectedRevision: number }; result: Question };
   review_submit: { args: { input: AnswerInput }; result: Attempt };
-  review_units: { args: { mode: string; dimension: string; offset: number; limit: number }; result: Array<ReviewUnit> };
+  review_units: { args: { mode: string; dimension: string; entryId?: string | null; offset: number; limit: number }; result: Array<ReviewUnit> };
   settings_get: { args: undefined; result: Settings };
   settings_update: { args: { settings: Settings }; result: Settings };
   source_example_update: { args: { sourceId: string; exampleId: string; revision: number; text: string; startMs: number; endMs: number }; result: CandidateExample };
@@ -502,6 +515,8 @@ export interface CommandMap {
   speech_settings_open: { args: undefined; result: void };
   speech_start: { args: { text: string; operationId: string; voiceId?: string | null }; result: TaskHandle<SpeechAudio> };
   speech_voices: { args: undefined; result: Array<SystemVoice> };
+  study_counts: { args: undefined; result: StudyCounts };
+  study_resume: { args: undefined; result: StudyResume };
   subtitle_alignment_set: { args: { sourceId: string; assetId: string; offsetMs: number }; result: SubtitleInfo };
   subtitle_chinese_select: { args: { sourceId: string; assetId?: string | null }; result: SubtitleInfo };
   subtitle_download_commit_start: { args: { downloadId: string; fileId: string; offsetMs: number; confirmed: boolean; selectChinese: boolean; operationId: string }; result: TaskHandle<SubtitleInfo> };
@@ -553,7 +568,7 @@ export interface CommandMap {
   watch_control: { args: { control: WatchControl }; result: PlayerSnapshot };
   watch_files_open_next: { args: undefined; result: PlayerSnapshot | null };
   watch_files_pending: { args: undefined; result: boolean };
-  watch_open: { args: { path?: string | null; sourceId?: string | null }; result: PlayerSnapshot };
+  watch_open: { args: { path?: string | null; sourceId?: string | null; preview?: WatchClipRange | null }; result: PlayerSnapshot };
   watch_playlist_update: { args: { change: PlaylistChange }; result: PlayerSnapshot };
   watch_progress_get: { args: undefined; result: WatchProgress | null };
   watch_related_videos: { args: { path: string }; result: RelatedVideos | null };

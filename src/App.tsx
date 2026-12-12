@@ -1,3 +1,5 @@
+import { Appearance, startPage } from "./components/Appearance";
+import { HomeView } from "./components/HomeView";
 import { UiIcon } from "./components/UiIcon";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
@@ -34,11 +36,81 @@ import {
   type WorkspaceTab,
 } from "./components/WorkspaceNavigation";
 
+import { Modal } from "./components/Modal";
+import type { StudyCounts } from "./generated/ipc";
+
 export default function App() {
-  const [tab, setTab] = useState<WorkspaceTab>("library"),
+  const [counts, setCounts] = useState<StudyCounts>();
+  const [collapsed, setCollapsed] = useState(
+    () => localStorage.getItem("svl:collapsed") === "1",
+  );
+  const [help, setHelp] = useState(false);
+  const [preview, setPreview] =
+    useState<import("./components/LibraryView").ReplayClip>();
+  const [openSource, setOpenSource] = useState<{
+    sourceId?: string;
+    path?: string;
+  }>();
+  const [targetEntry, setTargetEntry] = useState<string>();
+  const [practiceEntry, setPracticeEntry] = useState<string>();
+  const [autoReview, setAutoReview] = useState(false);
+  function watchSource(source: { sourceId?: string; path?: string }) {
+    setOpenSource(source);
+    setTab("watch");
+  }
+  function openEpisode(sourceId: string) {
+    episodePosition.current = { ...initialEpisodePosition, sourceId };
+    setEpisodePanel(null);
+    setTab("episodes");
+  }
+  const [startDictation, setStartDictation] = useState(false);
+  async function practiceEpisode(sourceId: string, dictation = false) {
+    try {
+      await call("practice_episode", { sourceId });
+      setStartDictation(dictation);
+      setPracticePanel(null);
+      setTab("practice");
+    } catch (e) {
+      report(e);
+    }
+  }
+  function openLibrary(id: string) {
+    setTargetEntry(id);
+    setTab("library");
+  }
+  const [savedId, setSavedId] = useState("");
+  const [tab, setTab] = useState<WorkspaceTab>(startPage),
     [info, setInfo] = useState<AppInfo | null>(null),
     [tasks, setTasks] = useState<TaskSnapshot[]>([]),
     [settings, setSettings] = useState<Settings | null>(null);
+  const [settingsQuery, setSettingsQuery] = useState("");
+  const [noSettings, setNoSettings] = useState(false);
+  const settingsFields = useRef<HTMLFieldSetElement>(null);
+  useEffect(() => {
+    const groupList =
+      settingsFields.current?.querySelectorAll<HTMLDetailsElement>(
+        ":scope > details",
+      );
+    if (!groupList) return;
+    const q = settingsQuery.trim().toLowerCase();
+    let found = false;
+    groupList.forEach((group) => {
+      if (q && group.dataset.wasOpen === undefined)
+        group.dataset.wasOpen = String(group.open);
+      group.hidden =
+        !!q &&
+        !((group.textContent ?? "") + " " + (group.dataset.keywords ?? ""))
+          .toLowerCase()
+          .includes(q);
+      if (!group.hidden) found = true;
+      if (q && !group.hidden) group.open = true;
+      else if (!q && group.dataset.wasOpen !== undefined) {
+        group.open = group.dataset.wasOpen === "true";
+        delete group.dataset.wasOpen;
+      }
+    });
+    setNoSettings(!found);
+  }, [settingsQuery, tab, !!settings]);
   const [settingsEdits, setSettingsEdits] = useState<Partial<Settings>>({});
   const [settingsSaving, setSettingsSaving] = useState(false);
   const settingsSaveInFlight = useRef(false);
@@ -77,8 +149,29 @@ export default function App() {
       value ? { type: "open", seed: value } : { type: "close" },
     );
   const [error, setError] = useState(""),
-    [notice, setNotice] = useState(""),
+    [notice, showNotice] = useState(""),
     [refreshKey, setRefreshKey] = useState(0);
+  function setNotice(text: string) {
+    setSavedId("");
+    showNotice(text);
+  }
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = setTimeout(() => setNotice(""), 6000);
+    return () => clearTimeout(timeout);
+  }, [notice]);
+  useEffect(() => {
+    if (!info) return;
+    let live = true;
+    call("study_counts")
+      .then((v) => {
+        if (live) setCounts(v);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [refreshKey, info?.dataDirectory, tab]);
   const [watchFullscreen, setWatchFullscreen] = useState(false);
   const [voices, setVoices] = useState<SystemVoice[]>([]),
     [native, setNative] = useState<NativeStatus | null>(null);
@@ -96,6 +189,50 @@ export default function App() {
   const episodePosition = useRef(initialEpisodePosition);
   const [assessmentPreparation, setAssessmentPreparation] =
     useState<AssessmentPreparationContext | null>(null);
+  const shortcuts = settingsDraft
+    ? [
+        ["划词", settingsDraft.selectionShortcut],
+        ["截图", settingsDraft.ocrShortcut],
+        ["查词", settingsDraft.inputShortcut],
+        ["翻译并替换", settingsDraft.replacementShortcut],
+      ]
+    : [];
+  const seen = new Map<string, string>();
+  const collisions = shortcuts.flatMap(([label, key]) => {
+    if (!key) return [];
+    const id = key
+      .toLowerCase()
+      .replace(/control/g, "ctrl")
+      .split("+")
+      .map((s) => s.trim())
+      .sort()
+      .join("+");
+    const other = seen.get(id);
+    seen.set(id, label);
+    return other ? [other + "与" + label + "重复使用 " + key] : [];
+  });
+  useEffect(() => {
+    function handle(e: KeyboardEvent) {
+      if (
+        e.key !== "F1" ||
+        e.repeat ||
+        watchFullscreen ||
+        seed ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      e.preventDefault();
+      setHelp(true);
+    }
+    window.addEventListener("keydown", handle);
+    return () => window.removeEventListener("keydown", handle);
+  }, [watchFullscreen, seed]);
+  const [taskNotice, setTaskNotice] = useState<TaskUpdate>();
+  useEffect(() => {
+    if (!taskNotice || taskNotice.state === "failed") return;
+    const timer = setTimeout(() => setTaskNotice(undefined), 5000);
+    return () => clearTimeout(timer);
+  }, [taskNotice]);
   const taskBuffer = useRef<Map<string, TaskUpdate> | null>(null);
   const startupReported = useRef(false);
   useEffect(() => {
@@ -108,7 +245,11 @@ export default function App() {
   useEffect(() => {
     let disposed = false;
     const receive = () => {
-      if (!disposed) setTab("watch");
+      if (!disposed) {
+        setPreview(undefined);
+        setOpenSource(undefined);
+        setTab("watch");
+      }
     };
     const stop = listen("watch_files_pending", receive)
       .then(async (unlisten) => {
@@ -198,6 +339,12 @@ export default function App() {
         setError("");
         setNotice("");
         setEpisodePanel(action === "import" ? "import" : null);
+        setStartDictation(false);
+        setPracticeEntry(undefined);
+        setPreview(undefined);
+        setTargetEntry(undefined);
+        setOpenSource(undefined);
+        setAutoReview(false);
         if (action === "collect") {
           setTab("library");
           dispatchCollection({
@@ -237,6 +384,18 @@ export default function App() {
       window.dispatchEvent(
         new CustomEvent("svl_task_updated", { detail: task }),
       );
+      if (
+        terminal(task) &&
+        task.visibleInList &&
+        ["import", "sync", "explanation_batch", "assessment_bank"].includes(
+          task.kind,
+        )
+      ) {
+        if (task.state === "succeeded" || task.state === "failed")
+          setTaskNotice(task);
+        if (task.kind === "import" || task.kind === "sync")
+          setRefreshKey((n) => n + 1);
+      }
       if (terminal(task) && !infoTimer) {
         infoTimer = setTimeout(() => {
           infoTimer = undefined;
@@ -287,27 +446,46 @@ export default function App() {
       void stop.then((unlisten) => unlisten());
     };
   }, [refresh]);
-  const saved = () => {
+  const saved = (receipt: string, entryId: string) => {
     setSeed(null);
-    setNotice("收录成功，例句与原声已按选择保存。");
+    setNotice(receipt);
+    setSavedId(entryId);
     setRefreshKey((value) => value + 1);
     refresh().catch(report);
   };
   return (
     <div
-      className={`app-shell${tab === "watch" && watchFullscreen ? " watch-fullscreen" : ""}`}
+      className={`app-shell${collapsed ? " nav-mini" : ""}${(tab === "watch" || preview) && watchFullscreen ? " watch-fullscreen" : ""}`}
     >
       <WorkspaceNavigation
         current={tab}
         onSelect={(next) => {
-          if (tab === next) return;
+          setPreview(undefined);
+          if (tab === next && !practiceEntry) return;
+          setOpenSource(undefined);
+          setTargetEntry(undefined);
+          setPracticeEntry(undefined);
+          setAutoReview(false);
+          setStartDictation(false);
           setTab(next);
+          if (next === "tasks") setTaskNotice(undefined);
           setEpisodePanel(null);
           setPracticePanel(null);
           setError("");
           setNotice("");
         }}
         activeTasks={active.length}
+        due={counts?.due ?? 0}
+        failed={Math.max(
+          tasks.filter((t) => t.state === "failed").length,
+          taskNotice?.state === "failed" ? 1 : 0,
+        )}
+        collapsed={collapsed}
+        onCollapse={() => {
+          localStorage.setItem("svl:collapsed", collapsed ? "0" : "1");
+          setCollapsed(!collapsed);
+        }}
+        onHelp={() => setHelp(true)}
         network={
           !settings
             ? "正在读取设置"
@@ -320,7 +498,54 @@ export default function App() {
         offline={!!(settings?.offlineMode || info?.networkUnavailable)}
         version={info?.version}
       />
-      <main key={tab} className={`workspace workspace-${tab}`}>
+      {help && (
+        <Modal label="快捷键说明" busy={false} onClose={() => setHelp(false)}>
+          <div className="toolbar">
+            <h2>快捷键</h2>
+            <button onClick={() => setHelp(false)}>关闭</button>
+          </div>
+          <dl className="shortcut-list">
+            {[
+              ...shortcuts,
+              ["播放或暂停", "空格"],
+              ["前后定位", "← / →"],
+              ["全屏", "F11"],
+              ["退出全屏或弹窗", "Esc"],
+              ["提交或下一题", "Ctrl + Enter"],
+              ["复习提示 / 重听", "Alt + H / Alt + R"],
+            ].map(([label, key]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>
+                  <kbd>{key || "未启用"}</kbd>
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <small>
+            全局快捷键可在本地设置中修改。播放快捷键请在视频画面使用。
+          </small>
+        </Modal>
+      )}
+      {preview && (
+        <main className="workspace workspace-watch">
+          <WatchView
+            preview={preview}
+            onReturn={() => setPreview(undefined)}
+            settings={settings}
+            settingsSaving={false}
+            savePreferences={async () => false}
+            collect={setSeed}
+            collectionOpen={help}
+            onFullscreenChange={setWatchFullscreen}
+          />
+        </main>
+      )}
+      <main
+        style={preview ? { display: "none" } : undefined}
+        key={tab}
+        className={`workspace workspace-${tab}`}
+      >
         <header className="workspace-header">
           <h1>{workspaceLabels[tab]}</h1>
           {(tab === "episodes" || tab === "practice") && (
@@ -364,9 +589,50 @@ export default function App() {
             </button>
           </div>
         )}
+        {taskNotice && tab !== "watch" && tab !== "tasks" && !preview && (
+          <div
+            className={
+              (taskNotice.state === "failed" ? "error" : "notice") + " banner"
+            }
+            role="status"
+          >
+            {
+              (
+                {
+                  import: "剧集导入",
+                  sync: "资料同步",
+                  explanation_batch: "预习资料准备",
+                  assessment_bank: "题库准备",
+                } as Record<string, string>
+              )[taskNotice.kind]
+            }
+            {taskNotice.state === "failed"
+              ? "失败，" + (taskNotice.error?.message ?? taskNotice.message)
+              : "已完成"}
+            <button
+              onClick={() => {
+                setTaskNotice(undefined);
+                setTab("tasks");
+              }}
+            >
+              查看任务
+            </button>
+            <button onClick={() => setTaskNotice(undefined)}>关闭</button>
+          </div>
+        )}
         {notice && (
           <div className="notice banner" role="status">
             {notice}
+            {savedId && (
+              <button
+                onClick={() => {
+                  openLibrary(savedId);
+                  setNotice("");
+                }}
+              >
+                查看词条
+              </button>
+            )}
             <button className="text-button" onClick={() => setNotice("")}>
               关闭
             </button>
@@ -414,6 +680,24 @@ export default function App() {
             </button>
           </div>
         )}
+        {tab === "home" && info && (
+          <HomeView
+            counts={counts}
+            refreshKey={refreshKey}
+            active={active.length}
+            failed={tasks.filter((t) => t.state === "failed").length}
+            go={(next) => {
+              setAutoReview(next === "reviews" || next === "leech");
+              setTab(next);
+            }}
+            entry={openLibrary}
+            watch={watchSource}
+            episode={openEpisode}
+            practice={(id) => practiceEpisode(id, true)}
+            lookup={() => void call("translation_open").catch(report)}
+            add={() => setSeed({ text: "", kind: "word", context: "" })}
+          />
+        )}
         {tab === "library" && (
           <LibraryView
             info={info}
@@ -421,9 +705,18 @@ export default function App() {
             collect={setSeed}
             report={report}
             position={libraryPosition}
+            targetId={targetEntry}
+            onReplay={setPreview}
+            onPractice={(id) => {
+              setPracticeEntry(id);
+              setTab("reviews");
+            }}
             actions={
               <>
-                <button className="with-icon" onClick={() => call("capture_ocr").catch(report)}>
+                <button
+                  className="with-icon"
+                  onClick={() => call("capture_ocr").catch(report)}
+                >
                   <UiIcon name="capture" /> 截图收录
                 </button>
                 <button
@@ -440,13 +733,14 @@ export default function App() {
         )}
         {tab === "watch" && (
           <WatchView
+            openSource={openSource}
             settings={settings}
             settingsSaving={settingsSaving}
             savePreferences={(fields) =>
               persistSettings(() => call("watch_settings_update", fields))
             }
             collect={setSeed}
-            collectionOpen={!!seed}
+            collectionOpen={!!seed || help}
             onFullscreenChange={setWatchFullscreen}
           />
         )}
@@ -464,7 +758,14 @@ export default function App() {
         )}
         {(tab === "reviews" || tab === "leech") && (
           <ReviewView
-            key={tab}
+            key={tab + info?.dataDirectory + practiceEntry}
+            autoStart={autoReview || !!practiceEntry}
+            entryId={tab === "reviews" ? practiceEntry : undefined}
+            onEntry={openLibrary}
+            onReplay={setPreview}
+            workspace={info?.dataDirectory ?? ""}
+            onLeech={tab === "reviews" ? () => setTab("leech") : undefined}
+            onChanged={() => setRefreshKey((k) => k + 1)}
             special={tab === "leech"}
             refreshKey={refreshKey}
             onCollect={() => setSeed({ text: "", kind: "word", context: "" })}
@@ -483,6 +784,7 @@ export default function App() {
         )}
         {tab === "practice" && info && (
           <PracticeView
+            initialDictation={startDictation}
             dataDirectory={info.dataDirectory}
             collect={setSeed}
             review={() => setTab("library")}
@@ -508,10 +810,16 @@ export default function App() {
             tasks={tasks}
             refreshKey={refreshKey}
             sourceCount={info?.sourceCount ?? 0}
-            openEpisode={(sourceId) => {
-              episodePosition.current = { ...initialEpisodePosition, sourceId };
-              setEpisodePanel(null);
-              setTab("episodes");
+            openEpisode={openEpisode}
+            actions={{
+              watch: (sourceId) => watchSource({ sourceId }),
+              practice: practiceEpisode,
+              recover: (kind) => {
+                if (kind === "import") {
+                  setEpisodePanel("import");
+                  setTab("episodes");
+                } else setTab(kind === "sync" ? "sync" : "assessment");
+              },
             }}
             returnToPreparation={
               assessmentPreparation ? () => setTab("assessment") : undefined
@@ -528,9 +836,24 @@ export default function App() {
         )}
         {tab === "settings" && settingsDraft && (
           <section className="settings-panel">
-            <fieldset className="settings-fields" disabled={settingsSaving}>
+            <input
+              type="search"
+              aria-label="搜索设置"
+              placeholder="搜索设置，例如 字幕、快捷键、发音"
+              value={settingsQuery}
+              onChange={(e) => setSettingsQuery(e.target.value)}
+            />
+            {noSettings && (
+              <p className="muted">没有匹配的设置，请换个关键词或清空搜索。</p>
+            )}
+            <fieldset
+              ref={settingsFields}
+              className="settings-fields"
+              disabled={settingsSaving}
+            >
               <details className="settings-group" open>
-                <summary>启动与关闭</summary>
+                <summary>常规与外观</summary>
+                <Appearance />
                 <StartupSettings />
                 <label>
                   点击关闭按钮时
@@ -551,7 +874,7 @@ export default function App() {
                 </p>
               </details>
               <details className="settings-group">
-                <summary>取词、输入与系统语音</summary>
+                <summary>快捷键与取词</summary>
                 <p className="muted">
                   在原应用选择文字后按快捷键，本次文字将在收录窗口中确认。选择常驻托盘时，关闭主窗口后快捷键仍可使用。
                 </p>
@@ -628,6 +951,37 @@ export default function App() {
                   划词 Alt+C、截图 Alt+E、输入 Alt+D。采用后点“保存设置”；
                   切换前先退出 Pot，释放相同快捷键。
                 </p>
+              </details>
+              <details className="settings-group">
+                <summary>视频与字幕</summary>
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={settingsDraft.watchAutoCollect}
+                    onChange={(e) =>
+                      editSettings({ watchAutoCollect: e.target.checked })
+                    }
+                  />
+                  暂停时自动收录有译文的对白
+                </label>
+                <label>
+                  自动收录等待秒数
+                  <input
+                    type="number"
+                    min="1"
+                    value={settingsDraft.watchCollectDelaySeconds || ""}
+                    disabled={!settingsDraft.watchAutoCollect}
+                    onChange={(e) =>
+                      editSettings({
+                        watchCollectDelaySeconds: Number(e.target.value),
+                      })
+                    }
+                  />
+                </label>
+                <SubtitleServiceSettings />
+              </details>
+              <details className="settings-group">
+                <summary>发音与音频</summary>
                 <label>
                   Windows 英语声音
                   <select
@@ -653,7 +1007,26 @@ export default function App() {
                 )}
               </details>
               <details className="settings-group">
-                <summary>本地模型</summary>
+                <summary>学习与复习</summary>
+                <label>
+                  每轮练习上限
+                  <select
+                    defaultValue={localStorage.getItem("svl:roundSize") ?? "30"}
+                    onChange={(e) =>
+                      localStorage.setItem("svl:roundSize", e.target.value)
+                    }
+                  >
+                    {[5, 10, 20, 30].map((n) => (
+                      <option value={n} key={n}>
+                        {n} 题
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <small>下次新开一轮时生效，未完成的练习保留原有进度。</small>
+              </details>
+              <details className="settings-group">
+                <summary>本地模型与网络</summary>
                 <p className="muted">
                   解释通过本机服务执行；服务不可用时仍可收录原文和浏览已有资料。
                 </p>
@@ -714,9 +1087,7 @@ export default function App() {
                   1～64。只合并同一句对白中的待解释词，不足时按实际数量请求； 1
                   表示逐词处理。保存后调整待执行请求，正在执行的请求继续完成。
                 </p>
-              </details>
-              <details className="settings-group">
-                <summary>网络与在线字幕</summary>
+
                 <label className="check-label">
                   <input
                     type="checkbox"
@@ -732,6 +1103,9 @@ export default function App() {
                 <p className="muted">
                   默认允许在线查询和同步，由你主动发起。联网失败时继续使用本地词库、原声和测验，可随时重试；重试成功后恢复在线状态。
                 </p>
+              </details>
+              <details className="settings-group">
+                <summary>数据与同步</summary>
                 <label>
                   英语练习站点地址
                   <input
@@ -741,10 +1115,7 @@ export default function App() {
                     }
                   />
                 </label>
-                <SubtitleServiceSettings />
-              </details>
-              <details className="settings-group">
-                <summary>数据位置</summary>
+                <p>数据位置</p>
                 <p className="directory">{info?.dataDirectory}</p>
                 <p className="muted">原声独立保存在资料目录中。</p>
               </details>
@@ -753,6 +1124,11 @@ export default function App() {
                 onChanged={() => setRefreshKey((value) => value + 1)}
               />
             </fieldset>
+            {!!collisions.length && (
+              <div className="error banner" role="alert">
+                {collisions.join("，")}，请修改后保存。
+              </div>
+            )}
             <div className="settings-save">
               <p className="muted" role="status">
                 {settingsDirty
@@ -767,7 +1143,9 @@ export default function App() {
               </button>
               <button
                 className="primary"
-                disabled={!settingsDirty || settingsSaving}
+                disabled={
+                  !settingsDirty || settingsSaving || !!collisions.length
+                }
                 onClick={() =>
                   persistSettings(() =>
                     call("settings_update", { settings: settingsDraft }),

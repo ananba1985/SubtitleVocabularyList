@@ -764,6 +764,17 @@ impl Store {
         offset: u32,
         limit: u32,
     ) -> Result<Vec<ReviewUnit>, AppError> {
+        self.review_for_entry(mode, dimension, offset, limit, "")
+    }
+
+    pub fn review_for_entry(
+        &self,
+        mode: &str,
+        dimension: &str,
+        offset: u32,
+        limit: u32,
+        entry_id: &str,
+    ) -> Result<Vec<ReviewUnit>, AppError> {
         if !matches!(mode, "due" | "all" | "leech")
             || !matches!(dimension, "" | "meaning" | "listening")
         {
@@ -774,13 +785,15 @@ impl Store {
         let mut query=connection.prepare("SELECT u.id,u.entry_id,e.text,e.kind,u.scope_key,u.dimension,r.state_json,r.revision,
             (SELECT COUNT(*) FROM collection_actions c WHERE c.entry_id=u.entry_id AND COALESCE(json_extract(c.result_json,'$.trigger'),'manual')<>'watch_pause' AND c.created_at>COALESCE(json_extract(r.state_json,'$.leechClearedAt'),0))
             FROM learning_units u JOIN entries e ON e.id=u.entry_id JOIN review_states r ON r.unit_id=u.id
-            WHERE e.archived=0 AND (?='' OR u.dimension=?) AND (u.scope_key<>'entry' OR NOT EXISTS(SELECT 1 FROM meanings m WHERE m.entry_id=u.entry_id))
+            WHERE e.archived=0 AND (?='' OR e.id=?) AND (?='' OR u.dimension=?) AND (u.scope_key<>'entry' OR NOT EXISTS(SELECT 1 FROM meanings m WHERE m.entry_id=u.entry_id))
             AND (?<>'due' OR r.due_at<=?) AND (?<>'leech' OR COALESCE(json_extract(r.state_json,'$.leechActive'),0)=1 OR
             ((SELECT COUNT(*) FROM collection_actions c WHERE c.entry_id=u.entry_id AND COALESCE(json_extract(c.result_json,'$.trigger'),'manual')<>'watch_pause' AND c.created_at>COALESCE(json_extract(r.state_json,'$.leechClearedAt'),0))>=3 AND COALESCE(json_extract(r.state_json,'$.streak'),0)<3))
             ORDER BY r.due_at,u.id LIMIT ? OFFSET ?")?;
         let rows = query
             .query_map(
                 params![
+                    entry_id,
+                    entry_id,
                     dimension,
                     dimension,
                     mode,

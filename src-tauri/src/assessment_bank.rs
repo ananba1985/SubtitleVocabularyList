@@ -185,6 +185,18 @@ pub struct QuestionDraft {
     pub origin: String,
 }
 impl QuestionDraft {
+    pub(crate) fn word_only(&self) -> bool {
+        self.origin == automatic::WORD_ONLY && self.sentence == self.target
+    }
+
+    fn spoken_text(&self) -> String {
+        if self.word_only() {
+            self.target.clone()
+        } else {
+            format!("{}. {}", self.target, self.sentence)
+        }
+    }
+
     pub fn validate(
         &self,
         kind: &str,
@@ -251,8 +263,7 @@ impl QuestionDraft {
                 )
             })?;
             let path = safe_audio_path(root, audio)?;
-            if audio.kind == "system" && audio.text != format!("{}. {}", self.target, self.sentence)
-            {
+            if audio.kind == "system" && audio.text != self.spoken_text() {
                 return Err(AppError::new(
                     "assessment_audio_unavailable",
                     "例句已改变，请重新生成并试听本地英语音频后再批准。",
@@ -1142,7 +1153,7 @@ impl Application {
                             "请先安装或选择 本机离线英语声音。",
                         )
                     })?;
-                let spoken = format!("{}. {}", item.target, item.sentence);
+                let spoken = item.spoken_text();
                 let key = digest(&serde_json::to_vec(&(&spoken, &voice.id))?);
                 let relative = format!("media/assessment/{key}.wav");
                 let path = self.store.root().join(&relative);

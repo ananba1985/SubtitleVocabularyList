@@ -404,7 +404,8 @@ export function AssessmentReportPanel({
                   </label>
                   {filter === "review" && (
                     <p>
-                      {d.meaning} · {d.sentence}
+                      {d.meaning}
+                      {d.sentence !== d.target && " · " + d.sentence}
                     </p>
                   )}
                   {!!row.collectedEntryIds.length && (
@@ -436,10 +437,14 @@ export function AssessmentReportPanel({
                       />
                     ) : (
                       <>
-                        <p>{d.sentence}</p>
-                        <p>
-                          {d.meaning} · {d.translation}
-                        </p>
+                        {d.sentence !== d.target && (
+                          <>
+                            <p>{d.sentence}</p>
+                            <p>
+                              {d.meaning} · {d.translation}
+                            </p>
+                          </>
+                        )}
                         <p>{d.explanation}</p>
                       </>
                     )}

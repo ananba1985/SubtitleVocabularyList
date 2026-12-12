@@ -6,12 +6,15 @@ use std::{
     path::Path,
 };
 
-const VERSION: &str = "local-context-v1";
+const VERSION: &str = "local-context-v2";
+pub(super) const WORD_ONLY: &str = "local-word-v1";
+pub(crate) const LISTEN_WORD: &str = "听发音，选择这个单词的常见含义。";
 
 struct Term {
     gloss: String,
     pos: String,
     senses: String,
+    usage: Option<(String, String, String)>,
     collocation: Option<(usize, String, String)>,
 }
 
@@ -19,6 +22,7 @@ struct Term {
 pub(crate) struct Dictionary {
     terms: HashMap<String, Term>,
     options: HashMap<String, Vec<String>>,
+    general: Vec<String>,
 }
 
 fn chinese(text: &str) -> bool {
@@ -47,61 +51,95 @@ fn agrees(pos: &str, gloss: &str, senses: &str) -> bool {
 impl Dictionary {
     fn load(root: &Path) -> Result<Self, AppError> {
         let ec_path = root.join("dictionaries/ecdict.sqlite3");
-        if !ec_path.is_file() {
-            return Ok(Self::default());
-        }
         let base = Connection::open_with_flags(
             root.join("dictionaries/base.sqlite3"),
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )?;
-        let ec = Connection::open_with_flags(ec_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let ec = ec_path
+            .is_file()
+            .then(|| Connection::open_with_flags(ec_path, OpenFlags::SQLITE_OPEN_READ_ONLY))
+            .transpose()?;
         let mut dict = Self::default();
-        // The Google list includes proper names and website fragments. Require
-        // independent general-frequency evidence for the word and its partners.
-        let mut ranks = HashMap::new();
-        let mut defs = ec.prepare(
-            "SELECT meaning,rank FROM dictionary_entries WHERE word=? AND rank BETWEEN 1 AND 10000",
-        )?;
-        let mut words =
-            base.prepare("SELECT word,meaning,pos FROM dictionary_entries ORDER BY rank,word")?;
-        let mut rows = words.query([])?;
-        while let Some(row) = rows.next()? {
-            let word: String = row.get(0)?;
-            let gloss: String = row.get(1)?;
-            let Some((senses, rank)) = defs
-                .query_row([&word], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, usize>(1)?))
-                })
-                .optional()?
-            else {
-                continue;
-            };
-            ranks.insert(word.clone(), rank);
-            if word.len() < 3
-                || !word.bytes().all(|c| c.is_ascii_lowercase())
-                || !(2..=7).contains(&gloss.chars().count())
-                || !chinese(&gloss)
-            {
-                continue;
-            }
-            let pos: String = row.get(2)?;
-            if !agrees(&pos, &gloss, &senses) {
-                continue;
-            }
-            dict.options
-                .entry(pos.clone())
-                .or_default()
-                .push(gloss.clone());
+        // Keep authored examples independent of base dictionary coverage. They
+        // also disambiguate function words and the case of initialisms.
+        let usage: Vec<[String; 4]> =
+            serde_json::from_str(include_str!("../../resources/assessment-usage.json"))?;
+        for [form, gloss, sentence, translation] in usage {
             dict.terms.insert(
-                word,
+                form.to_ascii_lowercase(),
                 Term {
                     gloss,
-                    pos,
-                    senses,
+                    pos: "USAGE".into(),
+                    senses: String::new(),
+                    usage: Some((form, sentence, translation)),
                     collocation: None,
                 },
             );
         }
+        let mut ranks = HashMap::new();
+        let mut defs = ec
+            .as_ref()
+            .map(|db| db.prepare("SELECT meaning,rank FROM dictionary_entries WHERE word=?"))
+            .transpose()?;
+        let mut words = base.prepare("SELECT word,meaning,pos FROM dictionary_entries")?;
+        let mut rows = words.query([])?;
+        while let Some(row) = rows.next()? {
+            let word: String = row.get(0)?;
+            let gloss: String = row.get(1)?;
+            let pos: String = row.get(2)?;
+            let mut senses = String::new();
+            if let Some(defs) = &mut defs {
+                if let Some((meaning, rank)) = defs
+                    .query_row([&word], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, Option<usize>>(1)?))
+                    })
+                    .optional()?
+                {
+                    senses = meaning;
+                    // Frequency here only ranks possible collocations.
+                    if let Some(rank @ 1..) = rank {
+                        ranks.insert(word.clone(), rank);
+                    }
+                }
+            }
+            if let Some(term) = dict.terms.get_mut(&word) {
+                term.pos = pos;
+                term.senses = senses;
+            } else if gloss
+                .chars()
+                .any(|c| ('\u{3400}'..='\u{9fff}').contains(&c))
+            {
+                dict.terms.insert(
+                    word,
+                    Term {
+                        gloss,
+                        pos,
+                        senses,
+                        usage: None,
+                        collocation: None,
+                    },
+                );
+            }
+        }
+        // Stable option ordering is required for preview and start to agree.
+        let mut keys = dict.terms.keys().collect::<Vec<_>>();
+        keys.sort_unstable();
+        for key in keys {
+            let term = &dict.terms[key];
+            // Long explanatory labels are useful as answers in their own
+            // context, but poor distractors for an unrelated word.
+            if term.usage.is_some() && term.gloss.chars().count() > 10 {
+                continue;
+            }
+            dict.options
+                .entry(term.pos.clone())
+                .or_default()
+                .push(term.gloss.clone());
+            if term.usage.is_none() {
+                dict.general.push(term.gloss.clone());
+            }
+        }
+        let Some(ec) = &ec else { return Ok(dict) };
         // Only keep short bilingual expressions made entirely of words in the
         // frequency dictionary. Prefer common partner words, not technical labels.
         let mut pair_rank = base.prepare(
@@ -139,8 +177,11 @@ impl Dictionary {
                 let Some(term) = dict.terms.get_mut(word) else {
                     continue;
                 };
-                if translation == term.gloss
+                if term.usage.is_some()
+                    || term.gloss.chars().count() < 2
+                    || translation == term.gloss
                     || !translation.contains(&term.gloss)
+                    || !agrees(&term.pos, &term.gloss, &term.senses)
                     || words.iter().filter(|&&w| w == word).count() != 1
                     || term
                         .collocation
@@ -156,28 +197,43 @@ impl Dictionary {
     }
 
     fn distractors(&self, term: &Term, rank: usize, translation: &str) -> Vec<String> {
-        let pool = &self.options[&term.pos];
         let mut choices = vec![];
         let len = term.gloss.chars().count();
-        for candidate in pool
-            .iter()
-            .cycle()
-            .skip((rank * 37) % pool.len())
-            .take(pool.len())
-        {
-            if candidate.chars().count().abs_diff(len) > 1
-                || term.senses.contains(candidate)
-                || translation.contains(candidate)
-                || candidate.contains(&term.gloss)
-                || choices
-                    .iter()
-                    .any(|other: &String| candidate.contains(other) || other.contains(candidate))
-            {
+        let peers = self
+            .options
+            .get(&term.pos)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        for (pool, similar_length) in [
+            (peers, true),
+            (self.general.as_slice(), true),
+            (peers, false),
+            (self.general.as_slice(), false),
+        ] {
+            if pool.is_empty() {
                 continue;
             }
-            choices.push(candidate.clone());
-            if choices.len() == 3 {
-                break;
+            for candidate in pool
+                .iter()
+                .cycle()
+                .skip((rank * 37) % pool.len())
+                .take(pool.len())
+            {
+                if (similar_length && candidate.chars().count().abs_diff(len) > 1)
+                    || term.gloss.contains(candidate)
+                    || term.senses.contains(candidate)
+                    || translation.contains(candidate)
+                    || candidate.contains(&term.gloss)
+                    || choices.iter().any(|other: &String| {
+                        candidate.contains(other) || other.contains(candidate)
+                    })
+                {
+                    continue;
+                }
+                choices.push(candidate.clone());
+                if choices.len() == 3 {
+                    return choices;
+                }
             }
         }
         choices
@@ -189,7 +245,8 @@ impl Dictionary {
 fn blank(sentence: &str, word: &str) -> Option<String> {
     let boundary = |c: char| !c.is_ascii_alphabetic() && !matches!(c, '\'' | '’' | '-');
     let lower = sentence.to_ascii_lowercase();
-    let mut matches = lower.match_indices(word).filter(|(i, _)| {
+    let word = word.to_ascii_lowercase();
+    let mut matches = lower.match_indices(word.as_str()).filter(|(i, _)| {
         lower[..*i].chars().next_back().is_none_or(boundary)
             && lower[*i + word.len()..].chars().next().is_none_or(boundary)
     });
@@ -244,7 +301,9 @@ fn sentences(
             let Some(term) = dict.terms.get(word) else {
                 continue;
             };
-            if translation.chars().count() >= term.gloss.chars().count() + 2
+            if term.usage.is_none()
+                && term.gloss.chars().count() >= 2
+                && translation.chars().count() >= term.gloss.chars().count() + 2
                 && translation.contains(&term.gloss)
                 && blank(sentence, word).is_some()
             {
@@ -263,20 +322,25 @@ fn word_question(
     dict: &Dictionary,
     local: &HashMap<String, (String, String)>,
 ) -> Option<GeneratedTarget> {
-    let term = dict.terms.get(&target.text)?;
-    let (sentence, translation, source) = if let Some((s, t)) = local.get(&target.text) {
+    let term = dict.terms.get(&target.text.to_ascii_lowercase())?;
+    let (sentence, translation, source) = if let Some((_, s, t)) = &term.usage {
+        (s, t, "内置用例")
+    } else if let Some((s, t)) = local.get(&target.text) {
         (s, t, "本地例句或字幕")
-    } else {
-        let (_, s, t) = term.collocation.as_ref()?;
+    } else if let Some((_, s, t)) = &term.collocation {
         (s, t, "ECDICT 搭配")
+    } else {
+        // A headword and its gloss are sufficient for a choice question.
+        (&target.text, &term.gloss, "")
     };
-    let gap = blank(sentence, &target.text)?;
-    let pos = match term.pos.as_str() {
-        "NOUN" => "名词",
-        "ADJ" => "形容词",
-        "VERB" => "动词",
-        "ADV" => "副词",
-        _ => return None,
+    let form = term
+        .usage
+        .as_ref()
+        .map_or(&target.text, |(form, _, _)| form);
+    let gap = if source.is_empty() {
+        None
+    } else {
+        blank(sentence, &target.text)
     };
     let distractors = dict.distractors(term, target.rank, translation);
     Some(GeneratedTarget {
@@ -284,17 +348,22 @@ fn word_question(
         meaning: term.gloss.clone(),
         sentence: sentence.clone(),
         translation: translation.clone(),
-        cloze: format!(
-            "{gap}\n填入表示「{}」的单词（{} 个字母）",
-            term.gloss,
-            target.text.len()
-        ),
-        accepted_answers: vec![target.text.clone()],
+        cloze: gap
+            .map(|gap| {
+                format!(
+                    "{gap}\n填入表示「{}」的单词（{} 个字母）",
+                    term.gloss,
+                    target.text.len()
+                )
+            })
+            .unwrap_or_default(),
+        accepted_answers: vec![form.clone()],
         distractors,
-        notes: format!(
-            "本题考查 {} 的{}用法，意为“{}”。语境来自{}。",
-            target.text, pos, term.gloss, source
-        ),
+        notes: if source.is_empty() {
+            format!("{} 的一个常见义项是“{}”。", target.text, term.gloss)
+        } else {
+            format!("这里的 {} 表示“{}”。语境来自{}。", form, term.gloss, source)
+        },
     })
 }
 
@@ -389,19 +458,32 @@ pub(crate) fn questions(
             phrase_question(target, &phrases)
         };
         let Some(generated) = generated else { continue };
-        for (kind, mut content) in generated.questions(target, types, VERSION) {
-            if kind != "cloze" && generated.distractors.len() != 3 {
+        let word_only = target.kind == "word" && generated.sentence == target.text;
+        let origin = if word_only { WORD_ONLY } else { VERSION };
+        for (kind, mut content) in generated.questions(target, types, origin) {
+            if (kind == "cloze" && generated.cloze.is_empty())
+                || (kind != "cloze" && generated.distractors.len() != 3)
+            {
                 continue;
             }
-            if kind == "recognition" {
+            // Preserve the spelling of the authored answer (e.g. PDF).
+            if let Some(form) = generated.accepted_answers.first() {
+                content.target.clone_from(form);
+            }
+            if word_only && kind == "recognition" {
+                content.prompt = format!("{}\n哪个选项是这个词的常见含义？", content.target);
+            } else if kind == "recognition" {
                 content.prompt = format!(
                     "{}\n这里的 {} 是什么意思？",
                     content.sentence, content.target
                 );
             }
             if kind == "listening" {
+                if word_only {
+                    content.prompt = LISTEN_WORD.into();
+                }
                 let Some(voice) = voice else { continue };
-                let text = format!("{}. {}", content.target, content.sentence);
+                let text = content.spoken_text();
                 // As with synced system speech, the immutable reference is resolved
                 // on demand. The local cache independently verifies the actual WAV.
                 let key = digest(&serde_json::to_vec(&(VERSION, "speech", voice, &text))?);

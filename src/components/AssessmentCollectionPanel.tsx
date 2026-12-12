@@ -90,7 +90,7 @@ export function AssessmentCollectionPanel({
               {item.text}
               {done.has(item.sessionItemId) ? " · 已保存" : ""}
             </legend>
-            <p>{item.sentence}</p>
+            {item.sentence !== item.text && <p>{item.sentence}</p>}
             {!!item.collectedEntryIds.length && (
               <p className="muted">
                 此题已有收录关联，重复收录会按原规则增加一次收录记录。
@@ -125,14 +125,18 @@ export function AssessmentCollectionPanel({
                 onChange={(e) => change(index, { meaning: e.target.value })}
               />
             </label>
-            <label>
-              例句中文
-              <textarea
-                rows={2}
-                value={value.translation}
-                onChange={(e) => change(index, { translation: e.target.value })}
-              />
-            </label>
+            {item.sentence !== item.text && (
+              <label>
+                例句中文
+                <textarea
+                  rows={2}
+                  value={value.translation}
+                  onChange={(e) =>
+                    change(index, { translation: e.target.value })
+                  }
+                />
+              </label>
+            )}
             {item.audioKind && (
               <label className="checkbox">
                 <input

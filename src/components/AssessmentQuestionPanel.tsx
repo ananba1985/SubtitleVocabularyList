@@ -75,9 +75,13 @@ export function AssessmentFeedbackCard({
             : "没有有效播放完成记录，本题不计为听力错误。"}
         </p>
       )}
-      <p lang="en">{value.sentence}</p>
-      <p>{value.translation}</p>
-      <p className="muted">{value.explanation}</p>
+      {value.sentence !== value.target && (
+        <>
+          <p lang="en">{value.sentence}</p>
+          <p>{value.translation}</p>
+          <p className="muted">{value.explanation}</p>
+        </>
+      )}
       {!!value.acceptedAnswers.length && (
         <p>参考答案：{value.acceptedAnswers.join(" / ")}</p>
       )}

@@ -686,20 +686,6 @@ impl Store {
                     "assessment:{}:{}",
                     draft.session_id, selection.session_item_id
                 );
-                let source_id: Option<String> = tx
-                    .query_row(
-                        "SELECT id FROM sources WHERE kind='assessment' AND fingerprint=?",
-                        [&source_fingerprint],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                let source_id = if let Some(id) = source_id {
-                    id
-                } else {
-                    let id = Uuid::new_v4().to_string();
-                    tx.execute("INSERT INTO sources(id,kind,title,fingerprint,created_at) VALUES (?,'assessment',?,?,?)",params![id,format!("高频水平测试 · {}",item.content.target),source_fingerprint,now])?;
-                    id
-                };
                 let mut assets = Vec::new();
                 if selection.save_audio {
                     if let Some(frozen) = &item.content.audio {
@@ -738,19 +724,42 @@ impl Store {
                         assets.push(asset);
                     }
                 }
+                let examples = if item.content.word_only() && assets.is_empty() {
+                    Vec::new()
+                } else {
+                    let source_id: Option<String> = tx
+                        .query_row(
+                            "SELECT id FROM sources WHERE kind='assessment' AND fingerprint=?",
+                            [&source_fingerprint],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    let source_id = if let Some(id) = source_id {
+                        id
+                    } else {
+                        let id = Uuid::new_v4().to_string();
+                        tx.execute("INSERT INTO sources(id,kind,title,fingerprint,created_at) VALUES (?,'assessment',?,?,?)",params![id,format!("高频水平测试 · {}",item.content.target),source_fingerprint,now])?;
+                        id
+                    };
+                    vec![ExampleInput {
+                        text: item.content.sentence.clone(),
+                        context_meaning: if item.content.word_only() {
+                            selection.meaning.clone()
+                        } else {
+                            selection.translation.clone()
+                        },
+                        source_id: Some(source_id),
+                        location_key: format!("assessment:{}", selection.session_item_id),
+                        media_asset_ids: assets,
+                        ..Default::default()
+                    }]
+                };
                 let input = CollectionInput {
                     operation_id: candidate.operation_id.clone(),
                     kind: item.kind.clone(),
                     text: item.content.target.clone(),
                     meaning: selection.meaning.clone(),
-                    examples: vec![ExampleInput {
-                        text: item.content.sentence.clone(),
-                        context_meaning: selection.translation.clone(),
-                        source_id: Some(source_id),
-                        location_key: format!("assessment:{}", selection.session_item_id),
-                        media_asset_ids: assets,
-                        ..Default::default()
-                    }],
+                    examples,
                     target_entry_id: selection.target_entry_id.clone(),
                     expected_revision: selection.expected_revision,
                 };

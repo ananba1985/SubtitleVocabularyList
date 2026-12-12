@@ -358,8 +358,24 @@ pub(crate) fn session_view(c: &Connection, id: &str) -> Result<AssessmentSession
         row.map(|(id, snapshot, raw)| {
             let item: FrozenItem = serde_json::from_str(&snapshot)?;
             let interaction: Interaction = serde_json::from_str(&raw)?;
+            let word_only = item.content.word_only();
+            let hint = interaction.hinted.then(|| {
+                if word_only {
+                    // A word-only translation would give away the correct answer.
+                    item.content.choices.iter()
+                        .find(|choice| Some(&choice.id) != item.content.correct_option_id.as_ref())
+                        .map(|choice| format!("可以排除「{}」。", choice.text))
+                        .unwrap_or_default()
+                } else {
+                    format!("语境提示：{}", item.content.translation)
+                }
+            });
             let prompt = if item.question_type == "listening" {
-                "听录音，选择所读词语在这段语境中的含义。".into()
+                if word_only {
+                    crate::assessment_bank::automatic::LISTEN_WORD.into()
+                } else {
+                    "听录音，选择所读词语在这段语境中的含义。".into()
+                }
             } else {
                 item.content.prompt
             };
@@ -371,9 +387,7 @@ pub(crate) fn session_view(c: &Connection, id: &str) -> Result<AssessmentSession
                 choices: item.content.choices,
                 audio_kind: item.content.audio.as_ref().map(|a| a.kind.clone()),
                 audio_played: interaction.audio_played,
-                hint: interaction
-                    .hinted
-                    .then(|| format!("语境提示：{}", item.content.translation)),
+                hint,
                 hinted: interaction.hinted,
                 draft_text: interaction.draft_text,
                 draft_option: interaction.draft_option,

@@ -334,6 +334,28 @@ fn with_isolated_player(
 }
 
 #[test]
+#[ignore = "requires a fresh output directory and silent video with burned-in English"]
+fn paused_translation_over_burned_in_english() {
+    with_isolated_player(|actor, receiver, store, root, path| {
+        let original = "We will arrive tomorrow.";
+        let translation = "我们明天会到。";
+        store
+            .save_sentence_translation(original, translation, "local", "fixture")
+            .unwrap();
+        actor.receive(Message::Viewport(960, 600, true));
+        actor.open(store.watch_target(Some(path), None).unwrap()).unwrap();
+        wait(actor, receiver, |a| a.state.loaded && a.media.is_some());
+        control(actor, "pause", None, None);
+        wait(actor, receiver, |a| a.state.frame.as_ref().is_some_and(|f| !f.busy));
+        control(actor, "confirm_ocr", None, Some(original));
+        assert_eq!(actor.state.context.as_ref().unwrap().text, original);
+        assert_eq!(actor.overlay, translation);
+        wait(actor, receiver, |a| a.engine.translation_presented(960, 600).unwrap());
+        actor.engine.capture(&root.join("paused.png")).unwrap();
+    });
+}
+
+#[test]
 #[ignore = "requires a fresh output directory and a silent synthetic video"]
 fn pause_collection_preferences() {
     with_isolated_player(|actor, _, _, _, _| {

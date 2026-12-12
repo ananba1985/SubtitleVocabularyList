@@ -2514,10 +2514,11 @@ impl Actor {
     }
 
     fn draw_captions(&mut self) -> Result<(), AppError> {
-        let Some(context) = self.state.context.as_ref() else { return Ok(()) };
-        // Native tracks keep their own styles. Fill only missing lines, including
-        // the previous English cue which has already disappeared between lines.
-        let mut english = context.text.as_str();
+        if self.state.context.is_none() {
+            return Ok(());
+        }
+        // Bitmap and burned-in subtitles can be visible without any sub-text.
+        // The pause overlay only supplies the translation, never the source cue.
         let mut chinese = self.overlay.as_str();
         for prefix in ["", "secondary-"] {
             if !self.engine.flag(&format!("{prefix}sub-visibility")) {
@@ -2525,23 +2526,15 @@ impl Actor {
             }
             let raw = self.engine.property(&format!("{prefix}sub-text"));
             let Some(raw) = raw.as_str() else { continue };
-            if crate::subtitles::english_text(raw)
-                .is_some_and(|s| s.split_whitespace().eq(english.split_whitespace()))
-            {
-                english = "";
-            }
             if crate::subtitles::chinese_text(raw)
                 .is_some_and(|s| s.split_whitespace().eq(chinese.split_whitespace()))
             {
                 chinese = "";
+                break;
             }
         }
-        self.state.pause_menu_below = self.engine.translation(
-            chinese.trim(),
-            english.trim(),
-            self.viewport.0,
-            self.viewport.1,
-        )?;
+        self.state.pause_menu_below =
+            self.engine.translation(chinese.trim(), self.viewport.0, self.viewport.1)?;
         Ok(())
     }
     fn present_context(&mut self, context: WatchContext) -> Result<(), AppError> {
@@ -2550,8 +2543,7 @@ impl Actor {
             .chars()
             .any(|c| ('\u{3400}'..='\u{9fff}').contains(&c));
         if !has_translation {
-            // Background preparation polls once a second. Reuse the already
-            // displayed original until a translation actually arrives.
+            // Avoid measuring the same native subtitles on every background poll.
             let redraw = self.state.status != "missing_translation"
                 || self.state.context.as_ref().is_none_or(|old| old.text != context.text);
             self.state.context = Some(context);

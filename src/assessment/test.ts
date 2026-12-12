@@ -1,4 +1,4 @@
-import { bank, type Level, type Skill } from "./bank";
+import { bank, type Item, type Level, type Skill } from "./bank.ts";
 
 export const bands = [
   { name: "基础", levels: ["A1", "A2"], focus: "日常对话、常用词句和简短通知" },
@@ -32,25 +32,84 @@ function shuffle<T>(items: T[]): T[] {
   return copy;
 }
 
-// Each level gets the same number of questions from each skill.
+// Keep similar grammar rules and option sets apart where the pool permits it.
+function makeOrder(items: Item[]): number[] {
+  const remaining = shuffle(items.map((_, index) => index));
+  const choices = items.map((item) => item.slice(1, 4).sort().join("\n"));
+  const order: number[] = [];
+  while (remaining.length) {
+    const nearby = order.slice(-4);
+    if (remaining.length <= 4)
+      nearby.push(...order.slice(0, 5 - remaining.length));
+    const next = remaining.findIndex((i) =>
+      nearby.every(
+        (j) => items[i][4] !== items[j][4] && choices[i] !== choices[j],
+      ),
+    );
+    order.push(remaining.splice(Math.max(0, next), 1)[0]);
+  }
+  return order;
+}
+
+// The first index in each rotation is the next question. No attempt data is stored.
+const rotationKey = "svl:assessment:rotation";
+type Rotations = Record<string, number[]>;
+let rotations: Rotations | undefined;
+
+function loadRotations(): Rotations {
+  try {
+    const saved = JSON.parse(localStorage.getItem(rotationKey) ?? "{}");
+    if (saved && typeof saved === "object" && !Array.isArray(saved))
+      return saved;
+  } catch {
+    // A webview without persistent storage can still rotate in memory.
+  }
+  return {};
+}
+
+function draw(level: Level, skill: Skill, count: number): Item[] {
+  rotations ??= loadRotations();
+  const pool = bank[level][skill];
+  const key = level + ":" + skill;
+  let order = rotations[key];
+  if (
+    !Array.isArray(order) ||
+    order.length !== pool.length ||
+    new Set(order).size !== pool.length ||
+    !order.every((i) => Number.isInteger(i) && pool[i])
+  ) {
+    order = rotations[key] = makeOrder(pool);
+  }
+  const selected = order.splice(0, count);
+  order.push(...selected);
+  return selected.map((i) => pool[i]);
+}
+
+// Both modes draw from the same level/skill rotations, including after restart.
 export function createTest(band: Band | null): Question[] {
   const levels = band ? band.levels : bands.flatMap((b) => b.levels);
-  return levels.flatMap((level) =>
+  const questions = levels.flatMap((level) =>
     shuffle(
       skillKeys.flatMap((skill) =>
-        shuffle(bank[level][skill])
-          .slice(0, band ? 2 : 1)
-          .map(([prompt, answer, other, another, explanation]) => ({
+        draw(level, skill, band ? 2 : 1).map(
+          ([prompt, answer, other, another, explanation]) => ({
             level,
             skill,
             prompt,
             answer,
             explanation,
             options: shuffle([answer, other, another]),
-          })),
+          }),
+        ),
       ),
     ),
   );
+  try {
+    localStorage.setItem(rotationKey, JSON.stringify(rotations));
+  } catch {
+    // Keep the in-memory order when writes are unavailable.
+  }
+  return questions;
 }
 
 export type Response = Question & { choice: string | null };

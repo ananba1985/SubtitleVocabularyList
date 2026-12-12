@@ -41,8 +41,8 @@ OCR 核对原文后可选择原声区间、手动试听并用于确认收录；�
 | [Android 开发计划](docs/planning/android-development-plan.md) | 环境、共用宿主、单词本、同步、复习、播放学习及 OCR 阶段与完成证据 |
 | [需求审查记录](docs/requirements/review.md) | 文档层审查与开放事项的推进方式 |
 | [架构设计文档](docs/design/architecture.md) | 已确认的技术栈、系统边界、模块职责、数据与集成设计 |
-| [独立英语水平测试](docs/design/vocabulary-assessment.md) | 直接开始 18 题综合测评，或选基础、进阶、高级任一档做 12 题。离线内置题目，仅展示本次成绩和解析 |
-| [英语水平测试验证](docs/testing/vocabulary-assessment-results.md) | 当前版本见第 23 节，旧版高频测试已停用 |
+| [独立英语水平测试](docs/design/vocabulary-assessment.md) | 内置 1,008 道题，按难度与题型轮换。直接开始 18 题综合测评，或选基础、进阶、高级任一档做 12 题。离线内置题目，仅展示本次成绩和解析 |
+| [英语水平测试验证](docs/testing/vocabulary-assessment-results.md) | 当前版本见第 23、24 节，旧版高频测试已停用 |
 | [数据模型设计](docs/design/data-model.md) | 词条、例句、原声、收录、测验及同步数据的关系与一致性 |
 | [应用流程设计](docs/design/application-flows.md) | 预习、采集、确认、播放、测验、专项和异常状态 |
 | [接口契约设计](docs/design/interfaces.md) | 本地命令、任务、错误及外部适配与同步契约 |

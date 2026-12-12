@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-GOV-001 |
-| 文档版本 | 0.113 |
+| 文档版本 | 0.114 |
 | 更新日期 | 2026-12-12 |
 | 状态 | 初版待评审 |
 | 适用范围 | 项目需求、设计、开发、验证与交付文档 |
@@ -40,7 +40,7 @@
 | 英语水平测试需求 | [PRD 第 3.6 节与 FR-20 至 FR-24](requirements/PRD.md) | 独立内置题库，综合和分档自测 | 0.32.0 起生效，待评审 |
 | 英语水平测试设计 | [design/vocabulary-assessment.md](design/vocabulary-assessment.md) | 分档、选题、当次计分与建议 | 0.32.0 共享前端，旧方案归档 |
 | 高频测试历史计划 | [planning/vocabulary-assessment-plan.md](planning/vocabulary-assessment-plan.md) | 旧版 M-15 至 M-19 | 仅供追溯 |
-| 英语水平测试验证 | [testing/vocabulary-assessment-results.md](testing/vocabulary-assessment-results.md) | 第 23 节为新版验证 | 此前记录仅适用于历史版本 |
+| 英语水平测试验证 | [testing/vocabulary-assessment-results.md](testing/vocabulary-assessment-results.md) | 第 23、24 节为新版验证 | 此前记录仅适用于历史版本 |
 | 需求审查 | [requirements/review.md](requirements/review.md) | 审查对象、方法、结论、开放事项与后续成果 | 文档层核对不代表功能验收或新增范围已确认 |
 | 架构设计 | [design/architecture.md](design/architecture.md) | 需求依据、系统边界、技术决策、模块与依赖、数据流、集成约束、风险与追溯 | 解释如何组织系统；引用需求，不重新定义产品范围 |
 | 架构优化收尾清单 | [planning/architecture-optimization-plan.md](planning/architecture-optimization-plan.md) | 原始七项及后续优先级、当前证据、模块／类型、对象回收和容量评估 | 本轮清单完成；条件性分页、长期性能和原验收边界分别保留 |
@@ -293,3 +293,4 @@
 | 0.111 | 2026-12-01 | 索引 0.27.3 工作台修正、正常验证和实机范围 |
 | 0.112 | 2026-12-12 | 更新 Android 0.29.13 操作说明和真机安装记录索引 |
 | 0.113 | 2026-12-12 | 更新独立英语水平测试需求、设计与验证索引 |
+| 0.114 | 2026-12-12 | 更新英语水平测试内置题库和跨场轮换验证索引 |

@@ -334,6 +334,60 @@ fn with_isolated_player(
 }
 
 #[test]
+#[ignore = "requires a fresh output directory and a silent synthetic video"]
+fn series_queue_and_manual_order() {
+    with_isolated_player(|actor, receiver, store, root, sample| {
+        let paths = ["Demo Show S01E9", "Demo Show S01E10", "Demo.Show.S01E11"].map(|stem| {
+            let file = root.join(format!("{stem}.mkv"));
+            std::fs::copy(sample, &file).unwrap();
+            file.to_string_lossy().into_owned()
+        });
+        actor
+            .open(store.watch_target(Some(&paths[1]), None).unwrap())
+            .unwrap();
+        wait(actor, receiver, |a| {
+            a.state.loaded && a.state.path == paths[1]
+        });
+        let queue = &actor.state.playback;
+        assert_eq!(
+            queue.playlist.iter().map(|i| &i.path).collect::<Vec<_>>(),
+            paths.iter().collect::<Vec<_>>()
+        );
+        assert_eq!(actor.state.playlist_index, Some(1));
+        assert!(!queue.is_manual_playlist());
+
+        control(actor, "playlist_next", None, None);
+        wait(actor, receiver, |a| {
+            a.state.loaded && a.state.path == paths[2]
+        });
+
+        // Move episode 9 to the end. The manual successor of 11 is now 9.
+        actor
+            .playlist(
+                PlaylistChange {
+                    action: "move".into(),
+                    paths: vec![],
+                    index: Some(0),
+                    destination: Some(2),
+                },
+                vec![],
+            )
+            .unwrap();
+        assert!(store.playback_state().unwrap().is_manual_playlist());
+        control(actor, "playlist_next", None, None);
+        wait(actor, receiver, |a| {
+            a.state.loaded && a.state.path == paths[0]
+        });
+        let session = actor.state.session_id.clone();
+        control(actor, "playlist_next", None, None);
+        assert!(actor.state.error.is_none());
+        assert_eq!(actor.state.session_id, session);
+        assert_eq!(actor.engine.property("path"), json!(paths[0]));
+        println!("PASS: S01E10 -> S01E11 -> manual S01E9 -> finished");
+    });
+}
+
+#[test]
 #[ignore = "requires a fresh output directory and synthetic Chinese/English subtitle fixture"]
 fn english_default_and_manual_resume() {
     with_isolated_player(|actor, receiver, store, root, path| {

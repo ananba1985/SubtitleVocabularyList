@@ -36,6 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         current_path: Some(queue[1].path.clone()),
         playlist: queue,
+        manual_playlist: Some(true),
     };
     store.save_playback_state(&state)?;
     for (index, item) in state.playlist.iter().enumerate() {

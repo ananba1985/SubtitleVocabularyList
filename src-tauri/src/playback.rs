@@ -79,6 +79,14 @@ pub struct PlaybackState {
     pub preferences: PlaybackPreferences,
     pub playlist: Vec<PlaylistItem>,
     pub current_path: Option<String>,
+    // Older lists did not record how they were created.
+    pub manual_playlist: Option<bool>,
+}
+
+impl PlaybackState {
+    pub fn is_manual_playlist(&self) -> bool {
+        !self.playlist.is_empty() && self.manual_playlist.unwrap_or(self.playlist.len() > 1)
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]

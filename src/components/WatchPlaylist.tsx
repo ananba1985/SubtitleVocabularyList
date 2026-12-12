@@ -26,11 +26,19 @@ export function WatchPlaylist({
   useLayoutEffect(() => {
     panel.current?.scrollIntoView({ block: "nearest" });
   }, []);
+  useLayoutEffect(() => {
+    panel.current
+      ?.querySelector("li.current")
+      ?.scrollIntoView({ block: "nearest" });
+  }, [state.path, state.playlistIndex]);
   return (
     <div className="watch-playlist" id="watch-playlist" ref={panel}>
       <div className="watch-playlist-actions">
-        <strong>播放列表（{items.length}）</strong>
-        {items.length > 1 && (
+        <strong>
+          {state.playback.manualPlaylist ? "手动清单" : "播放列表"}（
+          {items.length}）
+        </strong>
+        {items.length > 0 && (
           <>
             <button
               disabled={
@@ -41,12 +49,7 @@ export function WatchPlaylist({
               上一集
             </button>
             <button
-              disabled={
-                busy ||
-                !state.loaded ||
-                state.playlistIndex === null ||
-                state.playlistIndex >= items.length - 1
-              }
+              disabled={busy || !state.loaded || state.playlistIndex === null}
               onClick={() => void change("next")}
             >
               下一集

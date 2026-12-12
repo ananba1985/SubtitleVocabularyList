@@ -229,8 +229,16 @@ pub fn identify(file_name: &str) -> SubtitleQuery {
         .file_stem()
         .unwrap_or_default()
         .to_string_lossy();
-    let pattern = regex::Regex::new(r"(?i)(?:s(?P<s>\d{1,3})[ ._-]*e(?P<e>\d{1,4})|(?P<x>\d{1,3})x(?P<y>\d{1,4})|第(?P<c>[零一二三四五六七八九十两\d]+)季[ ._-]*第?(?P<d>[零一二三四五六七八九十两\d]+)集)").unwrap();
-    let capture = pattern.captures(&stem);
+    static EPISODE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)(?:s(?P<s>\d{1,3})[ ._-]*e(?P<e>\d{1,4})|(?P<x>\d{1,3})x(?P<y>\d{1,4})|第(?P<c>[零一二三四五六七八九十两\d]+)季[ ._-]*第?(?P<d>[零一二三四五六七八九十两\d]+)集)").unwrap()
+    });
+    static MULTIPLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^(?:[ ._-]*e\d|[ ._-]*-\d)").unwrap()
+    });
+    static YEAR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?:^|[ ._(\[-])((?:19|20)\d{2})(?:$|[ ._)\]-])").unwrap()
+    });
+    let capture = EPISODE.captures(&stem);
     let mut result = SubtitleQuery {
         file_name: file_name.into(),
         languages: vec!["en".into(), "zh".into()],
@@ -250,16 +258,12 @@ pub fn identify(file_name: &str) -> SubtitleQuery {
             .or(c.name("d"))
             .and_then(|m| ordinal(m.as_str()));
         let rest = &stem[c.get(0).unwrap().end()..];
-        if regex::Regex::new(r"(?i)^(?:[ ._-]*e\d|[ ._-]*-\d)")
-            .unwrap()
-            .is_match(rest)
-        {
+        if MULTIPLE.is_match(rest) {
             result.episode = None;
             result.notice = "文件可能包含多集，请核对需要取得字幕的单集。".into();
         }
     }
-    let year = regex::Regex::new(r"(?:^|[ ._(\[-])((?:19|20)\d{2})(?:$|[ ._)\]-])").unwrap();
-    if let Some(c) = year.captures(&stem[..title_end]) {
+    if let Some(c) = YEAR.captures(&stem[..title_end]) {
         result.year = c.get(1).and_then(|m| m.as_str().parse().ok());
         title_end = c.get(1).unwrap().start();
     }

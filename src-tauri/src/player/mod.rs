@@ -1081,35 +1081,64 @@ impl Actor {
             self.preview = Some(range.clone());
             self.prepared_media = Some(media);
             self.progress = None;
-            self.engine.command(json!(["set_property", "pause", false]))?;
+            self.engine
+                .command(json!(["set_property", "pause", false]))?;
             return Ok(());
         }
         self.preview = None;
-        self.hydrate_queue()?;
-        let index = if let Some(index) = self
-            .state
-            .playback
-            .playlist
-            .iter()
-            .position(|p| p.path == path)
-        {
-            index
-        } else {
-            self.engine.command(json!(["loadfile", path, "append"]))?;
-            self.state.playback.playlist.push(PlaylistItem {
-                path,
-                title: media.title.clone(),
-                source_id: media.source_id.clone(),
-            });
-            self.state.playback.playlist.len() - 1
+        let current = PlaylistItem {
+            path,
+            title: media.title.clone(),
+            source_id: media.source_id.clone(),
         };
+        if !self.state.playback.is_manual_playlist() {
+            self.prepare_series(&current)?;
+        }
+        self.hydrate_queue()?;
+        let index = self.enqueue(current)?;
         self.prepared_media = Some(media);
+        self.play_index(index)?;
+        self.sync_playlist()
+    }
+
+    fn prepare_series(&mut self, current: &PlaylistItem) -> Result<(), AppError> {
+        let episodes = self.application.store.episode_playlist(current);
+        self.replace_queue(episodes)?;
+        self.state.playback.manual_playlist = Some(false);
+        self.state.playback.current_path = Some(current.path.clone());
+        Ok(())
+    }
+
+    fn replace_queue(&mut self, episodes: Vec<PlaylistItem>) -> Result<(), AppError> {
+        if self.state.playback.playlist != episodes {
+            if self.engine.number("playlist-count").unwrap_or_default() > 0.0 {
+                self.engine.command(json!(["stop"]))?;
+            }
+            self.state.playback.playlist = episodes;
+            self.state.playback.current_path = None;
+        }
+        Ok(())
+    }
+
+    fn enqueue(&mut self, item: PlaylistItem) -> Result<usize, AppError> {
+        let list = &mut self.state.playback.playlist;
+        if let Some(index) = list.iter().position(|p| p.path == item.path) {
+            return Ok(index);
+        }
+        self.engine
+            .command(json!(["loadfile", item.path, "append"]))?;
+        list.push(item);
+        Ok(list.len() - 1)
+    }
+
+    fn play_index(&mut self, index: usize) -> Result<(), AppError> {
+        self.invalidate();
         self.engine.command(json!(["playlist-play-index", index]))?;
         self.engine
             .command(json!(["set_property", "pause", false]))?;
-        self.sync_playlist()?;
         Ok(())
     }
+
     fn hydrate_queue(&self) -> Result<(), AppError> {
         if self.engine.number("playlist-count").unwrap_or(0.0) == 0.0 {
             for item in &self.state.playback.playlist {
@@ -1125,84 +1154,97 @@ impl Actor {
         items: Vec<PlaylistItem>,
     ) -> Result<(), AppError> {
         self.save_progress();
+        let action = change.action.as_str();
+        let queue = &self.state.playback;
+        let mut index = if action == "restore" {
+            queue
+                .playlist
+                .iter()
+                .position(|entry| Some(&entry.path) == queue.current_path.as_ref())
+                .unwrap_or(0)
+        } else {
+            change.index.unwrap_or(0)
+        };
+        if !queue.is_manual_playlist() {
+            let starting =
+                action == "enqueue" || (action == "append" && self.state.path.is_empty());
+            if starting && items.len() > 1 {
+                self.replace_queue(items.clone())?;
+                self.state.playback.manual_playlist = Some(true);
+            } else if starting && let Some(item) = items.first() {
+                self.prepare_series(item)?;
+            } else if (action == "restore" || (action == "select" && self.state.path.is_empty()))
+                && let Some(item) = queue.playlist.get(index).cloned()
+            {
+                self.prepare_series(&item)?;
+                index = self
+                    .state
+                    .playback
+                    .playlist
+                    .iter()
+                    .position(|entry| entry.path == item.path)
+                    .unwrap_or(0);
+            }
+        }
         self.hydrate_queue()?;
-        let index = change.index.unwrap_or(0);
         let count = self.state.playback.playlist.len();
-        match change.action.as_str() {
+        match action {
             "append" | "enqueue" => {
-                let first = items.first().map(|item| item.path.clone());
+                let mut first = None;
                 for item in items {
-                    if !self
-                        .state
-                        .playback
-                        .playlist
-                        .iter()
-                        .any(|p| p.path == item.path)
-                    {
-                        self.engine
-                            .command(json!(["loadfile", item.path, "append"]))?;
-                        self.state.playback.playlist.push(item);
-                    }
+                    let position = self.enqueue(item)?;
+                    first.get_or_insert(position);
                 }
-                if change.action == "append"
+                if self.state.playback.playlist.len() > count {
+                    self.state.playback.manual_playlist = Some(true);
+                }
+                if action == "append"
                     && self.state.path.is_empty()
-                    && !self.state.playback.playlist.is_empty()
+                    && let Some(first) = first
                 {
-                    let index = first
-                        .and_then(|path| {
-                            self.state
-                                .playback
-                                .playlist
-                                .iter()
-                                .position(|p| p.path == path)
-                        })
-                        .unwrap_or(0);
-                    self.engine.command(json!(["playlist-play-index", index]))?;
-                    self.engine
-                        .command(json!(["set_property", "pause", false]))?;
+                    self.play_index(first)?;
                 }
             }
             "select" | "restore" => {
-                let index = if change.action == "restore" {
-                    self.state
-                        .playback
-                        .current_path
-                        .as_ref()
-                        .and_then(|path| {
-                            self.state
-                                .playback
-                                .playlist
-                                .iter()
-                                .position(|p| &p.path == path)
-                        })
-                        .unwrap_or(0)
-                } else {
-                    index
-                };
                 if index >= count {
                     return Err(failure("请选择播放列表中的视频"));
                 }
-                self.invalidate();
-                self.engine.command(json!(["playlist-play-index", index]))?;
-                self.engine
-                    .command(json!(["set_property", "pause", false]))?;
+                self.play_index(index)?;
             }
             "previous" | "next" => {
-                self.invalidate();
-                self.engine.command(json!([
-                    if change.action == "next" {
-                        "playlist-next"
+                // A list boundary is a normal navigation result, not an mpv failure.
+                let position = self
+                    .engine
+                    .number("playlist-pos")
+                    .filter(|n| *n >= 0.0)
+                    .map(|n| n as usize);
+                let next = action == "next";
+                let destination = position.and_then(|pos| {
+                    if next {
+                        pos.checked_add(1)
                     } else {
-                        "playlist-prev"
-                    },
-                    "weak"
-                ]))?;
+                        pos.checked_sub(1)
+                    }
+                });
+                if let Some(index) = destination.filter(|&i| self.preview.is_none() && i < count) {
+                    self.play_index(index)?;
+                } else {
+                    let text = if next {
+                        "已播放完毕"
+                    } else {
+                        "已经是第一集了"
+                    };
+                    self.state.error = None;
+                    let _ = self.engine.command(json!(["show-text", text, 2000]));
+                    return Ok(());
+                }
             }
             "remove" if index < count => {
                 if self.state.playlist_index == Some(index) {
                     self.invalidate();
                 }
                 self.engine.command(json!(["playlist-remove", index]))?;
+                self.state.playback.manual_playlist = Some(count > 1);
             }
             "move" if index < count => {
                 let dest = change
@@ -1215,6 +1257,7 @@ impl Actor {
                     index,
                     if dest > index { dest + 1 } else { dest }
                 ]))?;
+                self.state.playback.manual_playlist = Some(true);
             }
             "clear" => {
                 self.control(WatchControl {
@@ -1224,6 +1267,7 @@ impl Actor {
                     expected_revision: None,
                 })?;
                 self.engine.command(json!(["playlist-clear"]))?;
+                self.state.playback.manual_playlist = Some(false);
                 self.state.playback.current_path = None;
             }
             _ => return Err(failure("无效的播放列表操作")),
@@ -1284,10 +1328,7 @@ impl Actor {
                 .position(|p| &p.path == path)
                 .ok_or_else(|| failure("视频不在播放列表中"))?;
             self.pending_subtitles = None;
-            self.invalidate();
-            self.engine.command(json!(["playlist-play-index", index]))?;
-            self.engine
-                .command(json!(["set_property", "pause", false]))?;
+            self.play_index(index)?;
         }
         if !files.subtitles.is_empty()
             && let Some(path) = target
@@ -1352,7 +1393,6 @@ impl Actor {
         if self.preview.is_some() {
             return Ok(());
         }
-        let before = self.state.playback.clone();
         let entries = self.engine.property("playlist");
         let old = &self.state.playback.playlist;
         let queue = entries
@@ -1386,12 +1426,10 @@ impl Actor {
             .number("playlist-pos")
             .filter(|n| *n >= 0.0)
             .map(|n| n as usize);
-        if before != self.state.playback {
-            self.application
-                .store
-                .save_playback_state(&self.state.playback)?;
-        }
-        Ok(())
+        // The caller may already have changed the queue or its manual ordering flag.
+        self.application
+            .store
+            .save_playback_state(&self.state.playback)
     }
     fn cancel_verification(&mut self) {
         self.load_generation += 1;
@@ -2755,7 +2793,16 @@ impl Actor {
                     self.state.status = "cancelled".into();
                 }
             }
-            let notice = if self.fullscreen {
+            let finished = self.preview.is_none()
+                && self.state.loaded
+                && self
+                    .state
+                    .playlist_index
+                    .is_some_and(|i| i + 1 == self.state.playback.playlist.len())
+                && self.engine.flag("eof-reached");
+            let notice = if finished {
+                "已播放完毕".into()
+            } else if self.fullscreen {
                 match self.state.status.as_str() {
                     "counting" => format!(
                         "{} 秒后收录整句 · 右键可取消 · Esc 返回并取消",

@@ -2,7 +2,11 @@
 use crate::{error::AppError, playback, store::Store};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::{path::Path, sync::OnceLock};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -16,7 +20,12 @@ pub struct RelatedVideos {
     pub paths: Vec<String>,
 }
 
-fn series_name(path: &Path) -> Option<String> {
+struct Episode {
+    series: String,
+    number: Option<(u32, u32)>,
+}
+
+fn episode(path: &Path) -> Option<Episode> {
     let name = path.file_name()?.to_str()?;
     let identified = crate::online_subtitles::identify(name);
     let title = if identified.season.is_some() {
@@ -50,28 +59,122 @@ fn series_name(path: &Path) -> Option<String> {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    (!title.is_empty()).then_some(title)
+    (!title.is_empty()).then_some(Episode {
+        series: title,
+        number: identified.season.zip(identified.episode),
+    })
+}
+
+fn siblings(directory: &Path, series: &str) -> std::io::Result<Vec<(PathBuf, Episode)>> {
+    let key = series.to_lowercase();
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(directory)? {
+        let path = entry?.path();
+        if playback::video_file(&path)
+            && let Some(info) = episode(&path)
+            && info.series.to_lowercase() == key
+        {
+            files.push((path, info));
+        }
+    }
+    Ok(files)
 }
 
 impl Store {
+    /// Viewing order includes prepared episodes too. It does not enqueue any imports.
+    pub(crate) fn episode_playlist(
+        &self,
+        current: &playback::PlaylistItem,
+    ) -> Vec<playback::PlaylistItem> {
+        let path = Path::new(&current.path);
+        let (Some(directory), Some(info)) = (path.parent(), episode(path)) else {
+            return vec![current.clone()];
+        };
+        let mut files = siblings(directory, &info.series).unwrap_or_default();
+        let mut known = HashMap::new();
+        // Only numbered episodes of a matching show may extend across imported folders.
+        // Release the database lock before checking availability on disk.
+        if let Ok(records) = self.imported_video_paths() {
+            let key = info.series.to_lowercase();
+            for item in records {
+                let file = PathBuf::from(&item.path);
+                if file.parent() == Some(directory) {
+                    known.entry(file).or_insert(item);
+                } else if info.number.is_some()
+                    && let Some(other) = episode(&file)
+                    && other.number.is_some()
+                    && other.series.to_lowercase() == key
+                    && !known.contains_key(&file)
+                    && playback::video_file(&file)
+                {
+                    known.insert(file.clone(), item);
+                    files.push((file, other));
+                }
+            }
+        }
+        // Prefer the selected file for its episode and nearby copies over backups.
+        files.sort_by(|(a, x), (b, y)| {
+            x.number
+                .cmp(&y.number)
+                .then_with(|| (a != path).cmp(&(b != path)))
+                .then_with(|| (a.parent() != Some(directory)).cmp(&(b.parent() != Some(directory))))
+                .then_with(|| playback::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()))
+        });
+        files.dedup_by(|(_, a), (_, b)| a.number.is_some() && a.number == b.number);
+        if !files.iter().any(|(file, _)| file == path) {
+            return vec![current.clone()];
+        }
+        files
+            .into_iter()
+            .map(|(file, _)| {
+                if file == path {
+                    return current.clone();
+                }
+                known
+                    .remove(&file)
+                    .unwrap_or_else(|| playback::PlaylistItem {
+                        title: file
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned(),
+                        path: file.to_string_lossy().into_owned(),
+                        source_id: None,
+                    })
+            })
+            .collect()
+    }
+
+    fn imported_video_paths(&self) -> Result<Vec<playback::PlaylistItem>, AppError> {
+        let db = self.connection()?;
+        let mut query = db.prepare(
+            "SELECT path_hint, title, id FROM sources WHERE kind='video' AND path_hint IS NOT NULL ORDER BY imported_at DESC",
+        )?;
+        let rows = query.query_map([], |row| {
+            let path: String = row.get(0)?;
+            Ok(playback::PlaylistItem {
+                path: dunce::simplified(Path::new(&path))
+                    .to_string_lossy()
+                    .into_owned(),
+                title: row.get(1)?,
+                source_id: Some(row.get(2)?),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub fn related_videos(&self, path: &str) -> Result<Option<RelatedVideos>, AppError> {
         let current = dunce::canonicalize(path)?;
-        let Some(series) = series_name(&current) else {
+        let Some(Episode { series, .. }) = episode(&current) else {
             return Ok(None);
         };
         let directory = current
             .parent()
             .ok_or_else(|| AppError::new("invalid_input", "视频目录不可用。"))?;
-        let mut files = Vec::new();
-        for entry in std::fs::read_dir(directory)? {
-            let candidate = entry?.path();
-            if playback::video_file(&candidate)
-                && series_name(&candidate)
-                    .is_some_and(|name| name.to_lowercase() == series.to_lowercase())
-            {
-                files.push(candidate);
-            }
-        }
+        let mut files: Vec<_> = siblings(directory, &series)?
+            .into_iter()
+            .map(|(file, _)| file)
+            .collect();
         files.sort_by(|a, b| playback::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
         let total = files.len();
         let mut paths = Vec::new();

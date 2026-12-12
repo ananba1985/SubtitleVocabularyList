@@ -562,10 +562,12 @@ impl Engine {
             .as_str()
             .map(|s| s.lines().count().max(1))
             .unwrap_or(1);
-        let font = detected
+        let base_font = detected
             .map(|b| (b[3] - b[1]) / line_count as f64 * 1.15)
             .unwrap_or(height as f64 * 0.046)
             .clamp(22.0, 48.0);
+        // Enlarge only the translation. Keep its gap from the native cue unchanged.
+        let font = base_font * 1.25;
         let line_width = ((width as f64 - 32.0) / font).floor().max(1.0) as usize;
         let lines = text
             .lines()
@@ -576,7 +578,7 @@ impl Engine {
         // The native subtitle can extend into the letterbox when the video
         // viewport changes shape. Place the translation toward the picture's
         // centre, never into the narrow margin underneath a bottom subtitle.
-        let gap = (font * 0.4).max(8.0);
+        let gap = (base_font * 0.4).max(8.0);
         let below = (bounds[1] < height as f64 * 0.5 || bounds[1] < translation_height + gap + 8.0)
             && bounds[3] + gap + translation_height < height as f64 - 8.0;
         let y = if below {

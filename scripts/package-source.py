@@ -16,7 +16,7 @@ ROOT_FILES = {
     "README.md", "THIRD_PARTY_NOTICES.md", "index.html", "package.json",
     "pnpm-lock.yaml", "tsconfig.json", "vite.config.ts", "生成安装包.cmd",
     "生成安装包.ps1", "本地调试运行.cmd", "本地调试运行.ps1", "本地打包运行.ps1",
-    "清理构建缓存.cmd", "清理构建缓存.ps1",
+    "清理构建缓存.cmd", "清理构建缓存.ps1", "直接升级.cmd",
 }
 SOURCES = {
     "src": {".ts", ".tsx", ".js", ".jsx", ".css", ".json", ".svg", ".png", ".woff2"},

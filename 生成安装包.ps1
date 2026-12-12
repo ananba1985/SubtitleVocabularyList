@@ -1,10 +1,11 @@
-﻿param([string]$ResourcesDirectory='.tools\release-resources',[switch]$SkipToolBuild,[switch]$CheckOnly,[switch]$NoPause,[switch]$FullRelease)
+﻿param([string]$ResourcesDirectory='.tools\release-resources',[switch]$SkipToolBuild,[switch]$CheckOnly,[switch]$NoPause,[switch]$FullRelease,[switch]$UpgradeInstalled)
 $ErrorActionPreference='Stop'
 $svlWorkspace=$PSScriptRoot
 $svlScripts=Join-Path $svlWorkspace 'scripts'
 $svlReleaseRoot=Join-Path $svlWorkspace 'release'
 if($FullRelease){$svlReleaseRoot=Join-Path $svlReleaseRoot 'full'}
 $svlExitCode=0
+$svlUpgradeLock=$null
 $svlPreviousPath=$env:Path
 $svlTranscriptStarted=$false
 $svlLocationPushed=$false
@@ -24,7 +25,17 @@ $env:Path=$svlEnvironment.Path
 Push-Location $svlWorkspace
 $svlLocationPushed=$true
 & {
-$svlPreflight=Assert-SvlPackageReady -Workspace $svlWorkspace -ResourcesDirectory $ResourcesDirectory -SkipToolBuild:$SkipToolBuild
+if($UpgradeInstalled){
+    $svlNewLock=$false
+    $script:svlUpgradeLock=[Threading.Mutex]::new($false,'Local\SubtitleVocabularyList.LocalUpgrade',[ref]$svlNewLock)
+    if(-not $svlNewLock){throw '已经有本机升级任务正在执行。'}
+    . (Join-Path $svlScripts 'upgrade-installed.ps1')
+    $svlClient=Get-SvlInstalledClient
+    Write-Host "本机安装版 $($svlClient.VersionInfo.ProductVersion)  $($svlClient.FullName)"
+    Write-Host '准备期间可以继续使用客户端。安装包就绪后将在原目录升级，运行中的客户端会重新启动。'
+}
+$svlPreflight=Assert-SvlPackageReady -Workspace $svlWorkspace -ResourcesDirectory $ResourcesDirectory -SkipToolBuild:$SkipToolBuild -PreferCachedTools:$UpgradeInstalled
+$SkipToolBuild=$svlPreflight.SkipToolBuild
 $svlVersion=$svlPreflight.Version
 $svlResources=$svlPreflight.Resources
 $svlRequired=$svlPreflight.RequiredResources
@@ -103,15 +114,20 @@ foreach($svlItem in $svlDictionaryFiles){
     if((Get-FileHash -LiteralPath (Join-Path $svlDictionaries $svlItem.path)).Hash.ToLowerInvariant() -ne $svlItem.sha256){throw 'Reference dictionaries changed during packaging; prepare them again.'}
 }
 & (Join-Path $svlFrozenScripts 'publish-windows-package.ps1') -Version $svlVersion -OutputDirectory $svlDelivery -FullRelease:$FullRelease -SourceArchive $svlArchive -BaseCommit $svlSource.baseCommit
+if($UpgradeInstalled){
+    $svlInstaller=Join-Path $svlDelivery "SubtitleVocabularyList_${svlVersion}_x64-setup.exe"
+    Install-SvlLocalUpdate -Installer $svlInstaller -Version $svlVersion -Target $svlClient.FullName
+}
 } | Out-Host
 } catch {
     $svlExitCode=1
-    $svlFailureLabel=if($CheckOnly){'打包前检查失败：'}else{'安装包生成失败：'}
+    $svlFailureLabel=if($CheckOnly){'打包前检查失败：'}elseif($UpgradeInstalled){'本机升级失败：'}else{'安装包生成失败：'}
     Write-Host ($svlFailureLabel+$_.Exception.Message) -ForegroundColor Red
     if($_.InvocationInfo.PositionMessage){Write-Host $_.InvocationInfo.PositionMessage}
     if($_.ScriptStackTrace){Write-Host $_.ScriptStackTrace}
     Write-Host "请保留执行记录：$svlLogPath"
 } finally {
+    if($svlUpgradeLock){$svlUpgradeLock.Dispose()}
     if($svlLocationPushed){Pop-Location}
     if($svlSnapshot){
         try { Remove-SvlPackageStage -Stage $svlSnapshot -Workspace $svlWorkspace }

@@ -2,11 +2,20 @@
     param(
         [Parameter(Mandatory=$true)][string]$Workspace,
         [Parameter(Mandatory=$true)][string]$ResourcesDirectory,
-        [switch]$SkipToolBuild
+        [switch]$SkipToolBuild,
+        [switch]$PreferCachedTools
     )
 
     $svlProblems = [Collections.Generic.List[string]]::new()
     $svlCommands = @{}
+    $svlOfflineTools = @('ffmpeg/ffmpeg.exe', 'ffmpeg/ffprobe.exe', 'tesseract/tesseract.exe', 'tesseract/tessdata/eng.traineddata', 'whisper/whisper-cli.exe', 'whisper/ggml-base.en.bin')
+    $svlExpectedResources = [IO.Path]::GetFullPath((Join-Path $Workspace '.tools/release-resources'))
+    if ($PreferCachedTools -and -not $SkipToolBuild) {
+        $missing = $svlOfflineTools | Where-Object {
+            -not (Test-Path -LiteralPath (Join-Path $svlExpectedResources $_) -PathType Leaf)
+        }
+        $SkipToolBuild = -not $missing
+    }
     Write-Host '正在检查打包前置条件（不清理、不编译、不下载）……'
     foreach ($svlTool in @('node', 'pnpm', 'cargo', 'python')) {
         $svlCommands[$svlTool] = Get-Command $svlTool -ErrorAction SilentlyContinue
@@ -87,19 +96,18 @@
     }
 
     $svlResources = $null
-    $svlRequired = @('ffmpeg/ffmpeg.exe', 'ffmpeg/ffprobe.exe', 'tesseract/tesseract.exe', 'tesseract/tessdata/eng.traineddata', 'whisper/whisper-cli.exe', 'whisper/ggml-base.en.bin', 'mpv/libmpv-2.dll', 'mpv/mpv-runtime.json', 'mpv/NOTICE.md', 'mpv/Copyright', 'mpv/LICENSE.GPL', 'mpv/LICENSE.LGPL')
+    $svlRequired = $svlOfflineTools + @('mpv/libmpv-2.dll', 'mpv/mpv-runtime.json', 'mpv/NOTICE.md', 'mpv/Copyright', 'mpv/LICENSE.GPL', 'mpv/LICENSE.LGPL')
     try {
         $svlResources = if ([IO.Path]::IsPathRooted($ResourcesDirectory)) {
             [IO.Path]::GetFullPath($ResourcesDirectory)
         } else {
             [IO.Path]::GetFullPath((Join-Path $Workspace $ResourcesDirectory))
         }
-        $svlExpectedResources = [IO.Path]::GetFullPath((Join-Path $Workspace '.tools/release-resources'))
         if (-not $svlResources.TrimEnd('\', '/').Equals($svlExpectedResources, [StringComparison]::OrdinalIgnoreCase)) {
             throw "安装配置只映射 $svlExpectedResources，请使用默认资源目录。"
         }
         if ($SkipToolBuild) {
-            foreach ($svlFile in $svlRequired | Where-Object { -not $_.StartsWith('mpv/') }) {
+            foreach ($svlFile in $svlOfflineTools) {
                 if (-not (Test-Path -LiteralPath (Join-Path $svlResources $svlFile) -PathType Leaf)) {
                     $svlProblems.Add("复用的离线资源缺失：$svlFile。请去掉 -SkipToolBuild，使用默认入口准备完整资源。")
                 }
@@ -121,7 +129,7 @@
     }
 
     Write-Host '打包前检查通过。此结果不代替实际编译、资源摘要／许可校验或安装验收。'
-    [pscustomobject]@{ Version = $svlVersion; Resources = $svlResources; RequiredResources = $svlRequired }
+    [pscustomobject]@{ Version = $svlVersion; Resources = $svlResources; RequiredResources = $svlRequired; SkipToolBuild = [bool]$SkipToolBuild }
 }
 
 function Remove-SvlPackageStage {

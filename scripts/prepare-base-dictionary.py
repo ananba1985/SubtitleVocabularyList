@@ -283,9 +283,10 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--analyze", action="store_true")
     mode.add_argument("--release-dir", type=Path, help="Prepare installer dictionaries without reading personal data")
+    parser.add_argument("--tools-root", type=Path, default=Path(__file__).resolve().parents[1] / ".tools")
     parser.add_argument("--output", type=Path, default=Path(".local/dictionary-coverage/optimized"))
     options = parser.parse_args()
-    root = (Path(__file__).resolve().parents[1] / ".tools/release-cache/dictionaries"
+    root = (options.tools_root / "release-cache/dictionaries"
             if options.release_dir else options.data_dir / "dictionaries")
     root.mkdir(parents=True, exist_ok=True)
     destination = options.release_dir.resolve() if options.release_dir else root

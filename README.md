@@ -127,9 +127,9 @@ OCR 核对原文后可选择原声区间、手动试听并用于确认收录；�
 
 常用的三个入口均放在项目根目录：[本地调试运行.ps1](本地调试运行.ps1) 用于本地调试运行，[本地打包运行.ps1](本地打包运行.ps1) 生成本地调试 exe，[生成安装包.ps1](生成安装包.ps1) 生成安装包和独立运行目录。内部辅助脚本仍放在 `scripts/`。
 
-手动打包可直接双击 [生成安装包.cmd](生成安装包.cmd)，或右键同名 `.ps1` 选择“使用 PowerShell 运行”。默认结束后停留显示结果，入口执行记录保存在 `.local/package-logs/`，离线工具另有详细构建日志；失败会显示具体位置并保留非零退出码。打包前需提交源码、保持工作区干净；没有通过该检查时不开始清理和编译。`pnpm desktop:package` 在原终端返回，不额外等待按键。
+手动打包可直接双击 [生成安装包.cmd](生成安装包.cmd)，或右键同名 `.ps1` 选择“使用 PowerShell 运行”。默认结束后停留显示结果，入口执行记录保存在 `.local/package-logs/`，离线工具另有详细构建日志；失败会显示具体位置并保留非零退出码。打包直接使用本地源码快照，未提交的修改和未跟踪文件不会阻止打包。安装器和源码包使用同一份快照。脚本不会提交、还原或删除工作区的改动。`pnpm desktop:package` 在原终端返回，不额外等待按键。
 
-打包前可执行 `powershell -NoProfile -ExecutionPolicy Bypass -File 生成安装包.ps1 -CheckOnly`。从 0.8.33 起，它实际检查开发命令、版本、未提交文件、构建目录内的运行进程、前端依赖及所选模式的工具／资源，用中文集中列出阻塞原因和处理方法；通过返回 0，发现问题返回 1。`pnpm desktop:package -CheckOnly` 检查复用工具的模式。预检只保存执行记录，不清理、编译、下载或启动应用；通过后仍需手动打包。
+打包前可执行 `powershell -NoProfile -ExecutionPolicy Bypass -File 生成安装包.ps1 -CheckOnly`。预检统计本地源码清单，检查开发命令、版本、构建目录内的运行进程、前端依赖和所选模式的工具及资源。通过返回 0，存在实际阻塞时列出原因和处理方法并返回 1。`pnpm desktop:package -CheckOnly` 检查复用工具的模式。预检只保存执行记录，不清理、编译、下载或启动应用；通过后仍需手动打包。
 
 只需释放构建缓存时，双击根目录 [清理构建缓存.cmd](清理构建缓存.cmd)。它调用同名 PowerShell 脚本，仅删除本项目 `src-tauri/target/debug` 和 `release` 下的 `incremental`、`deps`、`build`、`.fingerprint`，显示结果后停留，不编译或启动应用。先保存输入并退出调试／编译；检测到构建目录里的程序仍运行时会提示 PID／路径并停止。源码、工具、词库、原声、学习历史、各 Data、安装包及验证资料保留；下次编译需要重建缓存。详细范围及 `-CheckOnly` 预览见[开发环境说明](docs/development/windows-environment.md#只清理构建缓存)。
 
@@ -141,7 +141,7 @@ OCR 核对原文后可选择原声区间、手动试听并用于确认收录；�
 - 开发启动仅扫描前端相关内容，排除原生构建、工具源码和运行资料；本机新依赖缓存/WebView 数据目录的首次界面约 1.3 秒，代码编译另计，见[启动性能记录](docs/testing/performance-results.md#6-开发启动扫描瓶颈与修复)。
 - 双击根目录 `本地调试运行.cmd`：使用相同开发环境启动，调试命令结束后不暂停专用控制台；从已有终端启动时返回该终端提示符。
 - `pnpm desktop:build`：手动生成本地调试 exe，输出 `.local/build/SubtitleVocabularyList.exe` 和 `run-local.ps1`；使用本机开发资源，不生成安装包，可在未提交代码上执行。
-- `pnpm desktop:package`：手动发布打包，复用已准备的离线发行资源；输出 `release/<版本>/` 下的安装包、`standalone/SubtitleVocabularyList.exe` 及其 `tools/`、对应源码材料和摘要。要求源码已提交且工作区干净，不自动安装。
+- `pnpm desktop:package`：手动发布打包，复用已准备的离线发行资源；输出 `release/<版本>/` 下的安装包、`standalone/SubtitleVocabularyList.exe` 及其 `tools/`、对应源码材料和摘要。无需先提交，不自动安装。
 
 需要传入目录或首次构建发行工具时，可直接执行脚本：
 

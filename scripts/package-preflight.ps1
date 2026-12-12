@@ -7,9 +7,8 @@
 
     $svlProblems = [Collections.Generic.List[string]]::new()
     $svlCommands = @{}
-    $svlSourceCommit = $null
     Write-Host '正在检查打包前置条件（不清理、不编译、不下载）……'
-    foreach ($svlTool in @('git', 'node', 'pnpm', 'cargo', 'python')) {
+    foreach ($svlTool in @('node', 'pnpm', 'cargo', 'python')) {
         $svlCommands[$svlTool] = Get-Command $svlTool -ErrorAction SilentlyContinue
         if (-not $svlCommands[$svlTool]) {
             $svlProblems.Add("未找到开发命令 $svlTool，请按 docs/development/windows-environment.md 准备开发环境。")
@@ -47,22 +46,7 @@
         $svlProblems.Add('版本／项目配置检查失败：' + $_.Exception.Message)
     }
 
-    if ($svlCommands['git']) {
-        try {
-            $svlChanges = @(& git -c core.quotepath=false -C $Workspace status --porcelain=v1 --untracked-files=all)
-            if ($LASTEXITCODE -ne 0) { throw '无法读取 Git 状态，请确认当前目录是完整的项目仓库。' }
-            if ($svlChanges.Count) {
-                throw ("源码存在未提交的文件（含已暂存、未暂存和未跟踪文件）：`n" +
-                    ($svlChanges -join "`n") +
-                    "`n请先核对并提交需要打包的修改，确保 git status 干净后重试；脚本不会自动提交、还原或删除这些文件。")
-            }
-            $svlSourceCommit = (& git -C $Workspace rev-parse --verify HEAD).Trim()
-            if ($LASTEXITCODE -ne 0) { throw '无法确定打包源码提交。' }
-            Write-Host '通过：源码工作区干净。'
-        } catch {
-            $svlProblems.Add($_.Exception.Message)
-        }
-    }
+    Write-Host '源码使用当前本地文件。已暂存、未暂存和未跟踪的文件都不会阻止打包，无需提交或清理 Git 工作区。'
 
     if ($svlCommands['cargo']) {
         try {
@@ -137,17 +121,30 @@
     }
 
     Write-Host '打包前检查通过。此结果不代替实际编译、资源摘要／许可校验或安装验收。'
-    [pscustomobject]@{ Version = $svlVersion; SourceCommit = $svlSourceCommit; Resources = $svlResources; RequiredResources = $svlRequired }
+    [pscustomobject]@{ Version = $svlVersion; Resources = $svlResources; RequiredResources = $svlRequired }
 }
 
-function Assert-SvlPackageSourceSnapshot {
-    param([string]$Workspace, [string]$SourceCommit, [string]$Version)
-    $svlCurrentCommit = (& git -C $Workspace rev-parse --verify HEAD).Trim()
-    if ($LASTEXITCODE -ne 0) { throw '无法核对打包源码提交。' }
-    $svlChanges = @(& git -C $Workspace status --porcelain=v1 --untracked-files=all)
-    if ($LASTEXITCODE -ne 0) { throw '无法核对打包源码状态。' }
-    $svlCurrentVersion = (Get-Content -LiteralPath (Join-Path $Workspace 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
-    if ($svlCurrentCommit -ne $SourceCommit -or $svlCurrentVersion -ne $Version -or $svlChanges.Count) {
-        throw "打包期间源码发生变化，已停止交付以防安装器与源码版本不一致。起始版本 $Version／提交 $SourceCommit，当前版本 $svlCurrentVersion／提交 $svlCurrentCommit。请在其他开发提交完成后重新运行；已有改动不会被还原或删除。"
+function Remove-SvlPackageStage {
+    param(
+        [Parameter(Mandatory=$true)][string]$Stage,
+        [Parameter(Mandatory=$true)][string]$Workspace
+    )
+    $svlDirectory = Get-Item -LiteralPath $Stage -Force
+    $svlParent = [IO.Path]::GetFullPath((Join-Path $Workspace '.local'))
+    if ($svlDirectory.Parent.FullName -ne $svlParent -or
+        $svlDirectory.Name -notmatch '^package-src-[0-9a-f]{12}$' -or
+        ($svlDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        Write-Warning "保留未识别的临时目录：$Stage"
+        return
     }
+    $svlItems = @(Get-ChildItem -LiteralPath $svlDirectory.FullName -Recurse -Force)
+    if ($svlItems | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) {
+        Write-Warning "临时目录中存在链接，保留目录：$Stage"
+        return
+    }
+    $svlItems | Where-Object { -not $_.PSIsContainer } | Remove-Item -Force
+    $svlItems | Where-Object { $_.PSIsContainer } | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
+        Remove-Item -LiteralPath $_.FullName -Force
+    }
+    Remove-Item -LiteralPath $svlDirectory.FullName -Force
 }

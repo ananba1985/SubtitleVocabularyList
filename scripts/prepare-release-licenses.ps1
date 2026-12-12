@@ -2,10 +2,11 @@ param([string]$ResourcesDirectory='.tools\release-resources')
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $svlWorkspace=(Get-Location).Path
+$svlSourceRoot=Split-Path $PSScriptRoot -Parent
 $svlDestination=[IO.Path]::GetFullPath((Join-Path $svlWorkspace $ResourcesDirectory))
 $svlLicenses=Join-Path $svlDestination 'licenses'
 New-Item -ItemType Directory -Path $svlLicenses -Force | Out-Null
-$svlMetadataText=& cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc
+$svlMetadataText=& cargo metadata --manifest-path (Join-Path $svlSourceRoot 'src-tauri/Cargo.toml') --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc
 if($LASTEXITCODE -ne 0){throw 'Cannot inspect locked Rust dependencies.'}
 $svlMetadata=$svlMetadataText | ConvertFrom-Json
 $svlIds=$svlMetadata.resolve.nodes.id
@@ -81,6 +82,6 @@ while($svlQueue.Count){
         if($svlCandidate.dependencies){foreach($svlDependency in $svlCandidate.dependencies.PSObject.Properties){$svlQueue.Enqueue($svlDependency.Value)}}
 }
 [IO.File]::WriteAllText((Join-Path $svlLicenses 'dependencies.json'),($svlManifest|ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
-Copy-Item -LiteralPath (Join-Path $svlWorkspace 'THIRD_PARTY_NOTICES.md') -Destination (Join-Path $svlDestination 'THIRD_PARTY_NOTICES.md')
+Copy-Item -LiteralPath (Join-Path $svlSourceRoot 'THIRD_PARTY_NOTICES.md') -Destination (Join-Path $svlDestination 'THIRD_PARTY_NOTICES.md')
 if($svlMissing.Count){throw ('Missing dependency license files: '+($svlMissing -join ', '))}
 Write-Output ('Prepared license materials for '+$svlManifest.Count+' locked dependencies.')

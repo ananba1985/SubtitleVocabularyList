@@ -41,12 +41,13 @@ def fetch(path, url, expected):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tools-root", type=Path, default=ROOT / ".tools")
     parser.add_argument("--resources-directory", default=".tools/release-resources")
     parser.add_argument("--check-extractor", action="store_true", help="Read-only extraction prerequisite check; no downloads or extraction.")
     args = parser.parse_args()
     config_path = ROOT / "scripts/mpv-runtime.json"
     config = json.loads(config_path.read_text(encoding="utf-8-sig"))
-    runtime = ROOT / ".tools/runtime/mpv"
+    runtime = args.tools_root / "runtime/mpv"
     archive = runtime.parent / config["archive"]
     library = runtime / config["library"]
     extraction_required = not library.is_file() or digest(library) != config["librarySha256"]
@@ -76,7 +77,7 @@ def main():
     api_version = api.mpv_client_api_version()
     if api_version >> 16 != 2:
         raise RuntimeError(f"Unsupported libmpv client API: {api_version}")
-    cache = ROOT / ".tools/release-cache/mpv"
+    cache = args.tools_root / "release-cache/mpv"
     for source in config["sourceArchives"]:
         fetch(cache / source["file"], source["url"], source["sha256"])
     target = (ROOT / args.resources_directory).resolve() / "mpv"

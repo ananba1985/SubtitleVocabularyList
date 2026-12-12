@@ -3,9 +3,9 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-DEV-001 |
-| 文档版本 | 0.23 |
-| 更新日期 | 2026-10-23 |
-| 状态 | 项目开发中；按版本缓存维护已通过最小本地验证，本轮未编译或打包；历史发行记录保持 |
+| 文档版本 | 0.24 |
+| 更新日期 | 2026-12-11 |
+| 状态 | 0.29.3 打包脚本已调整，完整发行和安装待验证，历史发行记录保持 |
 | 依据 | [架构设计](../design/architecture.md)、M-02、M-08 |
 
 ## 1 用途与安装位置
@@ -134,7 +134,7 @@ pnpm desktop:dev
 
 2026-10-15 已用 Windows PowerShell 5.1 直接运行根目录默认入口，未传 `-SkipToolBuild`：OCR 依赖、Whisper 和 FFmpeg 正常重建，应用 release、NSIS、独立运行目录、源码材料及摘要均生成，脚本退出 0。实际版本、源码提交和产物摘要见[发行验证记录](../testing/offline-release-results.md)。此前只使用 `-SkipToolBuild` 生成 0.8.1 的结果不作为默认工具重建流程通过的证据。
 
-仅在需要打包或发布版本时，提交源码并保持当前分支工作区干净，然后手动执行：
+需要打包时直接在当前工作区手动执行，无需预先提交或清理文件。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File 生成安装包.ps1
@@ -146,9 +146,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File 生成安装包.ps1
 
 | 检查 | 阻塞时的中文说明／处理 |
 | --- | --- |
-| 开发命令及前端依赖 | 检查 Git、Node、pnpm、Cargo、Python，以及项目内 Tauri／TypeScript／Vite 入口；缺失时提示准备开发环境或执行 `pnpm install --frozen-lockfile` |
+| 开发命令及前端依赖 | 检查 Node、pnpm、Cargo、Python，以及项目内 Tauri／TypeScript／Vite 入口；缺失时提示准备开发环境或执行 `pnpm install --frozen-lockfile` |
 | 播放器解压工具 | 先校验 `.tools/runtime/mpv/libmpv-2.dll` 的固定摘要；缓存有效时不要求 7-Zip，需解压时自动识别 PATH、7-Zip 安装注册表、Program Files 或 Scoop 位置 |
-| 版本与源码状态 | 执行统一版本检查；列出已暂存、未暂存和未跟踪文件，要求先核对并提交需要打包的源码；不自动提交或还原 |
+| 版本与源码状态 | 执行统一版本检查，统计本地源码。已暂存、未暂存和未跟踪文件均不阻断打包。Git 不可用时按项目目录和源码类型选择文件 |
 | Cargo 目录与运行进程 | 使用 `cargo metadata --no-deps --locked --offline` 只读取得实际目录，检查与固定打包路径一致；复用现有进程检查，列出该目录内运行程序的 PID／路径及退出方法，不终止进程 |
 | C++ 工具链 | 检查 Visual Studio 的 C++ 安装；默认重建模式再检查其 CMake／环境入口及 Git for Windows Bash 的文件是否存在 |
 | 资源目录与打包模式 | 检查资源路径与安装配置一致；`-SkipToolBuild` 检查六个关键工具／模型文件存在，缺失时提示先用默认入口准备；默认模式允许尚未生成的资源，由正式流程准备 |
@@ -157,7 +157,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File 生成安装包.ps1
 
 7-Zip 是首次准备或修复固定 mpv `.7z` 归档时的开发工具，不是最终用户运行依赖。原播放器打包接入时把 `7z` 无条件列为 PATH 命令，导致已准备好播放器的机器也被预检阻断。0.26.3 改用 `scripts/archive_tools.py` 统一识别已有安装，正式播放器准备传入工具的绝对路径，开发资源准备也复用相同定位；不修改系统 PATH、不自动安装新工具。只有 DLL 缺失或摘要不匹配、确实需要解压且没有可用 7-Zip 时，才提示安装。有效 DLL 缓存直接复用，仍检查 PE 架构、client API 和上游许可／源码摘要。验证范围见[发行记录第 9 节](../testing/offline-release-results.md#9-0263-播放器解压工具检测)。
 
-0.26.5 起，预检同时返回起始版本和源码提交。离线工具准备后、应用构建后以及源码导出后，入口重新核对 HEAD、工作区干净状态和版本；任一变化都停止交付并明确报告起始／当前提交及版本。源码导出显式传入起始 `SourceRef`，不在长时间编译后悄悄改用最新 HEAD。该规则用于防止并行开发造成安装器、源码包和文件名混用，不阻止其他任务修改文件，也不自动还原或提交其改动；若开发仍在继续，应在提交稳定后重试。实际构建记录见[发行记录第 10 节](../testing/offline-release-results.md#10-0265-构建期间源码身份核对)。
+0.29.3 起，手动打包使用当前磁盘上的应用源码。对于基准提交中仍存在的文件，读取本地内容。新增文件只纳入项目根目录的指定构建文件，以及 `src`、`src-tauri`、`scripts`、`protocol` 中识别的源码和资源类型。未跟踪的根目录报告、个人数据库和本地配置不作为新增源码。脚本不提交、暂存、还原或删除开发者的修改。
+
+正式入口在准备工具前将选定文件归档，解压至本次专用的 `.local/package-src-*` 目录。应用与源码材料复用这一份快照，工具缓存和已安装依赖仍由本机提供。生成的 `source-manifest.json` 中 `commit` 仅表示 Git 基准，`sourceKind` 为 `working-tree`，`sourceSha256` 对应实际的应用源码 ZIP。后续 Git 提交或工作区变化不会触发拒绝交付。结束后清理本次临时目录。早期提交核对流程见[历史记录](../testing/offline-release-results.md#10-0265-构建期间源码身份核对)。
 
 ```powershell
 # 检查默认重建工具的模式
@@ -168,11 +170,11 @@ pnpm desktop:package -CheckOnly
 
 本轮三个相关脚本的 Windows PowerShell 5.1 语法检查、统一版本检查通过。提交修改后，在干净源码上实际执行默认 `生成安装包.ps1 -CheckOnly` 和 `pnpm desktop:package -CheckOnly`，两者均完成真实预检并退出 0；Cargo.lock 摘要及 Git 工作区保持。实际命令、日志和验证边界见[发行验证记录](../testing/offline-release-results.md#8-0833-打包前置检查)。本轮没有重新构建或安装发行包。
 
-每次调用在 `.local/package-logs/package-<时间>-<PID>.log` 保存入口执行记录。原生 stdout 通过 Out-Host 展示并进入 transcript；异常同时记录消息、脚本位置和调用栈。离线工具另有 `diagnostics` 详细日志；Windows PowerShell transcript 不保证收录嵌套原生命令的全部 stderr 编译进度。入口与本地调试／构建共用子进程 PATH 准备，最后恢复原 PATH，不更改系统配置；JSON 配置显式使用 UTF-8，脚本含 BOM 供 Windows PowerShell 5.1 读取中文。该入口不跳过干净源码、运行中产物、许可、资源摘要等原有检查。
+每次调用在 `.local/package-logs/package-<时间>-<PID>.log` 保存入口执行记录。原生 stdout 通过 Out-Host 展示并进入 transcript；异常同时记录消息、脚本位置和调用栈。离线工具另有 `diagnostics` 详细日志；Windows PowerShell transcript 不保证收录嵌套原生命令的全部 stderr 编译进度。入口与本地调试／构建共用子进程 PATH 准备，最后恢复原 PATH，不更改系统配置；JSON 配置显式使用 UTF-8，脚本含 BOM 供 Windows PowerShell 5.1 读取中文。运行中产物、许可和资源摘要检查保留。
 
-用户本次右键运行所得日志在干净源码检查处停止，原因是修复文件当时尚未提交；这不是打包失败原因的通用结论。提交修复后，2026-10-20 实际执行 `生成安装包.ps1 -NoPause`，未传 `-CheckOnly` 或 `-SkipToolBuild`，默认工具重建、应用编译、NSIS、独立目录、源码材料及摘要完整完成，退出 0。产物为 0.8.32，构建源码为 `f553cd79b94c28be0f1afc1abc4f3a428a24d1ec`；实际大小、摘要和日志见[发行记录](../testing/offline-release-results.md#7-0832-打包窗口保留与实际生成)。本轮未安装或启动应用，不将初始 CheckOnly 写成真实打包通过。
+历史记录中，0.8.32 右键运行所得日志在干净源码检查处停止，原因是修复文件当时尚未提交；这不是打包失败原因的通用结论。提交修复后，2026-10-20 实际执行 `生成安装包.ps1 -NoPause`，未传 `-CheckOnly` 或 `-SkipToolBuild`，默认工具重建、应用编译、NSIS、独立目录、源码材料及摘要完整完成，退出 0。产物为 0.8.32，构建源码为 `f553cd79b94c28be0f1afc1abc4f3a428a24d1ec`；实际大小、摘要和日志见[发行记录](../testing/offline-release-results.md#7-0832-打包窗口保留与实际生成)。本轮未安装或启动应用，不将初始 CheckOnly 写成真实打包通过。
 
-已有本次源码构建、校验过的资源时，可指定 `-SkipToolBuild`。入口仍收集许可、构建 NSIS、检查资源摘要并导出源码材料。交付目录按 tauri.conf.json 的版本生成 `release/<版本>`，包含安装器、`standalone/SubtitleVocabularyList.exe` 及其完整 `tools`、源码材料 ZIP 与 SHA256SUMS；此目录不提交 Git。源码未提交、依赖条款缺失或原始 Cargo 归档摘要不符时停止。独立 exe 使用随目录的发行资源，复制或移动时须保留整个 standalone 目录；用户词库仍留在应用数据目录。脚本不启动或安装程序。`pnpm desktop:package` 是复用已准备工具的手动快捷入口，资源未准备时执行上面的完整脚本。最终用户说明见[安装使用](../release/installation.md)，实际结果见[安装验证](../testing/offline-release-results.md)。
+已有本次源码构建、校验过的资源时，可指定 `-SkipToolBuild`。入口仍收集许可、构建 NSIS、检查资源摘要并导出源码材料。交付目录按 tauri.conf.json 的版本生成 `release/<版本>`，包含安装器、`standalone/SubtitleVocabularyList.exe` 及其完整 `tools`、源码材料 ZIP 与 SHA256SUMS；此目录不提交 Git。依赖条款缺失或原始 Cargo 归档摘要不符时停止。独立 exe 使用随目录的发行资源，复制或移动时须保留整个 standalone 目录；用户词库仍留在应用数据目录。脚本不启动或安装程序。`pnpm desktop:package` 是复用已准备工具的手动快捷入口，资源未准备时执行上面的完整脚本。最终用户说明见[安装使用](../release/installation.md)，实际结果见[安装验证](../testing/offline-release-results.md)。
 
 `temporary-offline-test.ps1` 为整体验收准备临时防火墙规则，需要管理员权限及用户确认 UAC。调用者提供隔离安装目录和 `.tools` 内的新信号目录；只阻断这个程序和四个工具的非回环出站流量，保留本机模型访问。正常执行在收到 `offline-done` 或最长 15 分钟租期结束后删除本次规则；若异常终止管理员进程，应根据信号中记录的规则名核对清理。脚本准备和语法检查不代表实际离线验收通过。
 
@@ -202,3 +204,4 @@ pnpm desktop:package -CheckOnly
 | 0.21 | 2026-10-23 | 按播放器缓存是否需要解压检查 7-Zip，共用已有安装定位，不再无条件依赖 PATH 中的 7z |
 | 0.22 | 2026-10-23 | 构建全过程核对起始版本和提交，源码导出显式固定 SourceRef，阻止并行修改造成交付身份混用 |
 | 0.23 | 2026-10-23 | 记录人工旧工作区联接的创建原因与清理，明确工具直接使用真实路径，不以目录别名绕过旧路径错误 |
+| 0.24 | 2026-12-11 | M-08 手动打包使用本地源码快照，取消 Git 工作区状态限制 |

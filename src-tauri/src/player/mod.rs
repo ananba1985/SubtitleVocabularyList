@@ -1,3 +1,4 @@
+mod cursor;
 mod episode_import;
 pub(crate) mod files;
 mod menu;
@@ -174,6 +175,9 @@ unsafe extern "system" fn host_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     unsafe {
+        if let Some(result) = cursor::handle(hwnd, message, wparam, lparam) {
+            return result;
+        }
         if message == WM_DROPFILES {
             let drop = HDROP(wparam.0 as *mut _);
             let mut paths = vec![];
@@ -723,6 +727,7 @@ struct Actor {
     translation_retry_at: Instant,
     shutdown_reply: Option<Sender<()>>,
     fullscreen: bool,
+    cursor_autohide: bool,
     last_notice: String,
     ocr_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     audio_active: bool,
@@ -830,6 +835,7 @@ impl Actor {
             translation_retry_at: Instant::now(),
             shutdown_reply: None,
             fullscreen: false,
+            cursor_autohide: false,
             last_notice: String::new(),
             ocr_cancel: None,
             audio_active: false,
@@ -2708,6 +2714,13 @@ impl Actor {
         let interacting = self.menu_open
             || self.subtitle_dialog_open
             || self.engine.flag("user-data/mpv/console/open");
+        let autohide = self.fullscreen && visible && self.state.playing && !interacting && !self.stopped;
+        if self.cursor_autohide != autohide {
+            let host = HWND(self.window as *mut _);
+            if cursor::set_enabled(host, autohide).is_ok() {
+                self.cursor_autohide = autohide;
+            }
+        }
         if !visible || interacting {
             self.pending_click = None;
             self.clock.cancel();

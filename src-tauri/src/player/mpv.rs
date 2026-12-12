@@ -147,6 +147,19 @@ impl Engine {
             let prepare = (|| {
                 std::fs::create_dir_all(cache)?;
                 let parent = (window.0 as usize).to_string();
+                let osc = format!(
+                    concat!(
+                        "osc-showwindowed=no,osc-showfullscreen=yes,osc-boxvideo=no,",
+                        "osc-hidetimeout={},osc-deadzonesize=0.15,osc-seekbarstyle=knob,",
+                        "osc-windowcontrols=no,osc-idlescreen=no,",
+                        "osc-volume_mbtn_left_command=script-message svl-volume,",
+                        "osc-custom_button_1_content=⚙,",
+                        "osc-custom_button_1_mbtn_left_command=script-message svl-settings,",
+                        "osc-custom_button_2_content=■,",
+                        "osc-custom_button_2_mbtn_left_command=script-message svl-stop"
+                    ),
+                    super::cursor::IDLE_MS
+                );
                 for (key, value) in [
                     ("vo", "gpu-next,gpu"),
                     ("gpu-api", "d3d11"),
@@ -154,19 +167,8 @@ impl Engine {
                     ("config", "no"),
                     ("load-scripts", "no"),
                     ("osc", "yes"),
-                    (
-                        "script-opts",
-                        concat!(
-                            "osc-showwindowed=no,osc-showfullscreen=yes,osc-boxvideo=no,",
-                            "osc-hidetimeout=1800,osc-deadzonesize=0.15,osc-seekbarstyle=knob,",
-                            "osc-windowcontrols=no,osc-idlescreen=no,",
-                            "osc-volume_mbtn_left_command=script-message svl-volume,",
-                            "osc-custom_button_1_content=⚙,",
-                            "osc-custom_button_1_mbtn_left_command=script-message svl-settings,",
-                            "osc-custom_button_2_content=■,",
-                            "osc-custom_button_2_mbtn_left_command=script-message svl-stop"
-                        ),
-                    ),
+                    ("script-opts", osc.as_str()),
+                    ("cursor-autohide", "no"),
                     ("osd-align-x", "right"),
                     ("osd-align-y", "top"),
                     ("input-default-bindings", "yes"),

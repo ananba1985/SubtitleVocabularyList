@@ -11,7 +11,7 @@ use crate::{
     tasks::TaskManager,
 };
 use commands::system::TrayAction;
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::ShortcutState;
 
@@ -159,7 +159,7 @@ pub fn run() {
             );
             tasks.recover_interrupted()?;
             #[cfg(debug_assertions)]
-            let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            let runtime = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .parent()
                 .ok_or("Missing project directory")?
                 .join(".tools/runtime");

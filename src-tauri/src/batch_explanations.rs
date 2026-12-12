@@ -215,14 +215,6 @@ impl Application {
         Ok(results)
     }
 
-    pub(crate) fn translate_many(
-        &self,
-        sentences: &[String],
-        context: &TaskContext,
-    ) -> Result<HashMap<String, Result<bool, AppError>>, AppError> {
-        self.translate_many_with_feedback(sentences, None, context)
-    }
-
     pub(crate) fn translate_many_with_feedback(
         &self,
         sentences: &[String],

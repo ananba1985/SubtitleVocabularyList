@@ -38,6 +38,7 @@ pub(crate) fn project<T: DeserializeOwned + Serialize>(
     Ok(reply)
 }
 
+#[cfg(test)]
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 pub struct Page<T> {

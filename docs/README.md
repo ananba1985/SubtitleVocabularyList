@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-GOV-001 |
-| 文档版本 | 0.112 |
+| 文档版本 | 0.113 |
 | 更新日期 | 2026-12-12 |
 | 状态 | 初版待评审 |
 | 适用范围 | 项目需求、设计、开发、验证与交付文档 |
@@ -37,10 +37,10 @@
 | 双语字幕导入设计 | [design/subtitle-import.md](design/subtitle-import.md) | FR-30／31，本地中英轨优先、在线补缺、时间对齐、既有中文优先及历史保持 | 本轮已按用户接受结束；原通过证据及未实测边界保留，后续问题按缺陷修复，不阻塞开发 |
 | 本地双语字幕验证 | [testing/subtitle-import-results.md](testing/subtitle-import-results.md) | TC-65／67，真实 FFmpeg 导入、Computer Use 选择、暂停中文及旧词条保持 | 记录正常结果、ASS 标记及边缘重叠修正；原生视频捕获限制与未测项如实保留 |
 | 在线字幕增量验证 | [testing/online-subtitle-results.md](testing/online-subtitle-results.md) | SubDL 官方契约、下载后 ZIP 解析、版本核对、偏移和旧资料保持 | 本轮已按用户接受结束；原通过证据及未实测边界保留，后续问题按缺陷修复，不阻塞开发 |
-| 高频词汇与短语水平测试需求 | [PRD 第 3.6 节与 FR-20 至 FR-24](requirements/PRD.md) | 可配置范围、合格题库、分层抽样、独立作答及报告、错词确认收录和复测 | 已确认需求，分阶段实施；不据词频直接换算语言等级，技术设计和发布阶段另行制定 |
-| 高频水平测试设计 | [design/vocabulary-assessment.md](design/vocabulary-assessment.md) | 完整排名索引、题库核对、抽样/判分、数据事务、CMD-46 至 CMD-60、完整历史同步 | M-15 至 M-19 已接入；真实完整历史往返通过，本轮人工验收按用户确认结束，证据边界保留；参数不冒充已校准标准 |
-| 高频水平测试开发计划 | [planning/vocabulary-assessment-plan.md](planning/vocabulary-assessment-plan.md) | M-15 至 M-19 的交付、依赖、完成门槛和 TC-53 至 TC-58 | 已授权实施；M-15 至 M-19 代码接入及 TC-58 正常往返通过，用户确认结束本轮验收，未复核项如实保留，不自动授权扩展测试或打包 |
-| 高频水平测试增量验证 | [testing/vocabulary-assessment-results.md](testing/vocabulary-assessment-results.md) | M-15 至 M-19、TC-53 至 TC-58、真实 Qwen、站点版本 27／30 和报告业务内容复用 | 核心、真实桌面和真实站点分别记录；0.8.20 真人六题正常往返、报告复用及回执缓存通过，原人工验收边界保留 |
+| 英语水平测试需求 | [PRD 第 3.6 节与 FR-20 至 FR-24](requirements/PRD.md) | 独立内置题库，综合和分档自测 | 0.32.0 起生效，待评审 |
+| 英语水平测试设计 | [design/vocabulary-assessment.md](design/vocabulary-assessment.md) | 分档、选题、当次计分与建议 | 0.32.0 共享前端，旧方案归档 |
+| 高频测试历史计划 | [planning/vocabulary-assessment-plan.md](planning/vocabulary-assessment-plan.md) | 旧版 M-15 至 M-19 | 仅供追溯 |
+| 英语水平测试验证 | [testing/vocabulary-assessment-results.md](testing/vocabulary-assessment-results.md) | 第 23 节为新版验证 | 此前记录仅适用于历史版本 |
 | 需求审查 | [requirements/review.md](requirements/review.md) | 审查对象、方法、结论、开放事项与后续成果 | 文档层核对不代表功能验收或新增范围已确认 |
 | 架构设计 | [design/architecture.md](design/architecture.md) | 需求依据、系统边界、技术决策、模块与依赖、数据流、集成约束、风险与追溯 | 解释如何组织系统；引用需求，不重新定义产品范围 |
 | 架构优化收尾清单 | [planning/architecture-optimization-plan.md](planning/architecture-optimization-plan.md) | 原始七项及后续优先级、当前证据、模块／类型、对象回收和容量评估 | 本轮清单完成；条件性分页、长期性能和原验收边界分别保留 |
@@ -292,3 +292,4 @@
 | 0.110 | 2026-12-01 | 索引 0.27.2 界面与操作走查及修正方案 |
 | 0.111 | 2026-12-01 | 索引 0.27.3 工作台修正、正常验证和实机范围 |
 | 0.112 | 2026-12-12 | 更新 Android 0.29.13 操作说明和真机安装记录索引 |
+| 0.113 | 2026-12-12 | 更新独立英语水平测试需求、设计与验证索引 |

@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { call, message, terminal } from "../api";
 import type { SourceSummary, TaskHistoryPage, TaskSnapshot } from "../types";
 import type { PreparationProgress } from "../generated/ipc";
-import { UiIcon } from "./UiIcon";
 
 const PAGE_SIZE = 10;
 const kinds: Record<string, string> = {
@@ -18,7 +17,6 @@ const kinds: Record<string, string> = {
   watch_collect: "暂停对白收录",
   explanation: "本地解释",
   explanation_batch: "剧集中文资料准备",
-  assessment_bank: "水平测试题库准备",
   speech: "系统英语语音",
   selection: "划词采集",
   screen_capture: "截图选区准备",
@@ -43,11 +41,6 @@ const states: Record<string, string> = {
 };
 
 type Result = {
-  processedTargets?: number;
-  generatedItems?: number;
-  unfinishedTargets?: number;
-  reusedTargets?: number;
-  remainingTargets?: number;
   text?: string;
   query?: string;
   meaning?: string;
@@ -92,7 +85,6 @@ export function TasksView({
   cancel,
   openEpisode,
   actions,
-  returnToPreparation,
 }: {
   tasks: TaskSnapshot[];
   refreshKey: number;
@@ -100,7 +92,6 @@ export function TasksView({
   cancel: (id: string) => void;
   openEpisode: (sourceId: string) => void;
   actions?: TaskActions;
-  returnToPreparation?: () => void;
 }) {
   const active = tasks.filter((task) => !terminal(task));
   const latest = tasks
@@ -162,13 +153,6 @@ export function TasksView({
   }, [historyOpen, page, latest?.id, latest?.updatedAt, retry]);
   return (
     <div className="task-list">
-      {returnToPreparation && (
-        <div className="actions">
-          <button className="with-icon" onClick={returnToPreparation}>
-            <UiIcon name="back" /> 返回题库准备
-          </button>
-        </div>
-      )}
       {sourceError && <p className="error">候选数量读取失败：{sourceError}</p>}
       {!tasks.length && (
         <p className="muted">
@@ -336,11 +320,6 @@ function TaskCard({
         <span className={`badge ${task.state}`}>
           {retryWaiting
             ? "等待自动重试"
-            : task.kind === "assessment_bank" &&
-                task.state === "succeeded" &&
-                ((value.unfinishedTargets ?? 0) > 0 ||
-                  (value.remainingTargets ?? 0) > 0)
-              ? "部分待准备"
               : task.kind === "explanation_batch" &&
                   task.state === "succeeded" &&
                   preparation &&
@@ -420,20 +399,6 @@ function TaskCard({
           actions={actions}
         />
       )}
-      {task.kind === "assessment_bank" &&
-        value.processedTargets !== undefined && (
-          <div className="task-result">
-            <p>
-              已处理 {value.processedTargets} 个目标 · 新增待核对题{" "}
-              {value.generatedItems ?? 0} 道 · 复用 {value.reusedTargets ?? 0}{" "}
-              个目标
-            </p>
-            <p className="muted">
-              未完成 {value.unfinishedTargets ?? 0} 个目标 · 本次上限外剩余{" "}
-              {value.remainingTargets ?? 0} 个目标。候选题核对并发布后才可测试。
-            </p>
-          </div>
-        )}
       {task.state === "succeeded" && task.kind === "preview" && value.asset && (
         <p className="task-result">
           原声已准备 · {(value.asset.durationMs / 1000).toFixed(1)} 秒
@@ -479,13 +444,11 @@ function TaskCard({
       {actions &&
         ended &&
         ["failed", "cancelled"].includes(task.state) &&
-        ["sync", "import", "assessment_bank"].includes(task.kind) && (
+        ["sync", "import"].includes(task.kind) && (
           <button onClick={() => actions.recover(task.kind)}>
             {task.kind === "sync"
               ? "前往同步重试"
-              : task.kind === "import"
-                ? "重新选择视频"
-                : "返回题库准备"}
+              : "重新选择视频"}
           </button>
         )}
       {task.kind === "explanation_batch" && task.state === "failed" && (

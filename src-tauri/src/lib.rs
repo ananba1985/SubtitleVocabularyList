@@ -1,8 +1,14 @@
 pub mod application;
+// Only the legacy storage and protocol fixtures use the old assessment subsystem.
+#[cfg(test)]
 pub mod assessment;
+#[cfg(test)]
 pub mod assessment_bank;
+#[cfg(test)]
 pub mod assessment_reports;
+#[cfg(test)]
 pub mod assessment_sync;
+#[cfg(test)]
 mod assessment_sampling;
 #[cfg(test)]
 mod assessment_tests;

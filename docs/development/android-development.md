@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-DEV-ANDROID-001 |
-| 文档版本 | 0.8 |
+| 文档版本 | 0.9 |
 | 更新日期 | 2026-12-12 |
 | 状态 | 本机 APK 导出入口已接入，待评审。P0 与 0.26.0 P1 已接入，必要 Windows／Android 构建与真机正常流程通过；外部服务和发布边界另记 |
 | 依据 | [Android PRD](../requirements/android-PRD.md)、[架构与开发设计](../design/android-architecture.md)、[开发计划](../planning/android-development-plan.md) |
@@ -99,7 +99,7 @@ Android 采用独立开发配置处理 Vite host／devUrl。当前 `pnpm dev` �
 
 ## 5 日常改动与最低验证
 
-Windows 和 Android 从同一仓库构建。收录、合并、复习、水平测试和同步等 Rust 逻辑共用，手机入口 `src/mobile/MobileApp.tsx` 也直接引用单词本、听读、复习、剧集和水平测试组件。共用代码随下次构建进入 APK，已安装的客户端需升级才能运行新代码。变更涉及播放器、文件选择、系统语音或触控时，按功能核对手机入口和原生适配。学习资料同步独立于程序升级。
+Windows 和 Android 从同一仓库构建。收录、合并、复习和同步等 Rust 逻辑共用，独立英语水平测试的内置题与判分逻辑在共享前端，手机入口 `src/mobile/MobileApp.tsx` 也直接引用单词本、听读、复习、剧集和水平测试组件。共用代码随下次构建进入 APK，已安装的客户端需升级才能运行新代码。变更涉及播放器、文件选择、系统语音或触控时，按功能核对手机入口和原生适配。学习资料同步独立于程序升级。
 
 | 改动类型 | 应修改的唯一来源 | 最少验证方向 |
 | --- | --- | --- |
@@ -144,7 +144,7 @@ Windows 和 Android 从同一仓库构建。收录、合并、复习、水平测
 
 ## 9 P1 维护入口（0.26.0）
 
-学习功能复用桌面 PracticeView、EpisodesView、AssessmentView 与所有原 hook／Store；新增行为优先在共享模块改动。语音统一调用 speech 分派，字幕命令集中 `host/commands/subtitle_commands.rs`，不要改回整块 Windows cfg 或复制手机题库／判分逻辑。React 的 `audio_open` 原生分支只适配媒体，原练习状态、输入比对和完成逻辑保持唯一。
+学习功能复用桌面 PracticeView、EpisodesView、AssessmentView 等组件，水平测试仅使用页面内状态；新增行为优先在共享模块改动。语音统一调用 speech 分派，字幕命令集中 `host/commands/subtitle_commands.rs`，不要改回整块 Windows cfg 或复制手机题库／判分逻辑。React 的 `audio_open` 原生分支只适配媒体，原练习状态、输入比对和完成逻辑保持唯一。
 
 `practice_audio_save` 两端统一使用 `{bytes:Array.from(bytes)}`，不再使用手机不支持的二进制 Raw IPC。新增／修改命令后仍从 Rust 生成 `src/generated/ipc.ts`。系统文件读取、目录授权及容器章节分别维护在 MediaDocuments／MobilePlatformPlugin／MediaChapters；目录和单文件复用 `index_video`。改动平台样本范围须同时更新 Android 架构及实际结果，不能把未实测解析器写成兼容矩阵通过。
 
@@ -163,3 +163,4 @@ Windows 和 Android 从同一仓库构建。收录、合并、复习、水平测
 
 | 0.7 | 2026-10-23 | 补 P1 共享页面／命令及原生适配维护入口、统一音频 IPC 与具名证据边界 |
 | 0.8 | 2026-12-12 | 增加单文件 APK 生成入口、签名与更新条件，说明共享代码的维护边界 |
+| 0.9 | 2026-12-12 | 说明独立英语水平测试的共享前端边界 |

@@ -1,16 +1,26 @@
-# 高频词汇与短语水平测试设计
+# 独立英语水平测试设计
 
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-DES-ASSESSMENT-001 |
-| 文档版本 | 0.13 |
+| 文档版本 | 0.14 |
 | 更新日期 | 2026-12-12 |
-| 状态 | 0.31.1 按题型选词已实现，待用户评审。0.31.0 自动出题已实现，待用户评审。0.30.0 快速摸底已完成本地正常流程验证，待用户评审。M-15 至 M-19 已接入，TC-58 真实完整往返及本轮听感通过；用户确认本轮验收结束，详细边界见增量记录 |
-| 需求依据 | [PRD](../requirements/PRD.md) 的 FR-20 至 FR-24、BR-09 至 BR-11、FR-12、NFR-01 至 NFR-06 |
+| 状态 | 0.32.0 已实现，待用户评审。原高频测试设计仅供追溯 |
+| 需求依据 | [PRD](../requirements/PRD.md) 的 FR-20 至 FR-24、BR-09 至 BR-11 和 [Android PRD](../requirements/android-PRD.md) 的 AND-FR-19 |
 | 历史实现基线 | 应用 0.8.18 开发中；业务 schema 10，Google 底库 schema 2／ECDICT schema 1；词条 svl-sync-1／测试历史 assessment-1 |
-| 关联 | [架构](architecture.md)、[数据模型](data-model.md)、[接口](interfaces.md)、[同步](synchronization.md)、[开发计划](../planning/vocabulary-assessment-plan.md)、TC-53 至 TC-58 |
+| 关联 | [架构](architecture.md) ARC-10、[验证记录](../testing/vocabulary-assessment-results.md) 第 23 节 |
 
-本文件区分设计目标与实际实施：M-15 已由 assessment_bank.rs、009_assessments.sql 与词频构建器落地，CMD-46 至 CMD-49 已注册；assessment.rs／assessment_sampling.rs 已实现会话、抽样、作答、媒体事件及追加修正；桌面界面已接入三题型和题库管理；报告与可信确认收录已接入，assessment-1 已接入实际站点版本 27。验证见[增量记录](../testing/vocabulary-assessment-results.md)，不以基础完成代替完整功能。
+## 当前设计（0.32.0 起）
+
+- **范围与题型（FR-20、FR-21）**　参考[英国文化教育协会在线水平测试](https://learnenglish.britishcouncil.org/english-levels/online-english-level-test)的选择题形式和[欧洲委员会 CEFR 等级](https://www.coe.int/en/web/common-european-framework-reference-languages/level-descriptions)划分练习难度。应用自编题目，难度标注仅供选题。未做 CEFR 标定，不评价听说写。
+- **抽题（FR-21）**　桌面和 Android 共用 `src/assessment/bank.ts`，含 A1 至 C2 六级，每级语法、词汇与表达、阅读理解各 8 题，共 144 题。`test.ts` 按级由易到难，每级每类无放回抽 1 题（综合）或 2 题（选档），级内题序和三个答案随机排列。
+- **作答（FR-22）**　`AssessmentView` 在当前页面保留试卷、题号和选择，允许返回改选。“不确定”计零分。交卷前不提示正误，交卷后列出答错或不确定的题和中文解析。
+- **结果（FR-23）**　按最终选项与正确答案相等计一分，分别统计全卷、各技能与各档的正确题数。综合测评从基础向上，建议先练首个答对不足 5 题的档次，各档均达标时建议高级。单档 12 题答对至少 10 题建议上调一档，少于 6 题建议下调一档，其他保持原档，最高高级、最低基础。这是练习建议，不对应认证分数。
+- **生命周期（FR-24）**　仅用页面组件状态，退出或离开页面即丢弃。无模型、网络、词典、个人词库、字幕、收录、数据库读写或历史同步依赖。移除旧客户端命令和任务入口。保留既有数据库结构，不迁入旧成绩，不清库。
+
+## 旧版设计归档（截至 0.31.1）
+
+以下第 1 至 10 节仅说明旧客户端与历史协议，已被上述设计替代。
 
 ## 1 设计决策与模块边界
 
@@ -268,3 +278,4 @@ CMD-59 使用 operationId 保存可信批次草稿和候选收录操作 UUID；�
 | 0.11 | 2026-12-12 | 补充 0.30.0 内置题的来源、优先级、作答步骤及跨页回顾规则 |
 | 0.12 | 2026-12-12 | 记录 0.31.0 本地题目构造、系统听音缓存与分层抽样 |
 | 0.13 | 2026-12-12 | 按题型判断自动出题可用性，补充单词独立听音与双语用例 |
+| 0.14 | 2026-12-12 | 记录内置分档测评、练习建议及当次作答生命周期，归档旧方案 |

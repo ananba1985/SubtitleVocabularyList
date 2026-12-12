@@ -5,6 +5,7 @@ use std::{collections::HashMap, path::Path, sync::Mutex};
 
 #[derive(Default)]
 pub(crate) struct BaseDictionary {
+    #[cfg(test)]
     pub(crate) assessment: std::sync::OnceLock<Result<crate::assessment_bank::automatic::Dictionary,AppError>>,
     entries: HashMap<String, String>,
     aliases: HashMap<String, String>,

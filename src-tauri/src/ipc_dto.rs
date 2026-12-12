@@ -1,10 +1,13 @@
 //! Explicit views of legacy JSON projections at the desktop IPC boundary.
 //! The core's stored receipts and sync packets retain their existing representation.
+#[cfg(test)]
 use crate::{
     assessment::AssessmentCorrection,
     assessment_bank::AssessmentConfig,
     assessment_reports::{Counts, ReportGroup},
     assessment_sampling::AssessmentCoverage,
+};
+use crate::{
     error::AppError,
     vocabulary::Entry,
 };
@@ -42,6 +45,7 @@ pub struct Page<T> {
     pub total: usize,
 }
 
+#[cfg(test)]
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -55,6 +59,7 @@ pub struct AssessmentSessionSummary {
     pub updated_at: i64,
 }
 
+#[cfg(test)]
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -65,6 +70,7 @@ pub struct AssessmentAudioReply {
     pub error: Option<String>,
 }
 
+#[cfg(test)]
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +82,7 @@ pub struct AssessmentCorrectionReply {
     pub correction: AssessmentCorrection,
 }
 
+#[cfg(test)]
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -102,6 +109,7 @@ pub struct AssessmentReportSummary {
     pub bank_versions: Vec<String>,
 }
 
+#[cfg(test)]
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(untagged)]
@@ -113,6 +121,7 @@ pub enum AssessmentReportReply {
     Pending(AssessmentPendingReport),
 }
 
+#[cfg(test)]
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -123,6 +132,7 @@ pub struct AssessmentPendingReport {
     pub planned: usize,
 }
 
+#[cfg(test)]
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -139,6 +149,7 @@ pub struct AssessmentHistoryItem {
     pub preserved_copy: bool,
 }
 
+#[cfg(test)]
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -151,30 +162,7 @@ pub struct AssessmentComparison {
     pub independent_rate_delta: Option<f64>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
-#[serde(untagged)]
-pub enum BankReviewReply {
-    Published {
-        #[serde(rename = "bankId")]
-        bank_id: String,
-        state: String,
-        revision: i64,
-        #[serde(rename = "publishedItems")]
-        published_items: usize,
-    },
-    Item {
-        #[serde(rename = "bankId")]
-        bank_id: String,
-        #[serde(rename = "itemId")]
-        item_id: String,
-        state: String,
-        revision: i64,
-        #[serde(rename = "itemRevision")]
-        item_revision: i64,
-    },
-}
-
+#[cfg(test)]
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -187,6 +175,7 @@ pub struct AssessmentConflictSide {
     pub reports: usize,
 }
 
+#[cfg(test)]
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -199,6 +188,7 @@ pub struct AssessmentSyncConflict {
     pub remote: AssessmentConflictSide,
 }
 
+#[cfg(test)]
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]

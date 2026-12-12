@@ -3,8 +3,8 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-IF-001 |
-| 文档版本 | 0.74 |
-| 更新日期 | 2026-12-11 |
+| 文档版本 | 0.75 |
+| 更新日期 | 2026-12-12 |
 | 状态 | 主要命令已实现；同步边界与整体验证继续 |
 | 需求依据 | [PRD](../requirements/PRD.md) 的 FR-01 至 FR-24；FR-25 至 FR-29 核心接入、其余实施中；NFR-02 至 NFR-05 |
 | 架构依据 | [架构设计](architecture.md) 的 ARC-01 至 ARC-10；ARC-11 为增量实施模块 |
@@ -22,7 +22,7 @@ Rust 命令统一注册在 `desktop/commands/mod.rs` 的 catalog，命令函数�
 
 生成规则沿用 IPC JSON：i64／u64 等数字继续映射 JavaScript number，PathBuf 为 string，Option 字段为 T|null；顶层 Option 参数同时允许省略。Rust String 如有业务限定仍由核心既有校验判定，不由另一份前端 DTO 枚举假定其取值。Serde flatten 用于听读进度、已准备解释、任务事件及同步 entry 扩展字段；二进制请求保持 Uint8Array，Result 的成功分支生成返回类型，拒绝仍为 AppError。TaskSnapshot 现在包含此前前端遗漏的 requestHash；Entry 的 createdAt／updatedAt、MediaTools 的 pgsTessdata、PluginManifest 的完整配置字段也随 Rust 定义导出。
 
-水平测试会话分页、报告／明细／历史／比较、作答修正、音频回执、题库核对、同步冲突／保留两份，以及截图会话改为明确的 Rust 返回 DTO。旧核心 JSON 结果在 IPC 边界核对嵌套结构并确认重新序列化不丢字段，不匹配时返回 internal_error；音频回执 error 的正常值可为 null。同步冲突中 entry 的必要展示字段类型明确，其他 entry 字段通过 flatten 保留。
+旧版水平测试会话分页、报告／明细／历史／比较、作答修正、音频回执、题库核对、同步冲突／保留两份，以及截图会话改为明确的 Rust 返回 DTO。旧核心 JSON 结果在 IPC 边界核对嵌套结构并确认重新序列化不丢字段，不匹配时返回 internal_error；音频回执 error 的正常值可为 null。同步冲突中 entry 的必要展示字段类型明确，其他 entry 字段通过 flatten 保留。
 
 TaskSnapshot.result、插件 body、同步表行与 entry 扩展字段具有业务决定的动态结构，生成类型明确为递归 JsonValue 或 JSON 映射，不使用 any；生成检查不校验这些动态对象的每种业务内容，也不取代运行期标识、版本、权限及核心输入校验。CollectionSeed 等纯界面数据与按任务类型解读结果的辅助类型不作为新的 Rust 命令 DTO。
 
@@ -217,15 +217,9 @@ FR-19 下列命令、设置和事件已在 0.6.0 接通；完整流程和原生�
 
 settings_get／settings_update 增加 replacementShortcut（默认 Ctrl+Alt+R，可空禁用）和 replacementProviderId（默认 qwen）；旧配置读时补默认值，保存时写入，不改既有三键。native_status 增加 replacementRegistered，注册错误沿用 error。原生快捷键读取即时选区并提交，不提供网页传入任意 HWND、范围或待写文字的回填接口。replacement_updated 只通知 operationId／state，详情用 CMD-45 读取；不改变现有 query_updated 或小窗 current。设置改变替换键／服务时取消等待中的替换。
 
-### 2.4 高频水平测试命令（基础已实现，后续提案保留）
+### 2.4 独立英语水平测试
 
-FR-20 至 FR-24 的 CMD-46 至 CMD-60 在[高频水平测试设计第 7 节](vocabulary-assessment.md)唯一维护：来源/配置、题库准备核对、预览与开始、公开题面、作答与音频、会话状态、报告修正/历史，以及确认收录。新命令沿用 camelCase、分页、operationId、预期版本及结构化 AppError；CMD-46 至 CMD-49 已注册 assessment_catalog_get、assessment_settings_get/update、assessment_bank_prepare/review，并新增 assessment_bank_items(bankId,state?,offset,limit)；CMD-50 至 CMD-55、CMD-57 的核心已注册，另有 assessment_session_list(unfinishedOnly,offset,limit)；CMD-56、CMD-58 至 CMD-60 已接入报告、历史、比较和可信确认收录；另有 assessment_report_items 逐题分页命令。题库审核／发布需操作标识和预期修订，准备返回 TaskSnapshot；真实桌面入口已由 M-17 接入，M-18 报告和确认收录继续复用原词库事务。M-19 增加 assessment_audio_prepare、assessment_sync_status、assessment_sync_conflicts 与 assessment_sync_keep_both，输入输出及事务边界见[详细设计 M-19 补充](vocabulary-assessment.md)。完整网络包唯一维护于 protocol/svl-assessment-1.json，独立于旧词条包。
-
-开始时冻结题目及私有答案，IPC 不下发未作答答案；判分事实保存在核心。收录适配复用既有事务，增加可信 assessment 来源关联，不由浏览器自报成绩或伪造剧集来源。具体请求/响应和不足/版本变化处理见详细设计，不在本目录重复一套字段。
-
-assessment_preview/start 使用后台线程计算并在开始事务内冻结；session_get 不返回未作答答案。submit 只接受本题选项 ID、填空原文或明确 unknown/skip，提示与播放事实由核心读取。session_transition 支持 pause/resume/end_early/request_hint/save_draft，后者只保存草稿。audio_start 返回 playbackId、可播放 path 或资源 error，不下发听音文本；audio_event 接受 started/progress/ended/error 及秒数，成功结束才保存 played。播放事件不改变作答用 expectedRevision；result_correct 追加事实，保留原回答与提示，未播放听音不能修正为计分成功。
-
-0.8.18 的 assessment_report_get、assessment_history_list 与 assessment_report_items 参数及 DTO 字段保持。报告与历史摘要中的 revision 表示本机报告查询位置，用于详情及旧版本选择；不要求等于 session_get 的会话 revision。默认读取按业务内容选择已有或新增报告，单纯同步修订及本机音频定位变化复用旧版本；收到的原报告 JSON 和摘要不改写。比较及可信收录也使用选中的本机报告位置，详见[报告设计第 5、6 节](vocabulary-assessment.md#5-判分报告与复测)。
+自 0.32.0 起 FR-20 至 FR-24 仅在共享前端实现，旧测试相关命令（含 CMD-46 至 CMD-60、测试历史同步）退出客户端注册和生成的接口清单。本文较早版本中的相关描述仅供追溯。详见[水平测试设计](vocabulary-assessment.md)。
 
 ### 2.5 边看边学命令（核心已接入）
 
@@ -507,3 +501,4 @@ NFR-02／NFR-03／NFR-04，沿用 system 适配层、background 和同一生成�
 | 0.72 | 2026-12-11 | 登记 CMD-88 至 90 和既有命令的兼容增量 |
 | 0.73 | 2026-12-11 | 登记 CMD-65 音量浮层的可选锚点 |
 | 0.74 | 2026-12-11 | 说明 CMD-77 自动识别年份与可调整的搜索条件 |
+| 0.75 | 2026-12-12 | 标记旧水平测试命令退役，明确新测试无 IPC 依赖 |

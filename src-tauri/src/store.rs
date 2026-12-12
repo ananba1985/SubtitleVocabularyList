@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use std::{
     path::{Path, PathBuf},
     ops::{Deref, DerefMut},
-    sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard},
+    sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard},
     time::Duration,
 };
 
@@ -11,7 +11,8 @@ pub struct Store {
     root: PathBuf,
     connection: Mutex<Connection>,
     dictionary: RwLock<crate::base_dictionary::BaseDictionary>,
-    pub(crate) assessment_packet: Mutex<Option<Arc<crate::assessment_sync::PreparedPacket>>>,
+    #[cfg(test)]
+    pub(crate) assessment_packet: Mutex<Option<std::sync::Arc<crate::assessment_sync::PreparedPacket>>>,
     pub(crate) subtitle_guard: Mutex<()>,
 }
 
@@ -114,6 +115,7 @@ impl Store {
             transaction.commit()?;
         }
         Ok(Self {
+            #[cfg(test)]
             assessment_packet: Mutex::new(None),
             subtitle_guard: Mutex::new(()),
             dictionary: RwLock::new(crate::base_dictionary::BaseDictionary::load(&root)),
@@ -202,6 +204,7 @@ mod tests {
         }
         connection.pragma_update(None, "user_version", 9).unwrap();
         let legacy = Store {
+            #[cfg(test)]
             assessment_packet: Mutex::new(None),
             subtitle_guard: Mutex::new(()),
             root: directory.path().into(),

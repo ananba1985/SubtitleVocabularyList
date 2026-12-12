@@ -8,91 +8,15 @@ export type AppError = { code: string, message: string, retryable: boolean, };
 
 export type AppInfo = { version: string, dataDirectory: string, schemaVersion: number, entryCount: number, sourceCount: number, networkUnavailable: boolean, dictionaryWarnings: Array<string>, };
 
-export type AssessmentAnswer = { id: string, sessionId: string, sessionItemId: string, originalAction: string, optionId: string | null, text: string, result: string, unscoredReason: string | null, uncertain: boolean, hinted: boolean, audioStatus: string, scorePolicy: string, createdAt: number, };
-
-export type AssessmentAnswerInput = { sessionId: string, itemId: string, expectedRevision: number, operationId: string, action: string, optionId: string | null, text: string, uncertain: boolean, };
-
-export type AssessmentAudio = { kind: string, relativePath: string, sha256: string, text: string, voiceId: string, assetId: string | null, };
-
-export type AssessmentAudioEvent = { sessionId: string, itemId: string, playbackId: string, operationId: string, event: string, seconds: number, error: string, };
-
-export type AssessmentAudioReply = { playbackId: string, played: boolean, seconds: number, error: string | null, };
-
-export type AssessmentAudioStart = { sessionId: string, itemId: string, expectedRevision: number, operationId: string, };
-
-export type AssessmentBankAudioInput = { content: QuestionDraft, operationId: string, };
-
-export type AssessmentCollectionDraft = { draftId: string, sessionId: string, reportRevision: number, items: Array<CollectionCandidate>, };
-
-export type AssessmentCollectionReceipt = { sessionItemId: string, saved: boolean, result?: CollectionResult, error?: AppError, };
-
-export type AssessmentCollectionResult = { items: Array<AssessmentCollectionReceipt>, };
-
-export type AssessmentComparison = { first: AssessmentReportSummary, second: AssessmentReportSummary, comparable: boolean, explanation: string, correctRateDelta: number | null, independentRateDelta: number | null, };
-
-export type AssessmentConfig = { mode: string, wordTopN: number, phraseTopN: number, questionCount: number, content: string, questionTypes: Array<string>, bandSize: number, avoidRecentDays: number, minimumSample: number, };
-
-export type AssessmentConflictSide = { state: string, position: number, planned: number, answers: number, corrections: number, reports: number, };
-
-export type AssessmentCorrection = { id: string, answerId: string, revision: number, result: string, addHint: boolean, reason: string, createdAt: number, };
-
-export type AssessmentCorrectionReply = { answerId: string, revision: number, sessionId: string, sessionRevision: number, correction: AssessmentCorrection, };
-
-export type AssessmentCoverage = { catalogId: string, topN: number, rawTargets: number, lexemeTargets: number, preparedTargets: number, missingTargets: number, };
-
-export type AssessmentFeedback = { answerId: string, answerRevision: number, sessionItemId: string, questionType: string, target: string, sentence: string, meaning: string, translation: string, explanation: string, acceptedAnswers: Array<string>, result: string, unscoredReason: string | null, uncertain: boolean, hinted: boolean, };
-
-export type AssessmentHistoryItem = { id: string, state: string, revision: number, createdAt: number, config: AssessmentConfig, counts: Counts, status: string, comparisonKey: string, repeatedTargets: number, preservedCopy: boolean, };
-
-export type AssessmentKeepBothReply = { sessionId: string, copySessionId: string, archiveId: string, };
-
-export type AssessmentPendingReport = { sessionId: string, state: string, position: number, planned: number, };
-
-export type AssessmentPlayback = { playbackId: string, path: string | null, kind: string, error: AppError | null, };
-
-export type AssessmentPreview = { inventoryRevision: string, canStart: boolean, policyVersion: string, catalogs: Array<FrequencyCatalog>, quotas: Array<AssessmentQuota>, coverage: Array<AssessmentCoverage>, warnings: Array<string>, repeatCount: number, missingSlots: number, };
-
-export type AssessmentQuestion = { id: string, position: number, questionType: string, prompt: string, choices: Array<Choice>, audioKind: string | null, audioPlayed: boolean, hinted: boolean, hint: string | null, draftText: string, draftOption: string | null, };
-
-export type AssessmentQuota = { catalogId: string, content: string, fromRank: number, toRank: number, questionType: string, planned: number, available: number, unfilled: number, };
-
-export type AssessmentReportReply = { report: AssessmentReportSummary, revisions: Array<number>, } | AssessmentPendingReport;
-
-export type AssessmentReportSummary = { sessionId: string, revision: number, state: string, status: string, createdAt: number, generatedAt: number, scorePolicy: string, config: AssessmentConfig, comparisonKey: string, counts: Counts, byContent: Array<ReportGroup>, byBand: Array<ReportGroup>, byType: Array<ReportGroup>, byDimension: Array<ReportGroup>, details: Array<ReportGroup>, coverage: Array<AssessmentCoverage>, repeatedTargets: number, warnings: Array<string>, itemTotal: number, bankVersions: Array<string>, };
-
-export type AssessmentSession = { id: string, state: string, revision: number, position: number, planned: number, processed: number, config: AssessmentConfig, createdAt: number, updatedAt: number, question: AssessmentQuestion | null, lastFeedback: AssessmentFeedback | null, warnings: Array<string>, policyVersion: string, };
-
-export type AssessmentSessionSummary = { id: string, state: string, revision: number, position: number, config: AssessmentConfig, createdAt: number, updatedAt: number, };
-
-export type AssessmentSettings = { revision: number, config: AssessmentConfig, };
-
-export type AssessmentSyncConflict = { sessionId: string, reason: string, localRevision: number, remoteRevision: number, local: AssessmentConflictSide, remote: AssessmentConflictSide, };
-
-export type AssessmentSyncStatus = { capability: string | null, pending: number, conflicts: number, pendingReferences: number, cursor: number, };
-
 export type Attempt = { id: string, unitId: string, question: QuestionSnapshot, answer: string, hinted: boolean, originalOutcome: Outcome, outcome: Outcome, grader: string, revision: number, createdAt: number, state: ReviewState, corrections: Array<Correction>, };
 
 export type AudioAsset = { id: string, relativePath: string, durationMs: number, kind: string, state: string, };
-
-export type AudioPath = { path: string, };
-
-export type BankItem = { id: string, bankId: string, catalogId: string, targetRank: number, targetKey: string, lexemeKey: string, kind: string, senseKey: string, questionType: string, state: string, revision: number, content: QuestionDraft, reviewNote: string, reviewedAt: number | null, };
-
-export type BankPage = { items: Array<BankItem>, total: number, };
-
-export type BankReviewReply = { bankId: string, state: string, revision: number, publishedItems: number, } | { bankId: string, itemId: string, state: string, revision: number, itemRevision: number, };
-
-export type BankSummary = { id: string, state: string, revision: number, createdAt: number, publishedAt: number | null, itemCounts: { [key in string]: number }, targetCount: number, sources: Array<FrequencyCatalog>, policyVersion: string, };
 
 export type Candidate = { key: string, text: string, kind: string, count: number, handledCount: number, exampleCount: number, existingEntryCount: number, isKnown: boolean, };
 
 export type CandidateExample = { id: string, text: string, startMs: number, endMs: number, decision: string | null, revision: number, };
 
 export type CaptureImage = { id: string, path: string, width: number, height: number, origin: string, frame: FrameImage | null, };
-
-export type CatalogInventory = { policyVersion: string, catalogs: Array<FrequencyCatalog>, banks: Array<BankSummary>, indexReady: boolean, };
-
-export type Choice = { id: string, text: string, };
 
 export type ClipAudioAction = "play" | "pause" | "seek" | "close";
 
@@ -102,25 +26,15 @@ export type ClipboardPreferences = { debounceMs: number, persistResults: boolean
 
 export type ClipboardStatus = { enabled: boolean, debounceMs: number, persistResults: boolean, error: string | null, };
 
-export type CollectionCandidate = { sessionItemId: string, operationId: string, kind: string, text: string, meaning: string, sentence: string, translation: string, audioKind: string | null, matches: Array<Entry>, collectedEntryIds: Array<string>, };
-
 export type CollectionInput = { operationId: string, kind: string, text: string, meaning: string, examples: Array<ExampleInput>, targetEntryId: string | null, expectedRevision: number | null, };
 
 export type CollectionResult = { entryId: string, operationId: string, revision: number, created: boolean, exampleIds: Array<string>, };
 
-export type CollectionSelection = { sessionItemId: string, targetEntryId: string | null, expectedRevision: number | null, meaning: string, translation: string, saveAudio: boolean, };
-
-export type CommitAssessmentCollection = { draftId: string, items: Array<CollectionSelection>, operationId: string, };
-
 export type ConnectionStatus = { siteUrl: string, state: string, offline: boolean, deviceName: string, requestId: string | null, displayCode: string | null, authorizationUrl: string | null, accountScope: string | null, expiresAt: number, };
-
-export type CorrectAssessment = { answerId: string, expectedRevision: number, operationId: string, result: string, addHint: boolean, reason: string, };
 
 export type Correction = { outcome: Outcome, reason: string, createdAt: number, };
 
 export type CorrectionInput = { operationId: string, attemptId: string, expectedRevision: number, outcome: Outcome, reason: string, };
-
-export type Counts = { planned: number, processed: number, unscored: number, valid: number, unanswered: number, correct: number, independentCorrect: number, incorrect: number, unknown: number, needsConfirmation: number, uncertain: number, hinted: number, correctRate: number | null, independentRate: number | null, reasons: { [key in string]: number }, };
 
 export type Definition = { text: string, partOfSpeech: string, example: string, };
 
@@ -146,17 +60,11 @@ export type FrameDraft = { text: string, kind: string, context: string, meaning:
 
 export type FrameImage = { uri: string, sessionId: string, mediaRevision: number, positionMs: number, sha256: string, sourceId: string, title: string, audioTrackId: string | null, };
 
-export type FrequencyCatalog = { id: string, kind: string, title: string, sourceUrl: string, sourceVersion: string, sourceSha256: string, rankUnit: string, rawRows: number, maxRank: number, notice: string, eligibleTargets: number, };
-
-export type FrozenItem = { bankId: string, itemId: string, catalog: FrequencyCatalog, targetRank: number, lexemeKey: string, kind: string, questionType: string, fromRank: number, toRank: number, content: QuestionDraft, repeatRecent: boolean, };
-
 export type ImportOptions = { audioStream: number | null, subtitleStream: number | null, subtitleMode: string, externalSubtitle: string | null, };
 
 export type IncomingInput = { id: string, kind: string, text: string, uri: string, title: string, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
-
-export type KeepAssessmentBoth = { sessionId: string, expectedLocalRevision: number, expectedRemoteRevision: number, operationId: string, };
 
 export type KnownTarget = { kind: string, text: string, matchKey: string, markedAt: number, };
 
@@ -185,8 +93,6 @@ export type NativeStatus = { selectionRegistered: boolean, ocrRegistered: boolea
 export type OcrText = { imageId: string, text: string, };
 
 export type Outcome = "correct" | "correct_with_hint" | "incorrect" | "needs_confirmation";
-
-export type Page<T> = { items: Array<T>, total: number, };
 
 export type PendingEntry = { title: string, recordings: number, attempts: number, };
 
@@ -226,10 +132,6 @@ export type PreparationReply = { task: TaskSnapshot | null, };
 
 export type PreparationStatus = { state: string, };
 
-export type PrepareAssessmentCollection = { sessionId: string, itemIds: Array<string>, operationId: string, };
-
-export type PrepareBank = { bankId: string | null, ranges: { [key in string]: number }, questionTypes: Array<string>, limit: number, operationId: string, };
-
 export type PreparedCollection = { draftId: string, matches: Array<Entry>, input: CollectionInput, };
 
 export type PreparedEpisodeApplied = { metadata: PreparedEpisodeMeta, sourceId: string, };
@@ -260,23 +162,15 @@ export type QueryValue = { meaning: string, translation: string, notes: string, 
 
 export type Question = { id: string, unitId: string, dimension: string, prompt: string, context: string, audioKind: string, };
 
-export type QuestionDraft = { target: string, meaning: string, sentence: string, translation: string, prompt: string, choices: Array<Choice>, correctOptionId: string | null, acceptedAnswers: Array<string>, explanation: string, audio: AssessmentAudio | null, origin: string, };
-
 export type QuestionSnapshot = { entryId: string, target: string, dimension: string, expected: Array<string>, context: string, assetId: string | null, audioKind: string, };
 
 export type RelatedVideos = { key: string, series: string, directory: string, total: number, paths: Array<string>, };
 
 export type ReplacementStatus = { operationId: string, state: string, originalText: string, translation: string, providerId: string, error: string | null, clipboardPending: boolean, };
 
-export type ReportGroup = { key: string, label: string, counts: Counts, insufficientSample: boolean, };
-
-export type ReportItem = { id: string, position: number, item: FrozenItem, answer: AssessmentAnswer | null, originalAnswer: AssessmentAnswer | null, answerRevision: number | null, corrections: Array<AssessmentCorrection>, collectedEntryIds: Array<string>, };
-
 export type ResolutionInput = { conflictId: string, choice: string, targetEntryId: string | null, expectedRemoteRevision: number, expectedLocalRevision: number | null, expectedTargetRevision: number | null, };
 
 export type ReviewAudio = { path: string, kind: string, };
-
-export type ReviewBank = { operationId: string, bankId: string, expectedRevision: number, action: string, itemId: string | null, expectedItemRevision: number | null, content: QuestionDraft | null, note: string, };
 
 export type ReviewState = { level: string, streak: number, lapses: number, intervalMs: number, dueAt: number, lastReviewedAt: number, recent: Array<Outcome>, leechActive: boolean, leechStartedAt: number, leechClearedAt: number, };
 
@@ -293,8 +187,6 @@ export type SourceProgress = { sourceId: string, title: string, current: number,
 export type SourceSummary = { id: string, title: string, durationMs: number, textSource: string, exampleCount: number, candidateCount: number, importedAt: number, };
 
 export type SpeechAudio = { path: string, kind: string, voice: SystemVoice, };
-
-export type StartAssessment = { config: AssessmentConfig, expectedInventoryRevision: string, operationId: string, };
 
 export type Stream = { index: number, codec_type: string, codec_name: string, tags: { [key in string]: string }, };
 
@@ -338,7 +230,7 @@ export type SyncResult = { pulled: number, pushed: number, conflicts: number, cu
 
 export type SyncStatus = { lastSuccessAt: number | null, recent: Array<PendingEntry>, cursor: number, pending: number, conflicts: number, };
 
-export type SyncTaskResult = { assessment: AssessmentSyncStatus, pulled: number, pushed: number, conflicts: number, cursor: number, };
+export type SyncTaskResult = { pulled: number, pushed: number, conflicts: number, cursor: number, };
 
 export type SystemVoice = { id: string, name: string, };
 
@@ -349,8 +241,6 @@ export type TaskHistoryPage = { items: Array<TaskSnapshot>, total: number, };
 export type TaskSnapshot = { id: string, operationId: string, requestHash: string, kind: string, subject: string | null, stage: string, state: string, current: number, total: number, message: string, result: JsonValue | null, error: AppError | null, createdAt: number, updatedAt: number, };
 
 export type TaskUpdate = { visibleInList: boolean, id: string, operationId: string, requestHash: string, kind: string, subject: string | null, stage: string, state: string, current: number, total: number, message: string, result: JsonValue | null, error: AppError | null, createdAt: number, updatedAt: number, };
-
-export type TransitionAssessment = { sessionId: string, expectedRevision: number, operationId: string, action: string, itemId: string | null, draftText: string, draftOption: string | null, };
 
 export type TrayNavigation = "library" | "collect" | "import" | "episodes" | "watch" | "practice" | "reviews" | "leech" | "sync" | "tasks" | "settings";
 
@@ -393,32 +283,6 @@ export interface CommandMap {
   app_info: { args: undefined; result: AppInfo };
   app_quit: { args: undefined; result: void };
   app_ready: { args: undefined; result: void };
-  assessment_answer_submit: { args: { input: AssessmentAnswerInput }; result: AssessmentSession };
-  assessment_audio_event: { args: { input: AssessmentAudioEvent }; result: AssessmentAudioReply };
-  assessment_audio_prepare: { args: { sessionId: string; itemId: string; operationId: string }; result: TaskHandle<AudioPath> };
-  assessment_audio_start: { args: { input: AssessmentAudioStart }; result: AssessmentPlayback };
-  assessment_bank_audio_prepare: { args: { input: AssessmentBankAudioInput }; result: TaskHandle<QuestionDraft> };
-  assessment_bank_items: { args: { bankId: string; state?: string | null; offset: number; limit: number }; result: BankPage };
-  assessment_bank_prepare: { args: { input: PrepareBank }; result: TaskSnapshot };
-  assessment_bank_review: { args: { input: ReviewBank }; result: BankReviewReply };
-  assessment_catalog_get: { args: undefined; result: CatalogInventory };
-  assessment_collection_commit: { args: { input: CommitAssessmentCollection }; result: TaskHandle<AssessmentCollectionResult> };
-  assessment_collection_prepare: { args: { input: PrepareAssessmentCollection }; result: AssessmentCollectionDraft };
-  assessment_compare: { args: { first: string; second: string }; result: AssessmentComparison };
-  assessment_history_list: { args: { offset: number; limit: number; comparisonKey?: string | null }; result: Page<AssessmentHistoryItem> };
-  assessment_preview: { args: { config: AssessmentConfig }; result: AssessmentPreview };
-  assessment_report_get: { args: { sessionId: string; reportRevision?: number | null }; result: AssessmentReportReply };
-  assessment_report_items: { args: { sessionId: string; reportRevision: number; offset: number; limit: number }; result: Page<ReportItem> };
-  assessment_result_correct: { args: { input: CorrectAssessment }; result: AssessmentCorrectionReply };
-  assessment_session_get: { args: { sessionId: string }; result: AssessmentSession };
-  assessment_session_list: { args: { unfinishedOnly: boolean; offset: number; limit: number }; result: Page<AssessmentSessionSummary> };
-  assessment_session_transition: { args: { input: TransitionAssessment }; result: AssessmentSession };
-  assessment_settings_get: { args: undefined; result: AssessmentSettings };
-  assessment_settings_update: { args: { settings: AssessmentSettings; operationId: string }; result: AssessmentSettings };
-  assessment_start: { args: { input: StartAssessment }; result: AssessmentSession };
-  assessment_sync_conflicts: { args: undefined; result: Array<AssessmentSyncConflict> };
-  assessment_sync_keep_both: { args: { input: KeepAssessmentBoth }; result: AssessmentKeepBothReply };
-  assessment_sync_status: { args: undefined; result: AssessmentSyncStatus };
   audio_control: { args: { sessionId: string; action: ClipAudioAction; positionMs?: number | null }; result: ClipAudioState };
   audio_open: { args: { path: string; startMs?: number | null; endMs?: number | null; speed?: number | null }; result: ClipAudioState };
   audio_state: { args: { sessionId: string }; result: ClipAudioState };

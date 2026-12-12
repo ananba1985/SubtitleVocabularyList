@@ -1,5 +1,3 @@
-#[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-pub(crate) mod assessment;
 #[cfg(all(windows, feature = "desktop"))]
 pub(crate) mod capture;
 pub(crate) mod corpus;
@@ -135,58 +133,6 @@ svl_ipc_macros::catalog! {
         subtitle_commands::subtitle_download_commit_start,
         #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
         subtitle_commands::subtitle_alignment_set,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_preview,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_start,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_session_get,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_session_list,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_answer_submit,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_session_transition,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_audio_start,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_audio_event,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_result_correct,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_report_get,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_report_items,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_history_list,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_compare,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_collection_prepare,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_collection_commit,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_catalog_get,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_settings_get,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_settings_update,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_bank_prepare,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_bank_review,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_bank_items,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_bank_audio_prepare,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        synchronization::assessment_sync_status,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        synchronization::assessment_sync_conflicts,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        synchronization::assessment_sync_keep_both,
-        #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
-        assessment::assessment_audio_prepare,
         corpus::sources_list,
         #[cfg(all(windows, feature = "desktop"))]
         corpus::import_start,

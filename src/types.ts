@@ -1,5 +1,4 @@
 import type * as Native from "./generated/ipc";
-export type * from "./assessmentTypes";
 
 export type AppInfo = Native.AppInfo;
 export type TaskSnapshot = Native.TaskSnapshot;
@@ -53,8 +52,6 @@ export type ReviewQuestion = Native.Question;
 export type ReviewAttempt = Native.Attempt;
 export type ConnectionStatus = Native.ConnectionStatus;
 export type SyncStatus = Native.SyncStatus;
-export type SyncResult = Native.SyncResult & {
-  assessment?: import("./assessmentTypes").AssessmentSyncStatus;
-};
+export type SyncResult = Native.SyncResult;
 export type SyncBundle = Native.SyncBundleView;
 export type SyncConflict = Native.SyncConflictView;

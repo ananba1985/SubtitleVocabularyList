@@ -24,7 +24,6 @@ import { LibraryView, type LibraryPosition } from "./components/LibraryView";
 import { EpisodesView, type EpisodePanel } from "./components/EpisodesView";
 import { ReviewView } from "./components/ReviewView";
 import { AssessmentView } from "./components/AssessmentView";
-import type { AssessmentPreparationContext } from "./components/AssessmentBankManager";
 import { SyncView } from "./components/SyncView";
 import { TasksView } from "./components/TasksView";
 import { KnownTargetsManager } from "./components/KnownTargetsManager";
@@ -216,8 +215,6 @@ export default function App() {
     anchorId: null,
   });
   const episodePosition = useRef(initialEpisodePosition);
-  const [assessmentPreparation, setAssessmentPreparation] =
-    useState<AssessmentPreparationContext | null>(null);
   const shortcutsFor = (values: Settings | null) =>
     values
       ? [
@@ -417,7 +414,7 @@ export default function App() {
       if (
         terminal(task) &&
         task.visibleInList &&
-        ["import", "sync", "explanation_batch", "assessment_bank"].includes(
+        ["import", "sync", "explanation_batch"].includes(
           task.kind,
         )
       ) {
@@ -632,7 +629,6 @@ export default function App() {
                   import: "剧集导入",
                   sync: "资料同步",
                   explanation_batch: "预习资料准备",
-                  assessment_bank: "题库准备",
                 } as Record<string, string>
               )[taskNotice.kind]
             }
@@ -801,17 +797,7 @@ export default function App() {
             onCollect={() => setSeed({ text: "", kind: "word", context: "" })}
           />
         )}
-        {tab === "assessment" && (
-          <AssessmentView
-            dataDirectory={info?.dataDirectory ?? ""}
-            tasks={tasks}
-            preparation={assessmentPreparation}
-            showTasks={(context) => {
-              setAssessmentPreparation(context);
-              setTab("tasks");
-            }}
-          />
-        )}
+        {tab === "assessment" && <AssessmentView />}
         {tab === "practice" && info && (
           <PracticeView
             initialDictation={startDictation}
@@ -848,12 +834,9 @@ export default function App() {
                 if (kind === "import") {
                   setEpisodePanel("import");
                   setTab("episodes");
-                } else setTab(kind === "sync" ? "sync" : "assessment");
+                } else setTab("sync");
               },
             }}
-            returnToPreparation={
-              assessmentPreparation ? () => setTab("assessment") : undefined
-            }
             cancel={(id) =>
               call("task_cancel", { taskId: id }).then(refresh).catch(report)
             }

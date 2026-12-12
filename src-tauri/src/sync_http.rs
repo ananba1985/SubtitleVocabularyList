@@ -27,6 +27,7 @@ pub(crate) struct HttpRemote {
     credential: SiteCredential,
     client: Client,
     supports_chunks: bool,
+    #[cfg(test)]
     supports_assessments: bool,
     supports_delta: bool,
     supports_delta_download: bool,
@@ -73,6 +74,7 @@ impl HttpRemote {
             credential,
             client: crate::site_connection::host_client()?,
             supports_chunks: false,
+            #[cfg(test)]
             supports_assessments: false,
             supports_delta: false,
             supports_delta_download: false,
@@ -153,13 +155,14 @@ impl HttpRemote {
         self.supports_chunks = v["packetTransport"].as_str() == Some("chunks-1")
             && v["packetChunkBytes"].as_u64() == Some(CHUNK_BYTES as u64)
             && v["maxPacketBytes"].as_u64() == Some(MAX_PACKET_BYTES as u64);
-        self.supports_assessments = v["assessmentSync"].as_str() == Some("assessment-1");
         self.supports_delta = v["bundleDelta"].as_str() == Some(crate::sync_delta::PROTOCOL);
         self.supports_delta_download = v["bundleDeltaDownload"].as_str() == Some(crate::sync_delta::PROTOCOL) && self.supports_chunks;
         self.supports_prepared_episodes=v["preparedEpisodes"].as_str()==Some(crate::episode_sharing::PROTOCOL);
-        self.app
-            .store
-            .assessment_sync_capability(&self.scope(), v["assessmentSync"].as_str())?;
+        #[cfg(test)]
+        {
+            self.supports_assessments = v["assessmentSync"].as_str() == Some("assessment-1");
+            self.app.store.assessment_sync_capability(&self.scope(), v["assessmentSync"].as_str())?;
+        }
         Ok(())
     }
     pub(crate) fn follow_cancellation(&mut self,context:&crate::tasks::TaskContext) {self.cancelled=Some(Arc::clone(&context.cancelled));}
@@ -196,6 +199,7 @@ impl HttpRemote {
         Transport::new(&self.client, &self.site, &self.credential.token)
             .fetch_since(path, base.as_ref().map(|(revision,bundle)|(*revision,bundle)), || self.check())
     }
+    #[cfg(test)]
     fn receive_assessment(
         &mut self,
         scope: &str,
@@ -218,6 +222,7 @@ impl HttpRemote {
         self.app.store.assessment_sync_receive(scope, document)?;
         Ok(())
     }
+    #[cfg(test)]
     fn sync_assessments(
         &mut self,
         scope: &str,
@@ -463,6 +468,7 @@ impl Remote for HttpRemote {
     }
 }
 impl Application {
+    #[cfg(test)]
     pub fn assessment_sync_keep_both(
         &self,
         input: &crate::assessment_sync::KeepAssessmentBoth,
@@ -478,6 +484,7 @@ impl Application {
         self.store
             .assessment_sync_keep_both(&format!("{site}|{}", c.account_scope.unwrap()), input)
     }
+    #[cfg(test)]
     pub fn assessment_sync_conflicts(&self) -> Result<Vec<Value>, AppError> {
         let settings = self.settings()?;
         let site = site_origin(&settings.site_url)?;
@@ -490,6 +497,7 @@ impl Application {
             Ok(vec![])
         }
     }
+    #[cfg(test)]
     pub fn assessment_sync_status(
         &self,
     ) -> Result<crate::assessment_sync::AssessmentSyncStatus, AppError> {
@@ -567,16 +575,21 @@ impl Application {
                         },
                     )
                 })?;
+            #[cfg(test)]
             let assessment = remote.sync_assessments(&scope, &context)?;
             #[cfg(target_os = "android")]
-            if result.conflicts==0 && store.synchronization_status(&scope)?.pending==0 && assessment.conflicts==0 && assessment.pending==0 && assessment.pending_references==0 {
+            if result.conflicts==0 && store.synchronization_status(&scope)?.pending==0 {
                 crate::device_sync::completed(&store, &scope)?;
             }
             store.connection()?.execute(
                 "INSERT OR REPLACE INTO settings(key,value_json) VALUES (?,?)",
                 [format!("sync_success:{scope}"), chrono::Utc::now().timestamp_millis().to_string()],
             )?;
-            Ok(SyncTaskResult { entries: result, assessment })
+            Ok(SyncTaskResult {
+                entries: result,
+                #[cfg(test)]
+                assessment,
+            })
         })
     }
     pub fn sync_resolve(

@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-ARC-001 |
-| 文档版本 | 0.69 |
+| 文档版本 | 0.70 |
 | 对应产品版本 | 0.1 基线；0.4.0 听读、0.5.0 Pot 替代、0.6.0 写作翻译及 0.7.0 底库增量 |
 | 更新日期 | 2026-12-12 |
 | 状态 | 初版待评审；技术栈与已确认约束已确定，其余设计待验证 |
@@ -81,7 +81,7 @@ flowchart LR
 | ARC-07 | 本地数据与任务存储 | 数据事务、媒体引用、来源、任务阶段、学习历史和同步队列 | SQLite、应用数据目录 |
 | ARC-08 | 站点同步 | 认证适配、增量交换、去重、冲突与失败重试 | 站点接口、ARC-04、ARC-07 |
 | ARC-09 | 查询会话与服务编排 | 独立小窗会话、输入版本、交互优先、服务注册和声明式插件 | ARC-01、ARC-02、ARC-04、ARC-06、ARC-07 |
-| ARC-10 | 高频水平测试 | 完整排名、题库核对、独立会话、分频段报告及复测；不更新原复习排程 | ARC-01、ARC-04、ARC-06、ARC-07、ARC-08 |
+| ARC-10 | 英语水平测试 | 内置题目、分档抽题、当次判分与解析 | 桌面与 Android 共享 React 组件 |
 | ARC-11（增量实施） | 边看边学 | 内嵌播放、暂停上下文、字幕优先及帧 OCR、按需统一收录；观看位置独立于学习成绩 | ARC-01、ARC-02、ARC-03、ARC-04、ARC-06、ARC-07、ARC-09 |
 
 FR-14 至 FR-18 的后续方案见 [Pot 替代功能设计](pot-replacement.md)。新查询会话只在用户明确收录时进入 ARC-04；原有 Tauri／React／Rust／SQLite 及离线边界保持。ARC-09 已由 queries.rs、providers.rs、desktop_query.rs 和 QueryView 接通，会话、服务配置及 query_results 分工保持；实际覆盖见 [Pot 替代验证](../testing/pot-replacement-results.md)。
@@ -102,7 +102,7 @@ FR-19 的 [选区翻译并替换](selection-replacement.md) 已在 0.6.0 接通�
 | 听读与后台状态 | 正文／进度分离，任务快照加事件、按需补查 | [性能记录 §11](../testing/performance-results.md#11-0811-任务事件与按需补查)；播放位置计时保持 |
 | 命令与固定 DTO | host/commands 按业务域注册并按平台选择可用命令，Rust 生成嵌套 DTO 并关联已知异步任务完成结果 | [§4.1.1](#411-桌面命令适配层与类型表0812)；通用历史及开放协议 JSON 保留动态边界 |
 | 完整同步与历史增长 | 词条和测试会话差量上传／下载，站点检查点加历史差量，原声按摘要复用 | [同步设计](synchronization.md)、[真实验收](../testing/synchronization-results.md)；最近真实正常证据为 0.8.20，容量及对象回收见优化清单 |
-| 水平测试及报告 | assessment、assessment_reports、assessment_sync 接通，业务内容决定报告版本，完整题目和旧报告可复用 | [测试记录](../testing/vocabulary-assessment-results.md)、[性能记录](../testing/performance-results.md)；已实现，题库质量／真人验收保留各自范围 |
+| 水平测试及报告 | 自 0.32.0 起使用共享前端模块，仅本场展示成绩 | [测试记录](../testing/vocabulary-assessment-results.md)第 23 节 |
 | 本地处理与存储 | 单连接事务，耗时 IPC 后台执行、逐词冻结、锁外编码、未变行跳过更新、新报告与派生状态一次提交 | [性能记录](../testing/performance-results.md)；正常样本不证明固定延迟或长期性能 |
 | Windows 开机启动 | StartupSettings 和 autostart 原生适配，当前用户登记、即时切换及启动时指定原资料目录 | [开机启动记录](../testing/autostart-results.md)；原生正常登记验证通过，未执行真实重新登录 |
 
@@ -184,7 +184,7 @@ explanations.rs 的 prepared_explanation 优先读取已有语境释义，其次
 | learning | 主动回忆、听读正文／进度、系统语音 |
 | query | 查询会话、服务配置、声明式插件与中文准备 |
 | synchronization | 站点连接、词条同步与冲突处理 |
-| assessment | 独立水平测试的题库、会话、报告、收录与同步入口 |
+| assessment（旧版） | 0.32.0 移除旧测试客户端命令，新测试不使用 IPC |
 
 0.8.12 以前端 CommandMap 集中关联命令名、camelCase 参数和成功结果；`src/api.ts` 的 call 根据命令推导类型，界面不再自行指定返回类型。水平测试操作回执包装也限定命令与输入，仍复用原 operationId 重试规则；听读二进制音频经过同一入口传递 Uint8Array。
 
@@ -206,11 +206,9 @@ Rust `practice.rs` 使用 SQLite 现有 settings 表分别保存当前完整阅�
 
 练习状态和完整阅读不属于同步资料包。只把用户确认收录的词条、例句、独立原声及既有学习记录送入原同步流程；抄写不更新复习成绩。实现与最低必要验证见[听读整合记录](../testing/practice-integration-results.md)，网站和安装包验收分别保持原有边界。
 
-### 4.3 高频水平测试增量（FR-20 至 FR-24，已接入）
+### 4.3 英语水平测试（FR-20 至 FR-24）
 
-新增 ARC-10，复用已有技术栈、TaskManager/ModelGate、媒体与统一收录事务，独立维护水平测试事实。完整词频索引保留无中文释义目标，题库发布及会话快照不可变，前端只读取可见题面；以 schema 下一迁移增加个人 assessment 表，不把测试写入 review_attempts 或批量已掌握标记。完整测试历史采用独立会话包及能力协商，不改变原词条同步协议。
-
-详细模块、数据、CMD-46 至 CMD-60、初始策略和兼容方案见[高频水平测试设计](vocabulary-assessment.md)，实施见 [M-15 至 M-19](../planning/vocabulary-assessment-plan.md)。M-15 已落地 assessment_bank.rs、业务 schema 9 与 Google 参考 schema 2，以及目录／配置／准备／审核发布命令，当前为 0.8.0 开发中。M-16 已接入 assessment.rs／assessment_sampling.rs 的会话、抽样及判分核心；M-17 桌面与 M-18 报告、可信收录已接入，M-19 的 assessment_sync.rs 与站点版本 27 已接入完整历史和独立同步；TC-58 实际正常往返通过，真人体验与题库质量验收另行记录。
+ARC-10 由共享 React 组件、内置题目和纯 TypeScript 抽题判分函数组成，无账号、模型、存储、学习资料或同步依赖。0.32.0 起旧版测试命令不再注册，旧版题库和会话逻辑仅供历史协议测试使用。见[独立英语水平测试设计](vocabulary-assessment.md)。
 
 ### 4.4 边看边学增量（FR-25 至 FR-29，核心接入）
 
@@ -501,3 +499,4 @@ FR-13 使用录音摘要区分同文课程及其片段缓存。同一录音可�
 | 0.67 | 2026-12-01 | 记录设置生效、跨页位置、任务成果和模态焦点的实现 |
 | 0.68 | 2026-12-01 | 记录对白历史标识、共享对白选择、字幕资产发布与课程录音版本 |
 | 0.69 | 2026-12-12 | 记录 FR-13 练习滚动区域内的焦点轮廓处理 |
+| 0.70 | 2026-12-12 | ARC-10 改为桌面和 Android 共享的独立离线测评 |

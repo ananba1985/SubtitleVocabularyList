@@ -28,7 +28,6 @@ import { MobileServiceSettings } from "./MobileServiceSettings";
 import { PracticeView, type PracticePanel } from "../components/PracticeView";
 import { EpisodesView, type EpisodePanel } from "../components/EpisodesView";
 import { AssessmentView } from "../components/AssessmentView";
-import type { AssessmentPreparationContext } from "../components/AssessmentBankManager";
 import { initialEpisodePosition } from "../episodes/useEpisodePreview";
 import { SubtitleServiceSettings } from "../components/OnlineSubtitlePanel";
 import "./mobile.css";
@@ -41,8 +40,6 @@ export default function MobileApp() {
   const [practicePanel, setPracticePanel] = useState<PracticePanel>(null);
   const [episodePanel, setEpisodePanel] = useState<EpisodePanel>("sources");
   const episodePosition = useRef(initialEpisodePosition);
-  const [assessmentPreparation, setAssessmentPreparation] =
-    useState<AssessmentPreparationContext | null>(null);
   const [accountTasksOpen, setAccountTasksOpen] = useState(false);
   const accountTasks = useRef<HTMLDetailsElement>(null);
   const [special, setSpecial] = useState(false);
@@ -66,9 +63,9 @@ export default function MobileApp() {
   useEffect(() => {
     if (!capabilities?.synchronization) return;
     let active = true;
-    void Promise.all([call("sync_status"), call("assessment_sync_status")])
-      .then(([sync, tests]) => {
-        if (active) setPending(sync.pending + tests.pending);
+    void call("sync_status")
+      .then((sync) => {
+        if (active) setPending(sync.pending);
       })
       .catch(() => {
         if (active) setPending(0);
@@ -378,7 +375,7 @@ export default function MobileApp() {
                 >
                   <option value="practice">听读与逐句输入</option>
                   <option value="preview">按词预习</option>
-                  <option value="assessment">高频水平测试</option>
+                  <option value="assessment">英语水平测试</option>
                 </select>
               </label>
               {learning === "practice" && (
@@ -407,18 +404,7 @@ export default function MobileApp() {
                   position={episodePosition}
                 />
               )}
-              {learning === "assessment" && (
-                <AssessmentView
-                  dataDirectory={info.dataDirectory}
-                  tasks={tasks}
-                  preparation={assessmentPreparation}
-                  showTasks={(context) => {
-                    setAssessmentPreparation(context);
-                    setAccountTasksOpen(true);
-                    setPage("account");
-                  }}
-                />
-              )}
+              {learning === "assessment" && <AssessmentView />}
             </section>
           )}
           {page === "account" && (
@@ -457,14 +443,6 @@ export default function MobileApp() {
                         setLearning("preview");
                         setPage("learning");
                       }}
-                      returnToPreparation={
-                        assessmentPreparation
-                          ? () => {
-                              setLearning("assessment");
-                              setPage("learning");
-                            }
-                          : undefined
-                      }
                       cancel={(taskId) => {
                         call("task_cancel", { taskId })
                           .then(refresh)

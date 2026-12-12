@@ -660,6 +660,7 @@ pub(crate) fn model_request_timeout(max_tokens: usize) -> std::time::Duration {
 }
 
 // Question batches retain their caller-supplied deadline.
+#[cfg(test)]
 pub(crate) fn assessment_model_content(
     settings: &Settings,
     schema: Value,

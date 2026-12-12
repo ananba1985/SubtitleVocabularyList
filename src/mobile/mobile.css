@@ -71,10 +71,7 @@
 .mobile-app .preview-workspace,.mobile-app .preview-grid { display:block; height:auto; min-height:0; }
 .mobile-app .preview-candidates,.mobile-app .candidate-list { max-height:42dvh; overflow:auto; }
 .mobile-app .preview-options { width:100%; min-width:0; }
-.mobile-app .source-filters,.mobile-app .assessment-layout,.mobile-app .assessment-grid,.mobile-app .assessment-config,.mobile-app .subtitle-query-grid { display:block; }
-.mobile-app .assessment-view,.mobile-app .assessment-work,.mobile-app .assessment-question,.mobile-app .assessment-config { padding:12px; min-width:0; }
-.mobile-app .assessment-view input:not([type=checkbox]),.mobile-app .assessment-view select,.mobile-app .assessment-view textarea { max-width:100%; }
-.mobile-app .assessment-view fieldset { min-width:0; }
+.mobile-app .source-filters,.mobile-app .subtitle-query-grid { display:block; }
 .mobile-app .mobile-learning-hub .split-view:not(.compact-detail) .detail-panel { display:block; }
 .mobile-app .mobile-learning-hub .split-view .list-panel { display:block; }
 .mobile-app .mobile-query-result { border-top:1px solid var(--ui-line); padding:10px 0; }

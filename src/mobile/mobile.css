@@ -15,6 +15,7 @@
 .mobile-app .detail-panel { height:auto; max-height:none; padding:16px; overflow-wrap:anywhere; }
 .mobile-app .mobile-card { background:var(--ui-surface); border:1px solid var(--ui-row-line); border-radius:var(--ui-panel-radius); padding:16px; margin-bottom:16px; }
 .mobile-account-toolbar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; }
+.mobile-account-tasks[open] { width:100%; }
 .mobile-app details.mobile-account-options { padding:0 14px; }
 .mobile-app details.mobile-account-options[open] { padding-bottom:14px; }
 .mobile-app details > summary { min-height:var(--ui-touch-height); padding-block:11px; }

@@ -170,20 +170,26 @@ export function TasksView({
         </div>
       )}
       {sourceError && <p className="error">候选数量读取失败：{sourceError}</p>}
-      <section aria-label="进行中的任务" className="task-section">
-        <h2>进行中{active.length > 0 ? `（${active.length}）` : ""}</h2>
-        {active.map((task) => (
-          <TaskCard
-            key={task.id}
-            task={task}
-            cancel={cancel}
-            candidateCounts={candidateCounts}
-            openEpisode={openEpisode}
-            actions={actions}
-          />
-        ))}
-        {!active.length && <p className="muted">当前没有进行中的任务。</p>}
-      </section>
+      {!tasks.length && (
+        <p className="muted">
+          还没有后台任务。导入剧集或收录词条后可在这里查看。
+        </p>
+      )}
+      {active.length > 0 && (
+        <section aria-label="进行中的任务" className="task-section">
+          <h2>进行中（{active.length}）</h2>
+          {active.map((task) => (
+            <TaskCard
+              key={task.id}
+              task={task}
+              cancel={cancel}
+              candidateCounts={candidateCounts}
+              openEpisode={openEpisode}
+              actions={actions}
+            />
+          ))}
+        </section>
+      )}
       {latest && (
         <section aria-label="最近结束的任务" className="task-section">
           <h2>最近结束的任务</h2>
@@ -262,11 +268,6 @@ export function TasksView({
           </div>
         )}
       </details>
-      {!tasks.length && (
-        <p className="muted">
-          还没有后台任务。导入剧集或收录词条后可在这里查看。
-        </p>
-      )}
     </div>
   );
 }

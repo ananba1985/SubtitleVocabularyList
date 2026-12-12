@@ -382,10 +382,19 @@ export function QueryView() {
           <button onClick={pin} aria-pressed={pinned} title="固定窗口">
             {pinned ? "已固定" : "固定"}
           </button>
-          <button onClick={() => setOptions(!options)} aria-expanded={options}>
-            选项
+          <button
+            onClick={() => setOptions(!options)}
+            aria-expanded={options}
+            title="查询与剪贴板选项"
+          >
+            {clipboard.enabled ? "剪贴板监听中 · 选项" : "选项"}
           </button>
-          <button onClick={hide} aria-label="关闭查询窗口">
+          <button
+            onClick={hide}
+            aria-label="关闭查询窗口"
+            aria-keyshortcuts="Escape"
+            title="关闭查询窗口（Esc）"
+          >
             <UiIcon name="close" />
           </button>
         </div>
@@ -395,7 +404,8 @@ export function QueryView() {
           ref={input}
           rows={2}
           aria-label="查询文字"
-          placeholder="输入中文译英文，输入英文译中文；Enter 查询"
+          placeholder="输入中文或英文，按 Enter 互译"
+          aria-keyshortcuts="Enter"
           value={draft.target}
           onChange={(e) => change({ ...draft, target: e.target.value })}
           onKeyDown={(e) => {
@@ -424,6 +434,7 @@ export function QueryView() {
           <button
             className="primary"
             disabled={!draft.target.trim()}
+            title="查询（Enter）"
             onClick={query}
           >
             查询
@@ -575,13 +586,9 @@ export function QueryView() {
               )}
             </details>
           ))
-        ) : (
-          <p className="query-empty">
-            {dirty
-              ? "文字已修改，按 Enter 查询。"
-              : "输入文字或使用 Alt+C 划词、Alt+E 截图。"}
-          </p>
-        )}
+        ) : dirty && session && draft.target.trim() ? (
+          <p className="query-empty">文字已修改，按 Enter 重新查询。</p>
+        ) : null}
       </section>
       {options && (
         <section className="query-options">
@@ -632,10 +639,6 @@ export function QueryView() {
           />
         </section>
       )}
-      <footer>
-        {clipboard.enabled ? "剪贴板监听中" : "查询后按需收录"}
-        <span>Enter 查询 · Esc 关闭</span>
-      </footer>
     </main>
   );
 }

@@ -192,6 +192,8 @@ export function SyncView({
       </>
     );
   }
+  const connected = connection?.state === "connected";
+  const awaitingApproval = connection?.state === "pending";
   const stateNames: Record<string, string> = {
     disconnected: "尚未连接",
     pending: "等待浏览器批准",
@@ -262,28 +264,34 @@ export function SyncView({
             </p>
           )}
           {connection.deviceName && (
-            <p className="muted">
-              连接设备：{connection.deviceName}。可检查账号连接是否仍有效。
-            </p>
+            <p className="muted">连接设备：{connection.deviceName}</p>
           )}
           {connection.displayCode && (
             <div className="suggestion">
               <h3>核对连接码</h3>
               <p className="connection-code">{connection.displayCode}</p>
-              <p>浏览器中登录需要同步的账号，并核对设备名和连接码后批准。</p>
+              <p>在浏览器登录并核对设备名和连接码，批准后返回此页检查连接。</p>
             </div>
           )}
           <div className="actions">
-            <button
-              className="primary"
-              disabled={
-                busy || connection.offline || connection.state !== "connected"
-              }
-              onClick={() => synchronize()}
-            >
-              立即同步全部资料
-            </button>
-            {mobile && meteredAudio && (
+            {connected ? (
+              <button
+                className="primary"
+                disabled={busy || connection.offline}
+                onClick={() => synchronize()}
+              >
+                立即同步全部资料
+              </button>
+            ) : (
+              <button
+                className={awaitingApproval ? undefined : "primary"}
+                disabled={busy || connection.offline}
+                onClick={() => run("connection_start")}
+              >
+                {connection.state === "disconnected" ? "连接账号" : "重试连接"}
+              </button>
+            )}
+            {mobile && connected && meteredAudio && (
               <div className="suggestion">
                 <p>
                   本机原声总量约{" "}
@@ -296,11 +304,7 @@ export function SyncView({
                   MiB。结束、失败或取消即失效；自动同步仍等待不计费网络。
                 </p>
                 <button
-                  disabled={
-                    busy ||
-                    connection.offline ||
-                    connection.state !== "connected"
-                  }
+                  disabled={busy || connection.offline}
                   onClick={() => synchronize(true)}
                 >
                   本次允许计费网络同步原声
@@ -318,17 +322,6 @@ export function SyncView({
                 取消当前任务
               </button>
             )}
-            <button
-              className="primary"
-              disabled={busy || connection.offline}
-              onClick={() =>
-                run("connection_start", connection.state === "connected")
-              }
-            >
-              {connection.state === "connected"
-                ? "重新连接账号"
-                : "发起 / 重试连接"}
-            </button>
             {connection.authorizationUrl && (
               <button
                 disabled={busy || connection.offline}
@@ -339,14 +332,16 @@ export function SyncView({
                 打开浏览器连接页
               </button>
             )}
-            {(connection.displayCode || connection.accountScope) && (
-              <button
-                disabled={busy || connection.offline}
-                onClick={() => run("connection_check")}
-              >
-                已批准，检查连接
-              </button>
-            )}
+            {!connected &&
+              (connection.displayCode || connection.accountScope) && (
+                <button
+                  className={awaitingApproval ? "primary" : undefined}
+                  disabled={busy || connection.offline}
+                  onClick={() => run("connection_check")}
+                >
+                  {awaitingApproval ? "已批准，检查连接" : "检查连接"}
+                </button>
+              )}
             <button
               disabled={busy}
               onClick={() => refresh().catch((e) => setError(message(e)))}
@@ -355,16 +350,39 @@ export function SyncView({
             </button>
           </div>
 
-          {assessment && (
-            <p className="muted">
-              水平测试：{assessment.pending} 次待发送 · {assessment.conflicts}{" "}
-              次冲突 · {assessment.pendingReferences} 处词条关联待完成
-              {assessment.pending > 0 &&
-              assessment.capability !== "assessment-1"
-                ? "；站点能力待检查或尚未支持，测试记录仍保留在本机。"
-                : ""}
-            </p>
+          {connected && (
+            <details>
+              <summary>管理连接</summary>
+              <div className="actions">
+                <button
+                  disabled={busy || connection.offline}
+                  onClick={() => run("connection_check")}
+                >
+                  检查连接
+                </button>
+                <button
+                  disabled={busy || connection.offline}
+                  onClick={() => run("connection_start", true)}
+                >
+                  重新连接账号
+                </button>
+              </div>
+            </details>
           )}
+          {assessment &&
+            (connected ||
+              assessment.pending > 0 ||
+              assessment.conflicts > 0 ||
+              assessment.pendingReferences > 0) && (
+              <p className="muted">
+                水平测试：{assessment.pending} 次待发送 · {assessment.conflicts}{" "}
+                次冲突 · {assessment.pendingReferences} 处词条关联待完成
+                {assessment.pending > 0 &&
+                assessment.capability !== "assessment-1"
+                  ? "；站点能力待检查或尚未支持，测试记录仍保留在本机。"
+                  : ""}
+              </p>
+            )}
           {assessmentConflicts.map((conflict) => (
             <article className="suggestion" key={conflict.sessionId}>
               <h3>水平测试记录需要处理</h3>
@@ -497,8 +515,9 @@ export function SyncView({
             可以在站点连接页撤销设备访问。
           </p>
           <p className="muted">
-            浏览器批准后返回此页检查连接；
-            {mobile ? "自动同步可在上方自主开启。" : "所有同步都由你主动发起。"}
+            {mobile
+              ? "可在「连接与同步设置」中开启自动同步。"
+              : "所有同步都由你主动发起。"}
           </p>
         </>
       )}

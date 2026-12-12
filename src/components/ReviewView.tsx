@@ -419,16 +419,12 @@ export function ReviewView({
                 autoFocus
                 disabled={busy}
                 className="primary"
+                title="继续（Ctrl+Enter）"
+                aria-keyshortcuts="Control+Enter"
                 onClick={nextQuestion}
               >
                 {round.pending.length ? "下一题" : "本轮小结"}
               </button>
-            )}
-            {!mobile && (
-              <small>
-                Ctrl+Enter {result ? "继续" : "提交 · Alt+H 提示"}
-                {question.dimension === "listening" ? " · Alt+R 重听" : ""}
-              </small>
             )}
           </div>
           <h2>{question.prompt}</h2>
@@ -442,7 +438,13 @@ export function ReviewView({
             <>
               {question.dimension === "listening" && (
                 <>
-                  <button disabled={busy} className="secondary" onClick={play}>
+                  <button
+                    disabled={busy}
+                    className="secondary"
+                    title="播放听力（Alt+R）"
+                    aria-keyshortcuts="Alt+R"
+                    onClick={play}
+                  >
                     {audio
                       ? "再次播放"
                       : `播放${question.audioKind === "original" ? "原声" : "系统语音"}`}
@@ -479,16 +481,19 @@ export function ReviewView({
                 </p>
               )}
               <div className="actions">
-                <button disabled={busy || !!hint} onClick={showHint}>
+                <button
+                  disabled={busy || !!hint}
+                  title="首字提示（Alt+H）"
+                  aria-keyshortcuts="Alt+H"
+                  onClick={showHint}
+                >
                   首字提示
                 </button>
                 <button
                   className="primary"
-                  disabled={
-                    busy ||
-                    !answer.trim() ||
-                    (question.dimension === "listening" && !played)
-                  }
+                  disabled={busy || !canSubmit}
+                  title="提交回答（Ctrl+Enter）"
+                  aria-keyshortcuts="Control+Enter"
                   onClick={() => submit(false)}
                 >
                   提交回答
@@ -535,6 +540,8 @@ export function ReviewView({
                 )}
                 {question.dimension === "listening" && (
                   <button
+                    title="再听一次（Alt+R）"
+                    aria-keyshortcuts="Alt+R"
                     onClick={() => {
                       setReplaying(true);
                       void play();
@@ -638,13 +645,18 @@ export function ReviewView({
             >
               刷新
             </button>
+            {mode !== "history" && (
+              <details className="review-rules muted">
+                <summary>{special ? "专项规则" : "复习规则"}</summary>
+                <p>
+                  {special
+                    ? "按薄弱维度练习。提前答对会保存历史；退出专项需要三次到期、无提示的正确回答。"
+                    : "词义与听力分别安排。自由浏览不计测验；提前答对不会延长间隔。"}
+                </p>
+              </details>
+            )}
           </div>
-          <p className="muted">
-            {special
-              ? "按薄弱维度练习。提前答对会保存历史；退出专项需要三次到期、无提示的正确回答。"
-              : "词义与听力分别安排。自由浏览不计测验；提前答对不会延长间隔。"}
-          </p>
-          {mode !== "history" && (
+          {mode !== "history" && (!!round.pending.length || !!ready.length) && (
             <div className="actions round-actions">
               {round.pending.length > 0 && (
                 <>
@@ -749,7 +761,6 @@ export function ReviewView({
                     <p key={r}>{r}</p>
                   ))}
                   <button
-                    className="primary"
                     disabled={busy || !unit.available || !!round.pending.length}
                     onClick={() => begin(unit)}
                   >

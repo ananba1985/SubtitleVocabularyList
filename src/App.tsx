@@ -1,7 +1,14 @@
 import { Appearance, startPage } from "./components/Appearance";
 import { HomeView } from "./components/HomeView";
 import { UiIcon } from "./components/UiIcon";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import { listen } from "@tauri-apps/api/event";
 import { call, message, terminal } from "./api";
 import type {
@@ -116,6 +123,13 @@ export default function App() {
   const settingsSaveInFlight = useRef(false);
   const settingsDraft = settings && { ...settings, ...settingsEdits };
   const settingsDirty = Object.keys(settingsEdits).length > 0;
+  useLayoutEffect(() => {
+    if (settingsDirty) {
+      settingsFields.current
+        ?.querySelector(":focus")
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [settingsDirty]);
   const editSettings = (fields: Partial<Settings>) => {
     if (!settings || settingsSaveInFlight.current) return;
     setSettingsEdits((current) => {
@@ -189,16 +203,17 @@ export default function App() {
   const episodePosition = useRef(initialEpisodePosition);
   const [assessmentPreparation, setAssessmentPreparation] =
     useState<AssessmentPreparationContext | null>(null);
-  const shortcuts = settingsDraft
-    ? [
-        ["划词", settingsDraft.selectionShortcut],
-        ["截图", settingsDraft.ocrShortcut],
-        ["查词", settingsDraft.inputShortcut],
-        ["翻译并替换", settingsDraft.replacementShortcut],
-      ]
-    : [];
+  const shortcutsFor = (values: Settings | null) =>
+    values
+      ? [
+          ["划词", values.selectionShortcut],
+          ["截图", values.ocrShortcut],
+          ["查词", values.inputShortcut],
+          ["翻译并替换", values.replacementShortcut],
+        ]
+      : [];
   const seen = new Map<string, string>();
-  const collisions = shortcuts.flatMap(([label, key]) => {
+  const collisions = shortcutsFor(settingsDraft).flatMap(([label, key]) => {
     if (!key) return [];
     const id = key
       .toLowerCase()
@@ -501,12 +516,12 @@ export default function App() {
       {help && (
         <Modal label="快捷键说明" busy={false} onClose={() => setHelp(false)}>
           <div className="toolbar">
-            <h2>快捷键</h2>
+            <h2>快捷键说明</h2>
             <button onClick={() => setHelp(false)}>关闭</button>
           </div>
           <dl className="shortcut-list">
             {[
-              ...shortcuts,
+              ...shortcutsFor(settings),
               ["播放或暂停", "空格"],
               ["前后定位", "← / →"],
               ["全屏", "F11"],
@@ -1129,39 +1144,37 @@ export default function App() {
                 {collisions.join("，")}，请修改后保存。
               </div>
             )}
-            <div className="settings-save">
-              <p className="muted" role="status">
-                {settingsDirty
-                  ? "有未保存的设置。保存后生效。"
-                  : "设置已应用。"}
-              </p>
-              <button
-                disabled={!settingsDirty || settingsSaving}
-                onClick={() => setSettingsEdits({})}
-              >
-                放弃修改
-              </button>
-              <button
-                className="primary"
-                disabled={
-                  !settingsDirty || settingsSaving || !!collisions.length
-                }
-                onClick={() =>
-                  persistSettings(() =>
-                    call("settings_update", { settings: settingsDraft }),
-                  )
-                    .then((saved) => {
-                      if (!saved) return;
-                      setSettingsEdits({});
-                      setNotice("本地设置已保存。");
-                      call("native_status").then(setNative).catch(report);
-                    })
-                    .catch(report)
-                }
-              >
-                {settingsSaving ? "正在保存…" : "保存设置"}
-              </button>
-            </div>
+            {settingsDirty && (
+              <div className="settings-save">
+                <p className="muted" role="status">
+                  有未保存的设置，保存后生效。
+                </p>
+                <button
+                  disabled={settingsSaving}
+                  onClick={() => setSettingsEdits({})}
+                >
+                  放弃修改
+                </button>
+                <button
+                  className="primary"
+                  disabled={settingsSaving || !!collisions.length}
+                  onClick={() =>
+                    persistSettings(() =>
+                      call("settings_update", { settings: settingsDraft }),
+                    )
+                      .then((saved) => {
+                        if (!saved) return;
+                        setSettingsEdits({});
+                        setNotice("本地设置已保存。");
+                        call("native_status").then(setNative).catch(report);
+                      })
+                      .catch(report)
+                  }
+                >
+                  {settingsSaving ? "正在保存…" : "保存设置"}
+                </button>
+              </div>
+            )}
           </section>
         )}
       </main>

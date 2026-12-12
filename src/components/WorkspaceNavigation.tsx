@@ -58,6 +58,9 @@ export function WorkspaceNavigation({
     if (auxiliaryCurrent) setExpanded(true);
   }, [current, auxiliaryCurrent]);
 
+  const taskStatus =
+    (failed ? "，有任务失败" : "") +
+    (activeTasks ? `，${activeTasks} 个任务进行中` : "");
   const item = (tab: WorkspaceTab) => (
     <button
       type="button"
@@ -65,7 +68,8 @@ export function WorkspaceNavigation({
       title={workspaceLabels[tab]}
       aria-label={
         workspaceLabels[tab] +
-        (tab === "reviews" && due ? "，" + due + " 项到期" : "")
+        (tab === "reviews" && due ? "，" + due + " 项到期" : "") +
+        (tab === "tasks" ? taskStatus : "")
       }
       aria-current={current === tab ? "page" : undefined}
       onClick={() => {
@@ -118,7 +122,7 @@ export function WorkspaceNavigation({
             type="button"
             className="workspace-nav-toggle"
             title="更多功能"
-            aria-label="更多功能"
+            aria-label={"更多功能" + (expanded ? "" : taskStatus)}
             aria-expanded={expanded}
             aria-controls="workspace-auxiliary"
             onClick={() => setExpanded((value) => !value)}
@@ -145,19 +149,29 @@ export function WorkspaceNavigation({
           </button>
           <div id="workspace-auxiliary" hidden={!expanded}>
             {auxiliary.map(item)}
+            <button
+              type="button"
+              title="快捷键说明（F1）"
+              aria-label="快捷键说明"
+              aria-haspopup="dialog"
+              aria-keyshortcuts="F1"
+              onClick={onHelp}
+            >
+              <UiIcon name="help" />
+              <span>快捷键说明</span>
+              <span className="nav-key" aria-hidden="true">
+                F1
+              </span>
+            </button>
           </div>
         </div>
       </nav>
-      <button
-        className="shortcut-help with-icon"
-        title="快捷键说明（F1）"
-        aria-label="快捷键说明"
-        onClick={onHelp}
+      <div
+        className="sidebar-footer"
+        role="status"
+        aria-label={network}
+        title={version ? `${network} · v${version}` : network}
       >
-        <UiIcon name="help" />
-        <span>快捷键 · F1</span>
-      </button>
-      <div className="sidebar-footer" title={network}>
         <span
           className={`offline-dot${offline ? " is-offline" : ""}`}
           aria-hidden="true"

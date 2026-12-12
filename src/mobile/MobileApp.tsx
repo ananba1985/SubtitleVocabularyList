@@ -423,10 +423,6 @@ export default function MobileApp() {
           )}
           {page === "account" && (
             <>
-              <details className="mobile-card mobile-account-options">
-                <summary>外观设置</summary>
-                <Appearance mobile />
-              </details>
               <div className="mobile-account-toolbar">
                 <label className="check-label">
                   <input
@@ -436,16 +432,47 @@ export default function MobileApp() {
                   />
                   手动离线
                 </label>
-                <button
-                  className="with-icon"
-                  onClick={() => {
-                    setAccountTasksOpen(true);
-                    accountTasks.current?.querySelector("summary")?.focus();
-                  }}
+                <details
+                  className="mobile-account-tasks"
+                  ref={accountTasks}
+                  open={accountTasksOpen}
+                  onToggle={(event) =>
+                    setAccountTasksOpen(event.currentTarget.open)
+                  }
                 >
-                  <UiIcon name="tasks" /> 后台任务
-                  {activeTasks ? `（${activeTasks} 个进行中）` : ""}
-                </button>
+                  <summary>
+                    后台任务{activeTasks ? `（${activeTasks} 个进行中）` : ""}
+                  </summary>
+                  {accountTasksOpen && (
+                    <TasksView
+                      tasks={tasks}
+                      refreshKey={refreshKey}
+                      sourceCount={info?.sourceCount ?? 0}
+                      openEpisode={(sourceId) => {
+                        episodePosition.current = {
+                          ...initialEpisodePosition,
+                          sourceId,
+                        };
+                        setEpisodePanel(null);
+                        setLearning("preview");
+                        setPage("learning");
+                      }}
+                      returnToPreparation={
+                        assessmentPreparation
+                          ? () => {
+                              setLearning("assessment");
+                              setPage("learning");
+                            }
+                          : undefined
+                      }
+                      cancel={(taskId) => {
+                        call("task_cancel", { taskId })
+                          .then(refresh)
+                          .catch((e) => setError(message(e)));
+                      }}
+                    />
+                  )}
+                </details>
               </div>
               {info && settings && capabilities?.synchronization && (
                 <MobileAccount
@@ -456,44 +483,9 @@ export default function MobileApp() {
                   autoNotice={automaticSync.notice}
                 />
               )}
-              <details
-                className="mobile-card mobile-account-options"
-                ref={accountTasks}
-                open={accountTasksOpen}
-                onToggle={(event) =>
-                  setAccountTasksOpen(event.currentTarget.open)
-                }
-              >
-                <summary>任务记录</summary>
-                {accountTasksOpen && (
-                  <TasksView
-                    tasks={tasks}
-                    refreshKey={refreshKey}
-                    sourceCount={info?.sourceCount ?? 0}
-                    openEpisode={(sourceId) => {
-                      episodePosition.current = {
-                        ...initialEpisodePosition,
-                        sourceId,
-                      };
-                      setEpisodePanel(null);
-                      setLearning("preview");
-                      setPage("learning");
-                    }}
-                    returnToPreparation={
-                      assessmentPreparation
-                        ? () => {
-                            setLearning("assessment");
-                            setPage("learning");
-                          }
-                        : undefined
-                    }
-                    cancel={(taskId) => {
-                      call("task_cancel", { taskId })
-                        .then(refresh)
-                        .catch((e) => setError(message(e)));
-                    }}
-                  />
-                )}
+              <details className="mobile-card mobile-account-options">
+                <summary>外观设置</summary>
+                <Appearance mobile />
               </details>
               <details className="mobile-card mobile-account-options">
                 <summary>本机资源</summary>

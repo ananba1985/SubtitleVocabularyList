@@ -1,7 +1,9 @@
-﻿param([string]$ResourcesDirectory='.tools\release-resources',[switch]$SkipToolBuild,[switch]$CheckOnly,[switch]$NoPause)
+﻿param([string]$ResourcesDirectory='.tools\release-resources',[switch]$SkipToolBuild,[switch]$CheckOnly,[switch]$NoPause,[switch]$FullRelease)
 $ErrorActionPreference='Stop'
 $svlWorkspace=$PSScriptRoot
 $svlScripts=Join-Path $svlWorkspace 'scripts'
+$svlReleaseRoot=Join-Path $svlWorkspace 'release'
+if($FullRelease){$svlReleaseRoot=Join-Path $svlReleaseRoot 'full'}
 $svlExitCode=0
 $svlPreviousPath=$env:Path
 $svlTranscriptStarted=$false
@@ -37,8 +39,13 @@ $svlSourceJson=& python -X utf8 (Join-Path $svlScripts 'package-source.py') @svl
 if($LASTEXITCODE -ne 0){throw '无法读取本地打包源码。'}
 $svlSource=$svlSourceJson | ConvertFrom-Json
 Write-Host "本地源码清单：$($svlSource.fileCount) 个文件，跳过 $($svlSource.skipped) 个非源码新增项。基准提交仅供追溯：$($svlSource.baseCommit)"
+if($FullRelease){
+    Write-Host '完整发行模式，生成安装包、独立运行目录、源码材料和校验清单。'
+}else{
+    Write-Host '日常打包模式，只输出安装 EXE。'
+}
 if($CheckOnly){
-    $svlDelivery=Join-Path $svlWorkspace ('release/'+$svlVersion)
+    $svlDelivery=Join-Path $svlReleaseRoot $svlVersion
     Write-Output ('预检结束，退出码 0；正式打包输出目录：'+$svlDelivery)
     Write-Output '本次只检查前置条件并保存执行记录，没有清理、编译、下载、启动或安装程序。'
     return
@@ -48,7 +55,7 @@ $svlFrozenScripts=Join-Path $svlSnapshot 'scripts'
 & node (Join-Path $svlFrozenScripts 'version.mjs') check
 if($LASTEXITCODE -ne 0){throw '打包快照中的版本不一致。'}
 $svlVersion=(Get-Content -LiteralPath (Join-Path $svlSnapshot 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
-$svlDelivery=Join-Path $svlWorkspace ('release/'+$svlVersion)
+$svlDelivery=Join-Path $svlReleaseRoot $svlVersion
 $svlTools=Join-Path $svlWorkspace '.tools'
 $svlDictionaries=Join-Path $svlTools 'release-dictionaries'
 & python -X utf8 (Join-Path $svlFrozenScripts 'prepare-base-dictionary.py') --release-dir $svlDictionaries --tools-root $svlTools
@@ -95,29 +102,7 @@ foreach($svlItem in $svlManifest){
 foreach($svlItem in $svlDictionaryFiles){
     if((Get-FileHash -LiteralPath (Join-Path $svlDictionaries $svlItem.path)).Hash.ToLowerInvariant() -ne $svlItem.sha256){throw 'Reference dictionaries changed during packaging; prepare them again.'}
 }
-$svlInstallers=@(Get-ChildItem -LiteralPath (Join-Path $svlWorkspace 'src-tauri/target/release/bundle/nsis') -Filter ('SubtitleVocabularyList_'+$svlVersion+'_*-setup.exe'))
-if($svlInstallers.Count -ne 1){throw 'Expected one NSIS installer.'}
-New-Item -ItemType Directory -Path $svlDelivery -Force | Out-Null
-Copy-Item -LiteralPath $svlInstallers[0].FullName -Destination $svlDelivery
-$svlStandalone=Join-Path $svlDelivery 'standalone'
-New-Item -ItemType Directory -Path $svlStandalone -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $svlWorkspace 'src-tauri/target/release/SubtitleVocabularyList.exe') -Destination $svlStandalone -Force
-# Copy contents rather than the directory itself to support repeated manual packaging.
-$svlStandaloneTools=Join-Path $svlStandalone 'tools'
-New-Item -ItemType Directory -Path $svlStandaloneTools -Force | Out-Null
-Get-ChildItem -LiteralPath $svlResources -Force | Copy-Item -Destination $svlStandaloneTools -Recurse -Force
-& (Join-Path $svlFrozenScripts 'copy-release-dictionaries.ps1') -InstallDirectory $svlStandalone
-[IO.File]::WriteAllText((Join-Path $svlStandalone 'README.txt'),
-    "Run SubtitleVocabularyList.exe from this directory. Keep the tools and Data/dictionaries directories beside it.`r`nUser data and caches are stored in the Data subdirectory beside the executable. Reference dictionary updates replace only the packaged dictionary files, not vocabulary.sqlite3 or learning records. This standalone directory is separate from an installed application's Data directory.`r`n",
-    [Text.UTF8Encoding]::new($false))
-
-& (Join-Path $svlFrozenScripts 'export-release-source.ps1') -OutputDirectory $svlDelivery -SourceArchive $svlArchive -BaseCommit $svlSource.baseCommit
-$svlOutputs=@($svlInstallers[0].Name,('SubtitleVocabularyList_'+$svlVersion+'_source-materials.zip'))
-$svlOutputs+=Get-ChildItem -LiteralPath $svlStandalone -Recurse -File | ForEach-Object {$_.FullName.Substring($svlDelivery.Length+1).Replace('\','/')}
-$svlSums=foreach($svlName in $svlOutputs){(Get-FileHash -LiteralPath (Join-Path $svlDelivery $svlName)).Hash.ToLowerInvariant()+'  '+$svlName}
-$svlSums | Set-Content -LiteralPath (Join-Path $svlDelivery 'SHA256SUMS.txt') -Encoding utf8
-Write-Output "Release installer: $svlDelivery"
-Write-Output "Standalone executable: $(Join-Path $svlStandalone 'SubtitleVocabularyList.exe')"
+& (Join-Path $svlFrozenScripts 'publish-windows-package.ps1') -Version $svlVersion -OutputDirectory $svlDelivery -FullRelease:$FullRelease -SourceArchive $svlArchive -BaseCommit $svlSource.baseCommit
 } | Out-Host
 } catch {
     $svlExitCode=1

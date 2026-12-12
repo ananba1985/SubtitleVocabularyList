@@ -581,8 +581,10 @@ impl Engine {
             half_width + 8.0,
             (width as f64 - half_width - 8.0).max(half_width + 8.0),
         );
+        // Scope the Chinese font to our overlay. The default sans-serif fallback
+        // can mix Japanese and Chinese fonts with different weights in one line.
         let data = format!(
-            "{{\\an{}\\pos({x},{y})\\fs{font}\\bord2\\shad1\\c&HFFFFFF&}}{}",
+            "{{\\an{}\\pos({x},{y})\\fnMicrosoft YaHei\\b700\\fs{font}\\bord2\\shad1\\c&HFFFFFF&}}{}",
             if below { 8 } else { 2 },
             escaped
         );

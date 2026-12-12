@@ -125,9 +125,9 @@ OCR 核对原文后可选择原声区间、手动试听并用于确认收录；�
 
 本机验证使用 Node.js 22、pnpm 10、Rust 1.95 和 Visual C++ 工具链。执行 `pnpm install` 后，可使用以下入口：
 
-常用的三个入口均放在项目根目录：[本地调试运行.ps1](本地调试运行.ps1) 用于本地调试运行，[本地打包运行.ps1](本地打包运行.ps1) 生成本地调试 exe，[生成安装包.ps1](生成安装包.ps1) 生成安装包和独立运行目录。内部辅助脚本仍放在 `scripts/`。
+常用的三个入口均放在项目根目录：[本地调试运行.ps1](本地调试运行.ps1) 用于本地调试运行，[本地打包运行.ps1](本地打包运行.ps1) 生成本地调试 exe，[生成安装包.ps1](生成安装包.ps1) 默认只生成一个 Windows 安装 EXE。内部辅助脚本仍放在 `scripts/`。
 
-手动打包可直接双击 [生成安装包.cmd](生成安装包.cmd)，或右键同名 `.ps1` 选择“使用 PowerShell 运行”。默认结束后停留显示结果，入口执行记录保存在 `.local/package-logs/`，离线工具另有详细构建日志；失败会显示具体位置并保留非零退出码。打包直接使用本地源码快照，未提交的修改和未跟踪文件不会阻止打包。安装器和源码包使用同一份快照。脚本不会提交、还原或删除工作区的改动。`pnpm desktop:package` 在原终端返回，不额外等待按键。
+手动打包可直接双击 [生成安装包.cmd](生成安装包.cmd)，或右键同名 `.ps1` 选择“使用 PowerShell 运行”。默认结束后停留显示结果，入口执行记录保存在 `.local/package-logs/`，离线工具另有详细构建日志；失败会显示具体位置并保留非零退出码。打包直接使用本地源码快照，未提交的修改和未跟踪文件不会阻止打包。选择完整发行时，安装器和源码包使用同一份快照。脚本不会提交、还原或删除工作区的改动。`pnpm desktop:package` 在原终端返回，不额外等待按键。
 
 打包前可执行 `powershell -NoProfile -ExecutionPolicy Bypass -File 生成安装包.ps1 -CheckOnly`。预检统计本地源码清单，检查开发命令、版本、构建目录内的运行进程、前端依赖和所选模式的工具及资源。通过返回 0，存在实际阻塞时列出原因和处理方法并返回 1。`pnpm desktop:package -CheckOnly` 检查复用工具的模式。预检只保存执行记录，不清理、编译、下载或启动应用；通过后仍需手动打包。
 
@@ -141,7 +141,8 @@ OCR 核对原文后可选择原声区间、手动试听并用于确认收录；�
 - 开发启动仅扫描前端相关内容，排除原生构建、工具源码和运行资料；本机新依赖缓存/WebView 数据目录的首次界面约 1.3 秒，代码编译另计，见[启动性能记录](docs/testing/performance-results.md#6-开发启动扫描瓶颈与修复)。
 - 双击根目录 `本地调试运行.cmd`：使用相同开发环境启动，调试命令结束后不暂停专用控制台；从已有终端启动时返回该终端提示符。
 - `pnpm desktop:build`：手动生成本地调试 exe，输出 `.local/build/SubtitleVocabularyList.exe` 和 `run-local.ps1`；使用本机开发资源，不生成安装包，可在未提交代码上执行。
-- `pnpm desktop:package`：手动发布打包，复用已准备的离线发行资源；输出 `release/<版本>/` 下的安装包、`standalone/SubtitleVocabularyList.exe` 及其 `tools/`、对应源码材料和摘要。无需先提交，不自动安装。
+- 双击 `生成安装包.cmd` 或运行 `pnpm desktop:package`，默认只输出 `release/<版本>/SubtitleVocabularyList_<版本>_x64-setup.exe`。后者复用已准备的离线工具。安装包的 SHA256 保存在执行记录中。
+- 需要独立运行目录、源码材料和校验清单时，运行 `pnpm desktop:package -FullRelease` 或向根目录脚本传入 `-FullRelease`。完整发行输出至 `release/full/<版本>/`，与日常安装包分开。对外发布前仍需核对对应源码和许可，见[播放器组件记录](scripts/mpv-runtime-notice.md)。
 
 需要传入目录或首次构建发行工具时，可直接执行脚本：
 

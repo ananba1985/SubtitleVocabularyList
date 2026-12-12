@@ -5,7 +5,7 @@ $svlSourceRoot=Split-Path $PSScriptRoot -Parent
 & node (Join-Path $PSScriptRoot 'version.mjs') check
 if($LASTEXITCODE -ne 0){throw 'Application versions are inconsistent.'}
 $svlVersion=(Get-Content -LiteralPath (Join-Path $svlSourceRoot 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).version
-if(-not $OutputDirectory){$OutputDirectory='release/'+$svlVersion}
+if(-not $OutputDirectory){$OutputDirectory='release/full/'+$svlVersion}
 $svlStage=Join-Path $svlWorkspace ('.tools/source-materials-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $svlStage -Force | Out-Null
 $svlOwnArchive=Join-Path $svlStage ('SubtitleVocabularyList-'+$svlVersion+'.zip')

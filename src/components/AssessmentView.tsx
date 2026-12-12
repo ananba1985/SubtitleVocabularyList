@@ -43,7 +43,13 @@ const quickDefaults: AssessmentConfig = {
 };
 
 function isQuickPreset(config: AssessmentConfig) {
-  const preset = { ...quickDefaults, questionCount: config.questionCount };
+  const preset = {
+    ...quickDefaults,
+    questionCount: config.questionCount,
+    questionTypes: config.questionTypes.includes("listening")
+      ? [...quickDefaults.questionTypes, "listening"]
+      : quickDefaults.questionTypes,
+  };
   return (
     [10, 20, 30].includes(config.questionCount) &&
     (Object.keys(preset) as (keyof AssessmentConfig)[]).every(
@@ -283,13 +289,27 @@ export function AssessmentView({
     (total, group) => total + group.preparedTargets,
     0,
   );
-  const gaps = types.flatMap((type) => {
-    const missing = preview?.quotas.reduce(
-      (total, q) => total + (q.questionType === type ? q.unfilled : 0),
-      0,
-    );
-    return missing ? [assessmentTypeNames[type] + " " + missing + " 题"] : [];
-  });
+  const byType = types
+    .filter((type) => config.questionTypes.includes(type))
+    .map((type) => {
+      const quotas =
+        preview?.quotas.filter((q) => q.questionType === type) ?? [];
+      return {
+        name: assessmentTypeNames[type],
+        planned: quotas.reduce((sum, q) => sum + q.planned, 0),
+        available: quotas.reduce((sum, q) => sum + q.available, 0),
+        missing: quotas.reduce((sum, q) => sum + q.unfilled, 0),
+      };
+    });
+  const gaps = byType
+    .filter((row) => row.missing)
+    .map((row) => row.name + " " + row.missing + " 题");
+  const sourceWarning = preview?.warnings.find(
+    (text) =>
+      text.startsWith("未找到可用的本地英语声音") ||
+      text.startsWith("自动出题暂不可用"),
+  );
+  const withListening = quick.questionTypes.includes("listening");
   return (
     <div className="assessment-view">
       {error && (
@@ -518,7 +538,7 @@ export function AssessmentView({
         ) : (
           <div className="assessment-quick">
             <h2>高频单词摸底</h2>
-            <p>从词频排名前 3,000 的单词中抽题，看看哪些词能认出、能写出。</p>
+            <p>从词频前 3,000 名中自动选题，优先测你还没答过的词。</p>
             <div
               className="assessment-length"
               role="group"
@@ -529,20 +549,39 @@ export function AssessmentView({
                   key={count}
                   aria-pressed={count === quick.questionCount}
                   disabled={busy}
-                  onClick={() =>
-                    setQuick({ ...quickDefaults, questionCount: count })
-                  }
+                  onClick={() => setQuick({ ...quick, questionCount: count })}
                 >
                   {count} 题
                 </button>
               ))}
             </div>
+            <label className="assessment-check">
+              <input
+                type="checkbox"
+                checked={withListening}
+                disabled={busy}
+                onChange={(e) =>
+                  setQuick({
+                    ...quick,
+                    questionTypes: e.target.checked
+                      ? [...quickDefaults.questionTypes, "listening"]
+                      : quickDefaults.questionTypes,
+                  })
+                }
+              />
+              加入听音识义
+            </label>
             <p className="assessment-summary">
-              词义辨识 {quick.questionCount / 2} 题　·　语境填空{" "}
-              {quick.questionCount / 2} 题
+              {preview
+                ? byType
+                    .map((row) => row.name + " " + row.planned + " 题")
+                    .join("　·　")
+                : "正在分配题型…"}
             </p>
             <p className="muted">
-              每题提交后看解析。可以随时暂停，下次接着答。
+              {withListening
+                ? "听力题可使用本地英语语音，听完再选答案。"
+                : "每题提交后看解析。可以随时暂停，下次接着答。"}
             </p>
           </div>
         )}
@@ -558,7 +597,7 @@ export function AssessmentView({
           ) : previewError ? (
             <p className="error">{previewError}</p>
           ) : previewBusy ? (
-            <p className="muted">正在核对可用题目…</p>
+            <p className="muted">正在匹配本地词典、例句与字幕…</p>
           ) : preview?.canStart ? (
             <>
               <div>
@@ -589,7 +628,10 @@ export function AssessmentView({
                     当前能出 {config.questionCount - preview.missingSlots} /{" "}
                     {config.questionCount} 题
                   </strong>
-                  <p>还缺{gaps.join("、")}。可调整题型和题量，或补充题库。</p>
+                  <p>
+                    还缺{gaps.join("、")}。
+                    {sourceWarning ?? "请调整题型、范围或题量。"}
+                  </p>
                 </div>
                 {custom && (
                   <button
@@ -607,17 +649,30 @@ export function AssessmentView({
             )
           )}
         </div>
+        {sourceWarning && preview?.canStart && (
+          <p className="muted">{sourceWarning}</p>
+        )}
       </section>
       <AssessmentHistory onOpen={setReportId} />
       {preview && (
         <details className="assessment-preview">
           <summary>查看出题范围与分布</summary>
+          <p>
+            {byType
+              .map((row) => row.name + "可出 " + row.available + " 题")
+              .join(" · ")}
+          </p>
+          <p className="muted">
+            同一个词可以有多种题型，每轮只考一次。词频排名会合并同一词的不同形式。自动出题会核对词义和语境，缺少可靠材料的词暂不纳入。
+          </p>
+          <p className="muted">
+            材料来自本地词典、已有双语例句和字幕、内置题与已发布的自建题。入选的例句随测试历史保存。
+          </p>
           {preview.coverage.map((c) => (
             <p key={c.catalogId}>
               {preview.catalogs.find((x) => x.id === c.catalogId)?.title} ·
-              原范围 {c.topN} · 词频目标 {c.rawTargets}／归并词元{" "}
-              {c.lexemeTargets} · 有已批准题目的目标 {c.preparedTargets} ·
-              缺题目标 {c.missingTargets}
+              排名前 {c.topN} · 归并后 {c.lexemeTargets} 个 · 可测{" "}
+              {c.preparedTargets} 个
             </p>
           ))}
           {preview.warnings.map((w) => (
@@ -663,13 +718,13 @@ export function AssessmentView({
         aria-controls={bankOpen ? "assessment-bank-panel" : undefined}
         className="text-button"
       >
-        {inventory.indexReady ? "管理题库" : "查看词频目录准备方法"}
+        {inventory.indexReady ? "管理自建题库" : "查看词频目录准备方法"}
       </button>
       {bankOpen && (
         <section className="assessment-bank-panel" id="assessment-bank-panel">
           <div className="assessment-line">
             <h2 tabIndex={-1} ref={preparationHeading}>
-              题库准备与核对
+              自建题库（可选）
             </h2>
             <button
               className="text-button"

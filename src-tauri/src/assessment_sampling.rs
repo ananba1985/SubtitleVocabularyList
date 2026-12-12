@@ -3,7 +3,8 @@ mod starter;
 use crate::{
     assessment::{FrozenItem, SamplingSnapshot},
     assessment_bank::{
-        AssessmentConfig, BankItem, FrequencyCatalog, POLICY, QuestionDraft, TYPES, safe_audio_path,
+        AssessmentConfig, BankItem, FrequencyCatalog, POLICY, QuestionDraft, TYPES, automatic,
+        safe_audio_path,
     },
     error::AppError,
     store::Store,
@@ -56,6 +57,7 @@ pub(crate) struct Inventory {
     pub preview: AssessmentPreview,
     items: Vec<BankItem>,
     recent: HashSet<String>,
+    answered: BTreeSet<String>,
 }
 fn identity(item: &BankItem) -> String {
     format!("{}:{}", item.kind, item.lexeme_key)
@@ -93,6 +95,11 @@ pub(crate) fn load_inventory(
     let mut coverage = vec![];
     let mut items = vec![];
     let mut warnings = vec![];
+    let voice = if types.contains(&"listening") {
+        automatic::voice(c)?
+    } else {
+        None
+    };
     let mut remainder_rotation = 0;
     for (cat_index, cat) in catalogs.iter().enumerate() {
         let n = if cat.kind == "word" {
@@ -183,6 +190,19 @@ pub(crate) fn load_inventory(
                 items.push(item);
             }
         }
+        match automatic::questions(store, c, &targets, &config.question_types, voice.as_deref()) {
+            Ok(automatic) => {
+                for item in automatic {
+                    if seen.insert((item.lexeme_key.clone(), item.question_type.clone())) {
+                        items.push(item);
+                    }
+                }
+            }
+            Err(error) => warnings.push(format!(
+                "自动出题暂不可用，已保留内置和已发布的题目。{}",
+                error.message
+            )),
+        }
         let ready = items[start..]
             .iter()
             .map(|i| &i.lexeme_key)
@@ -258,6 +278,12 @@ pub(crate) fn load_inventory(
         q.query_map([cutoff], |r| r.get::<_, String>(0))?
             .collect::<Result<HashSet<_>, _>>()?
     };
+    // Unanswered positions reserved in an unfinished session are recent,
+    // but do not count as attempts once the avoidance window expires.
+    let answered = c.prepare(
+        "SELECT DISTINCT json_extract(i.snapshot_json,'$.kind')||':'||json_extract(i.snapshot_json,'$.lexemeKey')
+         FROM assessment_answers a JOIN assessment_session_items i ON i.id=a.session_item_id",
+    )?.query_map([], |r| r.get::<_,String>(0))?.collect::<Result<BTreeSet<_>,_>>()?;
     let recent_sorted = recent.iter().collect::<BTreeSet<_>>();
     let revision = digest(&serde_json::to_vec(&(
         POLICY,
@@ -268,6 +294,7 @@ pub(crate) fn load_inventory(
             .map(|i| (&i.id, i.revision))
             .collect::<Vec<_>>(),
         recent_sorted,
+        &answered,
     ))?);
     let mut inventory = Inventory {
         preview: AssessmentPreview {
@@ -283,6 +310,7 @@ pub(crate) fn load_inventory(
         },
         items,
         recent,
+        answered,
     };
     let (selection, missing) = inventory.select("preview", true);
     inventory.preview.missing_slots = missing;
@@ -304,6 +332,18 @@ pub(crate) fn load_inventory(
         .iter()
         .filter(|i| inventory.recent.contains(&identity(&inventory.items[**i])))
         .count();
+    if voice.is_none()
+        && inventory
+            .preview
+            .quotas
+            .iter()
+            .any(|q| q.question_type == "listening" && q.unfilled > 0)
+    {
+        inventory
+            .preview
+            .warnings
+            .push("未找到可用的本地英语声音。请在本地设置中选择英语声音，或取消听音识义。".into());
+    }
     if missing > 0 {
         inventory.preview.warnings.push(format!(
             "当前缺少 {} 个不重复的配额位置，请调整范围／题量／题型，或补充并发布题库。",
@@ -323,7 +363,7 @@ impl Inventory {
     fn select(&self, seed: &str, with_recent: bool) -> (Vec<usize>, usize) {
         let mut slots = vec![];
         for quota in &self.preview.quotas {
-            for _ in 0..quota.planned {
+            if quota.planned > 0 {
                 let mut candidates = self
                     .items
                     .iter()
@@ -340,18 +380,20 @@ impl Inventory {
                     let i = &self.items[*index];
                     (
                         self.recent.contains(&identity(i)),
-                        digest(format!("{seed}:{}:{}", slots.len(), i.id).as_bytes()),
+                        self.answered.contains(&identity(i)),
+                        digest(format!("{seed}:{}", i.id).as_bytes()),
                     )
                 });
-                slots.push(candidates);
+                slots.extend(std::iter::repeat_n(candidates, quota.planned));
             }
         }
         let mut chosen = vec![None; slots.len()];
         let mut owner = HashMap::new();
         let mut order = (0..slots.len()).collect::<Vec<_>>();
         order.sort_by_key(|i| slots[*i].len());
-        for allow_recent in [false, true] {
-            if allow_recent && !with_recent {
+        // Match all possible new words before admitting older answers or recent repeats.
+        for tier in 0..=2 {
+            if tier == 2 && !with_recent {
                 break;
             }
             for slot in &order {
@@ -362,7 +404,7 @@ impl Inventory {
                         &mut owner,
                         &mut chosen,
                         &mut HashSet::new(),
-                        allow_recent,
+                        tier,
                     );
                 }
             }
@@ -377,20 +419,26 @@ impl Inventory {
         owners: &mut HashMap<String, usize>,
         chosen: &mut [Option<usize>],
         seen: &mut HashSet<String>,
-        allow_recent: bool,
+        tier: u8,
     ) -> bool {
-        for index in &slots[slot] {
-            let key = identity(&self.items[*index]);
-            if (!allow_recent && self.recent.contains(&key)) || !seen.insert(key.clone()) {
-                continue;
-            }
-            let previous = owners.get(&key).copied();
-            if previous
-                .is_none_or(|old| self.assign(old, slots, owners, chosen, seen, allow_recent))
-            {
-                owners.insert(key, slot);
-                chosen[slot] = Some(*index);
-                return true;
+        // Use an unclaimed word first. A displacement is needed only for
+        // competing quotas, not for every slot sharing the same candidate list.
+        for displace in [false, true] {
+            for index in &slots[slot] {
+                let key = identity(&self.items[*index]);
+                if (tier < 2 && self.recent.contains(&key))
+                    || (tier == 0 && self.answered.contains(&key))
+                    || owners.contains_key(&key) != displace
+                    || !seen.insert(key.clone())
+                {
+                    continue;
+                }
+                let previous = owners.get(&key).copied();
+                if previous.is_none_or(|old| self.assign(old, slots, owners, chosen, seen, tier)) {
+                    owners.insert(key, slot);
+                    chosen[slot] = Some(*index);
+                    return true;
+                }
             }
         }
         false

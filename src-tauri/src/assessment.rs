@@ -359,7 +359,7 @@ pub(crate) fn session_view(c: &Connection, id: &str) -> Result<AssessmentSession
             let item: FrozenItem = serde_json::from_str(&snapshot)?;
             let interaction: Interaction = serde_json::from_str(&raw)?;
             let prompt = if item.question_type == "listening" {
-                "请播放英语词语及例句，选择所考查表达的含义。".into()
+                "听录音，选择所读词语在这段语境中的含义。".into()
             } else {
                 item.content.prompt
             };

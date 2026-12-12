@@ -1,5 +1,7 @@
 //! Reference frequency catalogs and reviewed, immutable assessment banks.
 //! Nothing in this module inserts entries or changes regular review state.
+pub(crate) mod automatic;
+
 use crate::{
     application::{Application, assessment_model_content},
     error::AppError,

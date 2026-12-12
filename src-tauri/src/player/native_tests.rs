@@ -335,6 +335,34 @@ fn with_isolated_player(
 
 #[test]
 #[ignore = "requires a fresh output directory and a silent synthetic video"]
+fn pause_collection_preferences() {
+    with_isolated_player(|actor, _, _, _, _| {
+        let mut settings = actor.application.settings().unwrap();
+        settings.watch_auto_collect = true;
+        settings.watch_collect_delay_seconds = 12;
+        actor.application.save_settings(settings.clone()).unwrap();
+        control(actor, "configure", None, None);
+        assert!(actor.enabled);
+        actor.clock.arm(actor.state.revision, Instant::now());
+        actor.state.status = "counting".into();
+        actor.state.remaining_seconds =
+            actor.clock.remaining(actor.state.revision, Instant::now(), actor.delay);
+        assert_eq!(actor.state.remaining_seconds.unwrap().ceil(), 12.0);
+
+        settings.watch_auto_collect = false;
+        actor.application.save_settings(settings).unwrap();
+        control(actor, "configure", None, None);
+        assert!(!actor.enabled);
+        assert_eq!(actor.state.status, "cancelled");
+        assert!(actor.state.remaining_seconds.is_none());
+        let saved = actor.application.settings().unwrap();
+        assert!(!saved.watch_auto_collect);
+        assert_eq!(saved.watch_collect_delay_seconds, 12);
+    });
+}
+
+#[test]
+#[ignore = "requires a fresh output directory and a silent synthetic video"]
 fn series_queue_and_manual_order() {
     with_isolated_player(|actor, receiver, store, root, sample| {
         let paths = ["Demo Show S01E9", "Demo Show S01E10", "Demo.Show.S01E11"].map(|stem| {

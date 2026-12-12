@@ -11,6 +11,7 @@ import { WatchQuery, type WatchRequest } from "./WatchQuery";
 import { WatchOcr } from "./WatchOcr";
 import { WatchClip } from "./WatchClip";
 import { WatchTransport } from "./WatchTransport";
+import { WatchAutoCollect } from "./WatchAutoCollect";
 import { WatchPlaylist } from "./WatchPlaylist";
 import { RelatedEpisodes } from "./RelatedEpisodes";
 import { SourcePicker } from "./SourcePicker";
@@ -81,7 +82,6 @@ export function WatchView({
   useEffect(() => {
     if (state?.loaded) video.current?.focus({ preventScroll: true });
   }, [state?.sessionId, state?.loaded]);
-  const [delayDraft, setDelayDraft] = useState<string | null>(null);
   const [query, setQuery] = useState<
     (WatchRequest & { revision: number; playerSession: string }) | null
   >(null);
@@ -165,15 +165,6 @@ export function WatchView({
       setState(next);
     } catch (e) {
       setError(message(e));
-    }
-  };
-  const saveWatchPreferences = async (
-    fields: CommandArgs<"watch_settings_update">,
-  ) => {
-    try {
-      if (await savePreferences(fields)) await control("configure");
-    } catch (error) {
-      setError(message(error));
     }
   };
   useEffect(() => {
@@ -536,8 +527,24 @@ export function WatchView({
                       : status === "reading" || status === "awaiting_display"
                         ? "正在读取当前句…"
                         : status === "cancelled"
-                          ? "本次不自动收录"
+                          ? settings?.watchAutoCollect === false
+                            ? "自动收录已关闭"
+                            : "本次不自动收录"
                           : "";
+  const skipCurrent = () => {
+    if (state && (status === "counting" || status === "awaiting_display")) {
+      void control("cancel_auto", undefined, undefined, state.revision);
+    }
+  };
+  const autoCollect = settings && (
+    <WatchAutoCollect
+      enabled={settings.watchAutoCollect}
+      seconds={settings.watchCollectDelaySeconds}
+      saving={settingsSaving}
+      onEdit={skipCurrent}
+      save={savePreferences}
+    />
+  );
   const lookup = async (target: string, mode: "explain" | "translate") => {
     if (!context || !state || !target.trim()) return;
     await control("cancel_auto");
@@ -701,6 +708,7 @@ export function WatchView({
         )}
         {options && (
           <div className="watch-options">
+            {autoCollect}
             <SubtitleSettings
               key={state?.loaded ? (state.sourceId ?? "") : selected}
               sourceId={state?.loaded ? (state.sourceId ?? "") : selected}
@@ -712,38 +720,6 @@ export function WatchView({
               key={`shared:${state?.loaded ? (state.sourceId ?? "") : selected}`}
               sourceId={state?.loaded ? (state.sourceId ?? "") : selected}
             />
-            <label className="check-label">
-              <input
-                type="checkbox"
-                checked={settings?.watchAutoCollect ?? true}
-                disabled={!settings || settingsSaving}
-                onChange={(e) =>
-                  void saveWatchPreferences({ autoCollect: e.target.checked })
-                }
-              />
-              译文显示后自动收录整句
-            </label>
-            <label>
-              等待秒数{" "}
-              <input
-                type="number"
-                min="1"
-                value={delayDraft ?? settings?.watchCollectDelaySeconds ?? 5}
-                disabled={!settings || settingsSaving}
-                onChange={(e) => setDelayDraft(e.target.value)}
-                onBlur={async (e) => {
-                  if (delayDraft !== null) {
-                    const seconds = e.target.valueAsNumber;
-                    if (!Number.isInteger(seconds) || seconds < 1) {
-                      setError("请输入大于 0 的整数秒。");
-                    } else if (seconds !== settings?.watchCollectDelaySeconds) {
-                      await saveWatchPreferences({ delaySeconds: seconds });
-                    }
-                    setDelayDraft(null);
-                  }
-                }}
-              />
-            </label>
             <button
               disabled={!state?.loaded}
               onClick={() => void control("subtitle_dialog")}
@@ -798,22 +774,15 @@ export function WatchView({
       {studying && !preview && (
         <div className="watch-caption">
           <div className="watch-caption-heading">
-            <span role="status">{statusText || "已暂停 · 空格继续播放"}</span>
-            {status === "counting" && (
-              <button
-                className="text-button"
-                onClick={() =>
-                  void control(
-                    "cancel_auto",
-                    undefined,
-                    undefined,
-                    state.revision,
-                  )
-                }
-              >
-                本次不收录
-              </button>
-            )}
+            <div className="watch-caption-status">
+              <span role="status">{statusText || "已暂停 · 空格继续播放"}</span>
+              {status === "counting" && (
+                <button className="text-button" onClick={skipCurrent}>
+                  本次不收录
+                </button>
+              )}
+            </div>
+            {!options && autoCollect}
           </div>
           {context && (
             <>

@@ -83,6 +83,17 @@ details[open] > summary::before { transform:rotate(45deg); }
 .watch-caption { flex:none; padding:6px 12px; background:var(--ui-paper); border:1px solid var(--ui-line); border-radius:var(--ui-panel-radius); }
 .watch-caption-lines { max-height:clamp(4rem, 16dvh, 8rem); overflow:auto; overflow-wrap:anywhere; }
 .watch-caption-heading { justify-content:space-between; font-size:13px; color:var(--ui-muted); }
+.watch-caption-status, .watch-auto-collect { display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; }
+.watch-auto-collect { margin-left:auto; font-size:13px; color:var(--ui-muted); }
+.watch-options .watch-auto-collect { flex-basis:100%; margin-left:0; }
+.watch-auto-collect button[role=switch] { display:inline-flex; align-items:center; gap:6px; min-height:28px; padding:0 2px; background:transparent; border:0; color:var(--ui-ink); }
+.watch-auto-collect button span { display:flex; align-items:center; width:30px; height:17px; border-radius:99px; padding:2px; background:var(--ui-selection-line); }
+.watch-auto-collect button span::after { content:""; width:13px; height:13px; border-radius:50%; background:var(--ui-paper); }
+.watch-auto-collect [aria-checked=true] span { background:var(--ui-action); justify-content:flex-end; }
+.watch-auto-collect label { display:inline-flex; align-items:center; gap:5px; }
+.watch-auto-collect input[type=text] { min-height:26px; min-width:42px; padding:1px 4px; border-radius:6px; text-align:center; font-variant-numeric:tabular-nums; }
+.watch-auto-collect input:disabled { color:var(--ui-muted); background:var(--ui-surface); }
+.watch-auto-collect small { color:var(--ui-error); }
 .watch-caption-actions small { margin-right:auto; color:var(--ui-muted); }
 .watch-caption-heading .text-button,.watch-caption-actions .text-button { min-height:28px; padding:2px 4px; }
 .watch-sentence { font-size:18px; user-select:text; white-space:pre-wrap; margin-top:4px; }

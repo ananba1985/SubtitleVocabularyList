@@ -145,7 +145,22 @@ export default function App() {
     settingsSaveInFlight.current = true;
     setSettingsSaving(true);
     try {
-      setSettings(await write());
+      const saved = await write();
+      setSettings(saved);
+      // The native player survives navigation to the local settings page.
+      if (
+        saved.watchAutoCollect !== settings?.watchAutoCollect ||
+        saved.watchCollectDelaySeconds !== settings?.watchCollectDelaySeconds
+      ) {
+        await call("watch_control", {
+          control: {
+            action: "configure",
+            value: null,
+            text: null,
+            expectedRevision: null,
+          },
+        });
+      }
       return true;
     } finally {
       settingsSaveInFlight.current = false;

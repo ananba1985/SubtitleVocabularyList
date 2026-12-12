@@ -1912,7 +1912,12 @@ impl Actor {
                 self.clock.cancel();
                 self.pending_display = false;
                 self.state.remaining_seconds = None;
-                self.state.status = "cancelled".into();
+                // The new preferences apply on the next pause. Keep an existing
+                // receipt or an in-flight save visible for the current sentence.
+                if matches!(self.state.status.as_str(), "counting" | "awaiting_display") {
+                    self.state.status = "cancelled".into();
+                }
+                return Ok(());
             }
             "query_translation" => {
                 let query = self
@@ -2723,7 +2728,7 @@ impl Actor {
         self.state.remaining_seconds =
             self.clock
                 .remaining(self.state.revision, Instant::now(), self.delay);
-        if self.preview.is_none() && self.state.remaining_seconds.is_some_and(|n| n <= 0.0)
+        if self.enabled && self.preview.is_none() && self.state.remaining_seconds.is_some_and(|n| n <= 0.0)
             && visible
             && self.user_pause
             && self.engine.flag("pause")

@@ -135,23 +135,16 @@ pub(crate) fn natural_cmp(a: &str, b: &str) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| a.cmp(b))
 }
 pub fn video_file(path: &Path) -> bool {
-    path.is_file()
-        && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-            matches!(
-                e.to_ascii_lowercase().as_str(),
-                "mkv"
-                    | "mp4"
-                    | "avi"
-                    | "mov"
-                    | "webm"
-                    | "m4v"
-                    | "ts"
-                    | "mts"
-                    | "m2ts"
-                    | "wmv"
-                    | "flv"
-            )
-        })
+    path.is_file() && has_video_extension(path)
+}
+
+pub(crate) fn has_video_extension(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(
+            e.to_ascii_lowercase().as_str(),
+            "mkv" | "mp4" | "avi" | "mov" | "webm" | "m4v" | "ts" | "mts" | "m2ts" | "wmv" | "flv"
+        )
+    })
 }
 
 pub struct PlaybackFiles {

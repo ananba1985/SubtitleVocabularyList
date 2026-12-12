@@ -229,6 +229,10 @@ pub fn identify(file_name: &str) -> SubtitleQuery {
         .file_stem()
         .unwrap_or_default()
         .to_string_lossy();
+    identify_stem(file_name, &stem)
+}
+
+fn identify_stem(file_name: &str, stem: &str) -> SubtitleQuery {
     static EPISODE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)(?:s(?P<s>\d{1,3})[ ._-]*e(?P<e>\d{1,4})|(?P<x>\d{1,3})x(?P<y>\d{1,4})|第(?P<c>[零一二三四五六七八九十两\d]+)季[ ._-]*第?(?P<d>[零一二三四五六七八九十两\d]+)集)").unwrap()
     });
@@ -238,7 +242,7 @@ pub fn identify(file_name: &str) -> SubtitleQuery {
     static YEAR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?:^|[ ._(\[-])((?:19|20)\d{2})(?:$|[ ._)\]-])").unwrap()
     });
-    let capture = EPISODE.captures(&stem);
+    let capture = EPISODE.captures(stem);
     let mut result = SubtitleQuery {
         file_name: file_name.into(),
         languages: vec!["en".into(), "zh".into()],
@@ -274,17 +278,23 @@ pub fn identify(file_name: &str) -> SubtitleQuery {
     result
 }
 pub fn hint(store: &Store, source_id: &str) -> Result<SubtitleQuery, AppError> {
-    let path: String = store.connection()?.query_row(
+    let title: String = store.connection()?.query_row(
         "SELECT title FROM sources WHERE id=? AND kind='video'",
         [source_id],
         |r| r.get(0),
     )?;
-    let mut q = identify(
-        &Path::new(&path)
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy(),
-    );
+    // Desktop imports store the stem and may append track details. Android
+    // supplies a display name with its extension. Keep a final .S01E10 intact.
+    let name = title.split(" · 音轨 ").next().unwrap_or_default();
+    let name = Path::new(name)
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let mut q = if crate::playback::has_video_extension(Path::new(name.as_ref())) {
+        identify(&name)
+    } else {
+        identify_stem(&name, &name)
+    };
     if let Some(bundle) = store.subtitle_bundle(source_id)? {
         q.languages.retain(|lang| {
             !bundle
@@ -976,6 +986,26 @@ fn require_online(store: &Store) -> Result<(), AppError> {
 #[cfg(all(test, windows, feature = "desktop"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_context_from_episode_title_without_year() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let id = store
+            .add_source(&vocabulary::SourceInput {
+                kind: "video".into(),
+                title: "Demo.Show.S01E10".into(),
+                fingerprint: "subtitle-episode".into(),
+                path_hint: None,
+                duration_ms: Some(1000),
+            })
+            .unwrap();
+        let query = hint(&store, &id).unwrap();
+        assert_eq!(query.title, "Demo Show");
+        assert_eq!((query.season, query.episode), (Some(1), Some(10)));
+        assert_eq!(query.year, None);
+        assert_eq!(query.languages, ["en", "zh"]);
+    }
 
     #[test]
     fn import_finishes_locally_after_switching_offline() {

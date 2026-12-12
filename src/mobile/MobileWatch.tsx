@@ -542,7 +542,18 @@ export function MobileWatch({
               }}
             />
           )}
-          {study && <details className="mobile-learning-options"><summary>查找在线字幕</summary><OnlineSubtitlePanel key={study.sourceId} sourceId={study.sourceId} onImported={async()=>{if(state){setStudy(await call("video_study",{uri:state.uri}));setState(await call("video_state"));}}}/></details>}
+          {study && (
+            <OnlineSubtitlePanel
+              key={study.sourceId}
+              sourceId={study.sourceId}
+              info={study.subtitles}
+              onImported={async () => {
+                if (!state) return;
+                setStudy(await call("video_study", { uri: state.uri }));
+                setState(await call("video_state"));
+              }}
+            />
+          )}
           <details className="mobile-learning-options">
             <summary>播放设置</summary>
             <label className="check-label"><input type="checkbox" checked={state.dualSubtitles} onChange={e=>control("dual_subtitles",e.target.checked?1:0)}/>画面同时显示已选中文字幕</label>

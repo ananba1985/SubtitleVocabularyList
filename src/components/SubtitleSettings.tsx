@@ -12,7 +12,7 @@ export function SubtitleSettings({
   onChanged: () => Promise<void>;
   playback?: boolean;
 }) {
-  const [info, setInfo] = useState<SubtitleInfo | null>(null),
+  const [info, setInfo] = useState<SubtitleInfo | null>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [progress, setProgress] = useState("");
@@ -27,7 +27,7 @@ export function SubtitleSettings({
   useEffect(() => {
     alive.current = true;
     let disposed = false;
-    setInfo(null);
+    setInfo(undefined);
     setError("");
     if (sourceId)
       void call("subtitle_info_get", { sourceId })
@@ -52,19 +52,24 @@ export function SubtitleSettings({
         operationId: uid(),
       });
       await apply(await waitTask(task, (t) => setProgress(t.message)));
-    } catch (e) {
-      setError(message(e));
     } finally {
       setBusy(false);
       setProgress("");
     }
   }
+  const chineseTracks =
+    info?.assets.filter(
+      (a) => a.cueCount > 0 && (a.language === "zh" || a.language === "en-zh"),
+    ) ?? [];
   return (
     <div className="watch-subtitles">
-      <button disabled={!sourceId || busy} onClick={() => void prepare()}>
+      <button
+        disabled={!sourceId || busy}
+        onClick={() => void prepare().catch((e) => setError(message(e)))}
+      >
         {busy ? "正在取得字幕…" : "补充本地中英字幕"}
       </button>
-      {info && (
+      {info && chineseTracks.length > 0 && (
         <label>
           暂停时优先使用的中文
           <select
@@ -88,23 +93,17 @@ export function SubtitleSettings({
             }}
           >
             <option value="">使用原有译文缓存</option>
-            {info.assets
-              .filter(
-                (a) =>
-                  a.cueCount > 0 &&
-                  (a.language === "zh" || a.language === "en-zh"),
-              )
-              .map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.title || a.language} ·{" "}
-                  {a.origin === "embedded"
-                    ? "内置"
-                    : a.origin === "online"
-                      ? "在线"
-                      : "外置"}{" "}
-                  · {a.cueCount} 条
-                </option>
-              ))}
+            {chineseTracks.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.title || a.language} ·{" "}
+                {a.origin === "embedded"
+                  ? "内置"
+                  : a.origin === "online"
+                    ? "在线"
+                    : "外置"}{" "}
+                · {a.cueCount} 条
+              </option>
+            ))}
           </select>
         </label>
       )}
@@ -213,11 +212,15 @@ export function SubtitleSettings({
           ))}
         </details>
       )}
-      <OnlineSubtitlePanel
-        key={sourceId}
-        sourceId={sourceId}
-        onImported={apply}
-      />
+      {sourceId && info !== undefined && (
+        <OnlineSubtitlePanel
+          key={sourceId}
+          sourceId={sourceId}
+          info={info}
+          prepareLocal={prepare}
+          onImported={apply}
+        />
+      )}
     </div>
   );
 }

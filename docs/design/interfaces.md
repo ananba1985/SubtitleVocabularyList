@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-IF-001 |
-| 文档版本 | 0.73 |
+| 文档版本 | 0.74 |
 | 更新日期 | 2026-12-11 |
 | 状态 | 主要命令已实现；同步边界与整体验证继续 |
 | 需求依据 | [PRD](../requirements/PRD.md) 的 FR-01 至 FR-24；FR-25 至 FR-29 核心接入、其余实施中；NFR-02 至 NFR-05 |
@@ -253,7 +253,7 @@ FR-25 至 FR-29 的 CMD-63 至 CMD-71 唯一维护于[边看边学设计 §7.2](
 | --- | --- | --- | --- |
 | CMD-75 | subtitle_service_get | 无 | SubtitleService：开关、导入后检索、服务语言代码、hasApiKey；不含密钥明文 |
 | CMD-76 | subtitle_service_set | config、可空 apiKey | SubtitleService；null 保持旧密钥，空串清除；启用须有凭据 |
-| CMD-77 | subtitle_search_context | sourceId | SubtitleQuery：本地文件名识别的可编辑剧名／年份／季集，以及缺失语言；不发网络请求 |
+| CMD-77 | subtitle_search_context | sourceId | SubtitleQuery 含本地识别的片名、季集、可空年份及缺失语言。界面可调整片名、季集和语言，不要求填写年份，不发网络请求 |
 | CMD-78 | subtitle_search_get | sourceId | 可空 SubtitleSearch：上次候选／标题、时间、错误摘要和媒体摘要 |
 | CMD-79 | subtitle_search_start | sourceId、query、operationId | TaskHandle&lt;SubtitleSearch&gt;，聚合 subtitle_search |
 | CMD-80 | subtitle_download_start | sourceId、candidateId、operationId | TaskHandle&lt;SubtitleDownload&gt;，聚合 subtitle_download；返回下载标识及文件清单 |
@@ -506,3 +506,4 @@ NFR-02／NFR-03／NFR-04，沿用 system 适配层、background 和同一生成�
 | 0.71 | 2026-12-11 | 补充 CMD-65 的会话定位、音量浮窗、校验状态和本句重播 |
 | 0.72 | 2026-12-11 | 登记 CMD-88 至 90 和既有命令的兼容增量 |
 | 0.73 | 2026-12-11 | 登记 CMD-65 音量浮层的可选锚点 |
+| 0.74 | 2026-12-11 | 说明 CMD-77 自动识别年份与可调整的搜索条件 |

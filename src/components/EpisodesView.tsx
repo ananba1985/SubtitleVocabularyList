@@ -26,6 +26,7 @@ const sourceLabels: Record<string, string> = {
 
 export function EpisodesView({
   sourceCount,
+  preparing = false,
   refreshKey,
   collect,
   report,
@@ -35,6 +36,7 @@ export function EpisodesView({
   position,
 }: {
   sourceCount: number;
+  preparing?: boolean;
   refreshKey: number;
   collect: (seed: CollectionSeed) => void;
   report: (error: unknown) => void;
@@ -61,7 +63,7 @@ export function EpisodesView({
     options,
     trackLabel,
     chooseSubtitle,
-    importNotice,
+    preparation,
     sourceId,
     selectSource,
     prepareCurrent,
@@ -106,11 +108,45 @@ export function EpisodesView({
     decide,
   } = useEpisodePreview({
     sourceCount,
+    preparing,
     refreshKey,
     report,
     notify,
     position,
   });
+  function missingMaterial(label: string) {
+    if (explanation.state === "idle" || explanation.state === "loading")
+      return "正在读取本地资料…";
+    if (explanation.state === "error")
+      return (
+        <>
+          {explanation.error}{" "}
+          <button className="text-button" onClick={explanation.reload}>重新读取</button>
+        </>
+      );
+    if (mobile) return `尚未准备${label}，可按需查询或人工补充。`;
+    if (preparation === "running") return `暂无${label}，后台正在准备中文资料。`;
+    if (!preparation) return `暂无${label}。`;
+    if (preparation === "unavailable")
+      return `暂无${label}，暂时无法读取后台状态。`;
+    return (
+      <>
+        暂无{label}。
+        {preparation === "paused" && "中文资料准备已暂停。"}
+        {preparation === "failed" && "中文资料准备失败。"}
+        {" "}
+        <button
+          type="button"
+          className="text-button"
+          disabled={busy}
+          onClick={prepareCurrent}
+        >
+          {preparation === "paused" ? "恢复准备，优先本集"
+            : preparation === "failed" ? "重试准备本集" : "优先准备当前集"}
+        </button>
+      </>
+    );
+  }
   return (
     <>
       {sources.length > 0 && (
@@ -284,11 +320,6 @@ export function EpisodesView({
           </div>
         )}
       </div>
-      {importNotice && (
-        <p className="muted" role="status">
-          {importNotice}
-        </p>
-      )}
       {sources.length > 0 ? (
         <>
           <div
@@ -486,16 +517,11 @@ export function EpisodesView({
                           <p className="muted">{explanation.value.notes}</p>
                         )}
                       </>
-                    ) : explanation.state === "error" ? (
-                      <div>
-                        <p>{explanation.error}</p>
-                        <button type="button" onClick={explanation.retry}>
-                          重试中文解释
-                        </button>
-                      </div>
                     ) : (
                       <p className="muted">
-                        {mobile ? "尚未准备中文解释，可按需查询或人工补充。" : "等待后台准备中文解释，可在后台任务查看进度。"}
+                        {explanation.value?.translation
+                          ? missingMaterial("中文释义")
+                          : explanation.state === "loaded" ? "暂无中文释义" : null}
                       </p>
                     )}
                   </section>
@@ -527,11 +553,8 @@ export function EpisodesView({
                   </div>
                   <article className="example-card">
                     <p className="quote">{example.text}</p>
-                    <p className="sentence-translation">
-                      {explanation.value?.translation ||
-                        (explanation.state === "error"
-                          ? "暂未获得原句翻译"
-                          : mobile ? "尚未准备原句翻译，可按需查询或人工补充。" : "等待后台准备原句翻译…")}
+                    <p className="sentence-translation" aria-live="polite">
+                      {explanation.value?.translation || missingMaterial("原句翻译")}
                     </p>
                     <span className="muted">
                       {example.decision === "familiar"
@@ -540,7 +563,7 @@ export function EpisodesView({
                           ? "当前语境已收录"
                           : example.decision === "uncertain"
                             ? "暂不确定"
-                            : "等待判断"}
+                            : "尚未标记熟悉程度"}
                     </span>
                     <div className="actions">
                       <button

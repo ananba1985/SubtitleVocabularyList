@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { useLocalExplanation } from "../localExplanations";
 import { call } from "../api";
 import type { Candidate } from "../types";
-import { useRuntimeFeatures } from "../runtimeFeatures";
 
 export function CandidateMeaning({
   candidate,
@@ -17,7 +16,6 @@ export function CandidateMeaning({
   selected: boolean;
   meaning?: string;
 }) {
-  const { mobile } = useRuntimeFeatures();
   const element = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   const [context, setContext] = useState<{
@@ -72,8 +70,8 @@ export function CandidateMeaning({
       className={`definition candidate-meaning${value ? "" : " muted"}`}
       title={value}
     >
-      {value ||
-        (result.state === "error" || mobile ? "暂无中文释义" : "等待后台准备中文释义…")}
+      {value || (active && (result.state === "idle" || result.state === "loading")
+        ? "读取中…" : "暂无中文释义")}
     </span>
   );
 }

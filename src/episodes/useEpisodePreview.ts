@@ -2,6 +2,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { call, uid, waitTask } from "../api";
 import { useLocalExplanation } from "../localExplanations";
+import { useRuntimeFeatures } from "../runtimeFeatures";
 import type {
   AudioAsset,
   Candidate,
@@ -35,11 +36,13 @@ export const initialEpisodePosition: EpisodePosition = {
 export function useEpisodePreview({
   report,
   sourceCount,
+  preparing,
   refreshKey,
   notify,
   position,
 }: {
   sourceCount: number;
+  preparing: boolean;
   refreshKey: number;
   report: (error: unknown) => void;
   notify: (text: string) => void;
@@ -78,7 +81,6 @@ export function useEpisodePreview({
     [inputPath, setInputPath] = useState(""),
     [busy, setBusy] = useState(false);
   const [playbackKey, setPlaybackKey] = useState(0);
-  const [importNotice, setImportNotice] = useState("");
   const defaultOptions: ImportOptions = {
     audioStream: null,
     subtitleStream: null,
@@ -120,6 +122,26 @@ export function useEpisodePreview({
     Boolean(candidate && example),
     true,
   );
+  const { mobile } = useRuntimeFeatures();
+  const [preparation, setPreparation] = useState("");
+  const needsStatus = !mobile && !!example && !explanation.complete &&
+    explanation.state === "loaded" && !preparing;
+  useEffect(() => {
+    if (!needsStatus) {
+      setPreparation("");
+      return;
+    }
+    let disposed = false;
+    // Only a live batch can indicate progress. A pending scan may find no work.
+    call("explanations_status")
+      .then(({ state }) => {
+        if (!disposed) setPreparation(state === "running" ? "idle" : state);
+      })
+      .catch(() => {
+        if (!disposed) setPreparation("unavailable");
+      });
+    return () => { disposed = true; };
+  }, [needsStatus, sourceId]);
   const detailPanel = useRef<HTMLElement>(null);
   const selectionVersion = useRef(0);
   const activeSelection = `${sourceId}:${candidate?.kind}:${candidate?.key}:${example?.id}`;
@@ -171,12 +193,14 @@ export function useEpisodePreview({
     setBusy(true);
     try {
       const value = await call("explanations_prepare", { sourceId });
-      if (version === selectionVersion.current)
-        setImportNotice(
+      if (version === selectionVersion.current) {
+        if (example) explanation.reload();
+        notify(
           value.task
             ? "中文资料已安排到后台，当前集会优先准备。"
-            : "当前集中文资料已准备完成。",
+            : "当前集没有需要后台补充的中文资料。",
         );
+      }
     } catch (error) {
       report(error);
     } finally {
@@ -291,14 +315,13 @@ export function useEpisodePreview({
   }, [candidate?.key, candidate?.kind, refreshKey, knownRefresh, showKnown]);
   async function importPaths(paths: string[], choice = options) {
     setBusy(true);
-    setImportNotice("");
     try {
       await call("import_start", {
         paths,
         options: choice,
         operationId: uid(),
       });
-      setImportNotice("导入已加入后台任务，可继续使用其他页面。");
+      notify("导入已加入后台任务，可继续使用其他页面。");
     } catch (error) {
       report(error);
     } finally {
@@ -482,7 +505,7 @@ export function useEpisodePreview({
     options,
     trackLabel,
     chooseSubtitle,
-    importNotice,
+    preparation: preparing ? "running" : preparation,
     sourceId,
     selectSource,
     prepareCurrent,

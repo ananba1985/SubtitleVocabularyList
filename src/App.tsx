@@ -773,6 +773,7 @@ export default function App() {
         {tab === "episodes" && (
           <EpisodesView
             sourceCount={info?.sourceCount ?? 0}
+            preparing={active.some((task) => task.kind === "explanation_batch")}
             refreshKey={refreshKey}
             collect={setSeed}
             report={report}

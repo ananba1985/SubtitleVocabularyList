@@ -1,5 +1,7 @@
 //! libmpv client API with mpv-owned native Windows video output and rendering threads.
 #![allow(unsafe_op_in_unsafe_fn)]
+mod captions;
+
 use crate::error::AppError;
 use libloading::Library;
 use serde_json::{Value, json};
@@ -388,50 +390,20 @@ impl Engine {
     // Compare the same frozen frame with/without the player's own subtitle layer.
     // This locates rendered ASS/PGS text even when it follows a character, without
     // changing subtitle visibility on screen or guessing positions from plain text.
-    fn subtitle_bounds(&self, width: i32, height: i32) -> Option<[f64; 4]> {
-        let plain = self.screenshot("video").ok()?;
-        let caption = self.screenshot("subtitles").ok()?;
-        if plain.width != caption.width || plain.height != caption.height {
-            return None;
-        }
-        let (mut left, mut top, mut right, mut bottom) = (plain.width, plain.height, 0, 0);
-        let mut count = 0;
-        for (i, (a, b)) in plain
-            .pixels
-            .chunks_exact(4)
-            .zip(caption.pixels.chunks_exact(4))
-            .enumerate()
-        {
-            if (0..3).map(|c| a[c].abs_diff(b[c]) as u32).sum::<u32>() > 48 {
-                let (x, y) = (i % plain.width, i / plain.width);
-                left = left.min(x);
-                top = top.min(y);
-                right = right.max(x);
-                bottom = bottom.max(y);
-                count += 1;
-            }
-        }
-        if count < 8 {
-            return None;
-        }
+    fn subtitle_layout(&self, width: i32, height: i32) -> captions::Layout {
+        let plain = self.screenshot("video").ok();
+        let caption = self.screenshot("subtitles").ok();
+        let frames = plain.as_ref().zip(caption.as_ref())
+            .filter(|(a, b)| a.width == b.width && a.height == b.height);
         let aspect = self
             .number("video-out-params/dw")
             .zip(self.number("video-out-params/dh"))
             .filter(|(w, h)| *w > 0.0 && *h > 0.0)
             .map(|(w, h)| w / h)
-            .unwrap_or(plain.width as f64 / plain.height as f64);
-        let display_width = (width as f64).min(height as f64 * aspect);
-        let display_height = display_width / aspect;
-        let (x, y) = (
-            (width as f64 - display_width) / 2.0,
-            (height as f64 - display_height) / 2.0,
-        );
-        Some([
-            x + left as f64 / plain.width as f64 * display_width,
-            y + top as f64 / plain.height as f64 * display_height,
-            x + (right + 1) as f64 / plain.width as f64 * display_width,
-            y + (bottom + 1) as f64 / plain.height as f64 * display_height,
-        ])
+            .unwrap_or_else(|| frames.map_or(width as f64 / height as f64, |(a, _)| {
+                a.width as f64 / a.height as f64
+            }));
+        captions::Layout::new(width, height, aspect, frames)
     }
     pub fn number(&self, name: &str) -> Option<f64> {
         unsafe {
@@ -537,8 +509,8 @@ impl Engine {
     }
     /// Return true when the action menu should avoid subtitles near the top.
     pub fn translation(&self, text: &str, width: i32, height: i32) -> Result<bool, AppError> {
-        let detected = self.subtitle_bounds(width, height);
-        let near_top = detected.is_some_and(|b| b[1] < height as f64 * 0.35);
+        let layout = self.subtitle_layout(width, height);
+        let near_top = layout.near_top();
         if text.is_empty() {
             // A native track may already show the translation. Keep its display
             // confirmation before the actor can start the collection timer.
@@ -546,59 +518,10 @@ impl Engine {
             self.pending_display.set(Some(Instant::now()));
             return Ok(near_top);
         }
-        let escaped = self
-            .command(json!(["escape-ass", text]))?
-            .as_str()
-            .unwrap_or(text)
-            .replace('\n', "\\N");
-        let bounds = detected.unwrap_or([
-            width as f64 * 0.25,
-            height as f64 * 0.82,
-            width as f64 * 0.75,
-            height as f64 * 0.9,
-        ]);
-        let line_count = self
-            .property("sub-text")
-            .as_str()
-            .map(|s| s.lines().count().max(1))
-            .unwrap_or(1);
-        let base_font = detected
-            .map(|b| (b[3] - b[1]) / line_count as f64 * 1.15)
-            .unwrap_or(height as f64 * 0.046)
-            .clamp(22.0, 48.0);
-        // Enlarge only the translation. Keep its gap from the native cue unchanged.
-        let font = base_font * 1.25;
-        let line_width = ((width as f64 - 32.0) / font).floor().max(1.0) as usize;
-        let lines = text
-            .lines()
-            .map(|line| line.chars().count().div_ceil(line_width).max(1))
-            .sum::<usize>()
-            .max(1);
-        let translation_height = font * 1.35 * lines as f64;
-        // The native subtitle can extend into the letterbox when the video
-        // viewport changes shape. Place the translation toward the picture's
-        // centre, never into the narrow margin underneath a bottom subtitle.
-        let gap = (base_font * 0.4).max(8.0);
-        let below = (bounds[1] < height as f64 * 0.5 || bounds[1] < translation_height + gap + 8.0)
-            && bounds[3] + gap + translation_height < height as f64 - 8.0;
-        let y = if below {
-            bounds[3] + gap
-        } else {
-            (bounds[1] - gap).max(translation_height + 8.0)
-        };
-        let half_width = (text.chars().count().min(line_width) as f64 * font / 2.0)
-            .min((width as f64 - 16.0) / 2.0);
-        let x = ((bounds[0] + bounds[2]) / 2.0).clamp(
-            half_width + 8.0,
-            (width as f64 - half_width - 8.0).max(half_width + 8.0),
-        );
-        // Scope the Chinese font to our overlay. The default sans-serif fallback
-        // can mix Japanese and Chinese fonts with different weights in one line.
-        let data = format!(
-            "{{\\an{}\\pos({x},{y})\\fnMicrosoft YaHei\\b700\\fs{font}\\bord2\\shad1\\c&HFFFFFF&}}{}",
-            if below { 8 } else { 2 },
-            escaped
-        );
+        let data = layout.events(text, |part| {
+            self.command(json!(["escape-ass", part]))
+                .map(|value| value.as_str().unwrap_or(part).to_owned())
+        })?;
         self.pending_display.set(None);
         self.command(json!({"name":"osd-overlay","id":11,"format":"ass-events","data":data,"res_x":width,"res_y":height}))?;
         self.pending_display.set(Some(Instant::now()));

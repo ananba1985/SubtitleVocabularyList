@@ -65,6 +65,7 @@ class MobilePlatformPlugin(private val activity: Activity) : Plugin(activity) {
     @Command fun audioControl(invoke: Invoke) = sound(invoke) { audio.control(invoke) }
     @Command fun videoOpen(invoke: Invoke) = sound(invoke) { audio.pause(); video.open(invoke, foreground) }
     @Command fun videoState(invoke: Invoke) = sound(invoke) { video.state(invoke) }
+    @Command fun videoCaption(invoke: Invoke) = sound(invoke) { video.caption(invoke) }
     @Command fun videoControl(invoke: Invoke) = sound(invoke) { if (foreground) audio.pause(); video.control(invoke, foreground) }
     @Command fun videoViewport(invoke: Invoke) = sound(invoke) { video.viewport(invoke) }
     @Command fun videoSubtitle(invoke: Invoke) = sound(invoke) { video.subtitle(invoke) }

@@ -360,6 +360,8 @@ export type VideoControl = { sessionId: string, action: string, value: number | 
 
 export type VideoLearning = { sessionId: string, context: WatchContext | null, eligible: boolean, remainingSeconds: number | null, collected: boolean, skipped: boolean, task: TaskSnapshot | null, };
 
+export type VideoLibrary = { playback: PlaybackState, queue: Array<string>, };
+
 export type VideoState = { sessionId: string, uri: string, positionMs: number, durationMs: number, playing: boolean, paused: boolean, revision: number, userPaused: boolean, foreground: boolean, windowFocused: boolean, fullscreen: boolean, mediaRevision: number, subtitleDelayMs: number, chapters: Array<VideoChapter>, dualSubtitles: boolean, subtitleFontSize: number, subtitleBackground: boolean, loopStartMs: number | null, loopEndMs: number | null, ended: boolean, speed: number, tracks: Array<VideoTrack>, error: string | null, };
 
 export type VideoStudy = { sourceId: string, sha256: string, subtitles: SubtitleInfo, };
@@ -556,9 +558,9 @@ export interface CommandMap {
   video_learning_get: { args: undefined; result: VideoLearning };
   video_learning_skip: { args: { revision: number }; result: void };
   video_learning_visible: { args: { revision: number; visible: boolean }; result: void };
-  video_library: { args: undefined; result: PlaybackState };
+  video_library: { args: undefined; result: VideoLibrary };
   video_open: { args: { uri: string }; result: VideoState };
-  video_pick: { args: undefined; result: PlaybackState };
+  video_pick: { args: undefined; result: string | null };
   video_state: { args: undefined; result: VideoState };
   video_study: { args: { uri: string }; result: VideoStudy | null };
   video_subtitle_add: { args: { uri: string; language: string; operationId: string }; result: TaskHandle<VideoStudy> };

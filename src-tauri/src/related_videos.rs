@@ -65,6 +65,35 @@ fn episode(path: &Path) -> Option<Episode> {
     })
 }
 
+/// Android documents have opaque URIs. Match only display names already granted
+/// by the picker, without trying to enumerate the filesystem.
+pub(crate) fn authorized_episodes(items: &[playback::PlaylistItem], current: &str) -> Vec<String> {
+    let Some(item) = items.iter().find(|item| item.path == current) else {
+        return Vec::new();
+    };
+    let Some(show) = episode(Path::new(&item.title)) else {
+        return vec![current.to_owned()];
+    };
+    let key = show.series.to_lowercase();
+    let mut matches: Vec<_> = items.iter().filter_map(|item| {
+        let info = episode(Path::new(&item.title))?;
+        (info.series.to_lowercase() == key).then_some((item, info.number))
+    }).collect();
+    matches.sort_by(|(a, x), (b, y)| {
+        x.cmp(y)
+            .then_with(|| {
+                if x.is_some() {
+                    (a.path != current).cmp(&(b.path != current))
+                } else {
+                    playback::natural_cmp(&a.title, &b.title)
+                }
+            })
+            .then_with(|| (a.path != current).cmp(&(b.path != current)))
+    });
+    matches.dedup_by(|(a, x), (b, y)| (x.is_some() && x == y) || a.title == b.title);
+    matches.into_iter().map(|(item, _)| item.path.clone()).collect()
+}
+
 fn siblings(directory: &Path, series: &str) -> std::io::Result<Vec<(PathBuf, Episode)>> {
     let key = series.to_lowercase();
     let mut files = Vec::new();

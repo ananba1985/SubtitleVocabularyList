@@ -41,6 +41,16 @@ impl Application {
             let context = if state.paused && state.foreground && verified.as_deref() == Some(&state.session_id) { mobile_video::context(&self.store,&state)? } else { None };
             session.key = key; session.revision += 1; session.clock.cancel(); session.skipped = false; session.task_id = None;
             session.context = context.map(|mut c| { c.revision = session.revision; c });
+            if state.fullscreen && state.paused && state.foreground {
+                let cue = session.context.as_ref();
+                let translation = match cue {
+                    Some(c) if c.translation.is_empty() => String::new(),
+                    Some(c) if c.previous => format!("上一句 · {}", c.translation),
+                    Some(c) => c.translation.clone(),
+                    None => String::new(),
+                };
+                mobile_video::caption(&state, &translation, cue.map(|c| c.start_ms))?;
+            }
         }
         session.eligible = state.user_paused && state.paused && state.foreground && state.window_focused && !state.fullscreen && state.error.is_none()
             && settings.watch_auto_collect && session.context.as_ref().is_some_and(|c|!c.translation.trim().is_empty());

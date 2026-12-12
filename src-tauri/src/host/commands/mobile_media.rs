@@ -1,5 +1,5 @@
 use super::{AppState, background};
-use crate::{error::AppError, mobile_video::{self, VideoControl, VideoState, VideoStudy, VideoViewport}, tasks::TaskHandle, playback::PlaybackState};
+use crate::{error::AppError, mobile_video::{self, VideoControl, VideoState, VideoStudy, VideoViewport}, tasks::TaskHandle};
 
 #[svl_ipc_macros::command]
 pub(crate) async fn video_collection_draft(app:AppState<'_>,revision:u64,text:String,kind:String,meaning:String)->Result<crate::mobile_capture::FrameDraft,AppError> {
@@ -17,8 +17,8 @@ pub(crate) async fn video_translation_set(app:AppState<'_>,revision:u64,translat
 }
 
 #[svl_ipc_macros::command]
-pub(crate) async fn video_library(app: AppState<'_>) -> Result<PlaybackState, AppError> {
-    let app = app.inner().clone(); background(move || app.store.playback_state()).await
+pub(crate) async fn video_library(app: AppState<'_>) -> Result<mobile_video::VideoLibrary, AppError> {
+    let app = app.inner().clone(); background(move || mobile_video::library(&app.store)).await
 }
 #[svl_ipc_macros::command]
 pub(crate) async fn video_learning_get(app: AppState<'_>) -> Result<crate::mobile_learning::VideoLearning, AppError> {
@@ -33,7 +33,7 @@ pub(crate) async fn video_learning_skip(app: AppState<'_>, revision: u64) -> Res
     let app = app.inner().clone(); background(move ||app.video_learning_skip(revision)).await
 }
 #[svl_ipc_macros::command]
-pub(crate) async fn video_pick(app: AppState<'_>) -> Result<PlaybackState, AppError> {
+pub(crate) async fn video_pick(app: AppState<'_>) -> Result<Option<String>, AppError> {
     let app = app.inner().clone(); background(move || mobile_video::pick(&app.store)).await
 }
 #[svl_ipc_macros::command]

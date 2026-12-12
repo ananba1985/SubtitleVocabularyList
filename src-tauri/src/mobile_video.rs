@@ -91,10 +91,41 @@ fn reference(store: &Store, uri: &str) -> Result<MediaRef, AppError> {
     setting(store, &key("media", uri))?.ok_or_else(|| AppError::new("resource_missing", "请先通过系统选择器授权此视频。"))
 }
 
-pub(crate) fn pick(store: &Store) -> Result<PlaybackState, AppError> {
+#[derive(Serialize)]
+#[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct VideoLibrary {
+    pub playback: PlaybackState,
+    pub queue: Vec<String>,
+}
+
+const MANUAL_QUEUE: &str = "android.manual_queue";
+
+pub(crate) fn library(store: &Store) -> Result<VideoLibrary, AppError> {
+    let playback = store.playback_state()?;
+    let queue = if let Some(uri) = playback.current_path.as_deref() {
+        let manual: Vec<String> = setting(store, MANUAL_QUEUE)?.unwrap_or_default();
+        if manual.iter().any(|path| path == uri) {
+            manual
+        } else {
+            crate::related_videos::authorized_episodes(&playback.playlist, uri)
+        }
+    } else {
+        Vec::new()
+    };
+    Ok(VideoLibrary { playback, queue })
+}
+
+pub(crate) fn pick(store: &Store) -> Result<Option<String>, AppError> {
     #[derive(Deserialize)] struct Picked { files: Vec<MediaRef> }
-    let mut selected: Picked = invoke("pickDocuments", serde_json::json!({"kind":"video"}))?;
-    selected.files.sort_by(|a,b|crate::playback::natural_cmp(&a.title,&b.title));
+    let selected: Picked = invoke("pickDocuments", serde_json::json!({"kind":"video"}))?;
+    let Some(first) = selected.files.first().map(|file| file.uri.clone()) else {
+        return Ok(None);
+    };
+    let mut queue: Vec<_> = selected.files.iter().map(|file| file.uri.clone()).collect();
+    if queue.len() == 1 {
+        queue.clear();
+    }
     let mut playback = store.playback_state()?;
     for file in selected.files {
         save(store, &key("media", &file.uri), &file)?;
@@ -103,7 +134,8 @@ pub(crate) fn pick(store: &Store) -> Result<PlaybackState, AppError> {
         }
     }
     store.save_playback_state(&playback)?;
-    Ok(playback)
+    save(store, MANUAL_QUEUE, &queue)?;
+    Ok(Some(first))
 }
 
 pub(crate) fn register_shared(store:&Store,uri:&str)->Result<MediaRef,AppError> {
@@ -117,6 +149,8 @@ pub(crate) fn register_shared(store:&Store,uri:&str)->Result<MediaRef,AppError> 
 
 pub(crate) fn open(store: &Store, uri: &str) -> Result<VideoState, AppError> {
     reference(store, uri)?;
+    let previous: VideoState = invoke("videoState", serde_json::json!({}))?;
+    persist_progress(store, &previous)?;
     let mut playback = store.playback_state()?;
     let progress = store.watch_progress_for(uri)?;
     let tracks = setting::<std::collections::HashMap<String,String>>(store,&key("tracks",uri))?.unwrap_or_default();
@@ -143,13 +177,23 @@ pub(crate) fn state(store: &Store) -> Result<VideoState, AppError> {
     if last.is_none_or(|t|t.elapsed().as_secs() >= 5) { persist_progress(store,&state)?; *last = Some(std::time::Instant::now()); }
     if !state.uri.is_empty(){
         state.chapters=setting::<MediaIndex>(store,&key("index",&state.uri))?.map(|i|i.chapters).unwrap_or_default();
-        if state.dual_subtitles {
-            let text=context(store,&state)?.filter(|c|state.position_ms as i64>=c.start_ms && (state.position_ms as i64)<c.end_ms).map(|c|c.translation).unwrap_or_default();
-            invoke::<VideoState>("videoControl",serde_json::json!({"sessionId":state.session_id,"action":"secondary_text","text":text}))?;
+        if state.dual_subtitles && !(state.fullscreen && state.paused) {
+            let text = context(store, &state)?.filter(|c| !c.previous)
+                .map(|c| c.translation).unwrap_or_default();
+            caption(&state, &text, None)?;
         }
     }
     Ok(state)
 }
+// A subtitle refresh must not interrupt audio preview like a playback command.
+pub(crate) fn caption(state: &VideoState, text: &str, replay_ms: Option<i64>) -> Result<(), AppError> {
+    invoke::<serde_json::Value>("videoCaption", serde_json::json!({
+        "sessionId": state.session_id, "revision": state.revision,
+        "text": text, "positionMs": replay_ms.unwrap_or(-1)
+    }))?;
+    Ok(())
+}
+
 pub(crate) fn control(store: &Store, control: VideoControl) -> Result<VideoState, AppError> {
     if !matches!(control.action.as_str(), "play"|"pause"|"pause_internal"|"stop"|"seek"|"speed"|"volume"|"auto_next"|"subtitle_delay"|"learning_offset"|"track"|"hide"|"fullscreen"|"dual_subtitles"|"subtitle_font"|"subtitle_background"|"loop_a"|"loop_b"|"loop_clear") || control.value.is_some_and(|v| !v.is_finite() || (v < 0.0 && !matches!(control.action.as_str(),"learning_offset"|"subtitle_delay"))) {
         return Err(AppError::new("invalid_input", "视频操作参数无效。"));
@@ -214,7 +258,7 @@ pub(crate) fn persist_progress(store: &Store, state: &VideoState) -> Result<(), 
         audio_slot(store, &state.uri, &audio.format_id)?;
         save(store,&key("actual_audio",&state.uri),&audio.format_id)?;
     }
-    store.save_watch_progress(&crate::watch::WatchProgress { path:state.uri.clone(), position:state.position_ms as f64 /1000.0, ..Default::default() })
+    store.save_watch_progress(&crate::watch::WatchProgress { path:state.uri.clone(), position:if state.ended { 0.0 } else { state.position_ms as f64 /1000.0 }, ..Default::default() })
 }
 pub(crate) fn study(store: &Store, uri: &str) -> Result<Option<VideoStudy>, AppError> {
     let mut study:Option<VideoStudy>=setting(store,&key("study",uri))?;

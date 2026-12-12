@@ -11,6 +11,10 @@ import android.os.Handler
 import android.os.Looper
 import android.content.pm.ActivityInfo
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.view.Gravity
+import android.graphics.Color
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
@@ -35,6 +39,7 @@ class VideoArgs {
     var text: String = ""
     var value: Double = 0.0
     var positionMs: Long = 0
+    var revision: Long = 0
     var speed: Float = 1f
     var volume: Float = 1f
     var x: Double = 0.0
@@ -71,15 +76,37 @@ class VideoPlayer(private val activity: Activity) {
     private var fullscreen = false
     private var lastViewport: VideoArgs? = null
     private var revision = 0L
+        set(value) {
+            field = value
+            secondary?.visibility = View.GONE
+            pauseActions?.visibility = View.GONE
+        }
     private var mediaRevision = 0L
     private var dual = false
     private var font = 22f
     private var background = true
     private var loopA:Long?=null
     private var loopB:Long?=null
-    private var secondary:android.widget.TextView?=null
-    private val loopHandler=Handler(Looper.getMainLooper())
-    private val loopTick=object:Runnable{override fun run(){val p=player?:return;if(p.isPlaying && loopA!=null && loopB?.let{p.currentPosition>=it}==true)p.seekTo(loopA!!);loopHandler.postDelayed(this,40)}}
+    private var secondary: TextView? = null
+    private var pauseActions: LinearLayout? = null
+    private var replayMs = 0L
+    private val loopHandler = Handler(Looper.getMainLooper())
+    private val loopTick = object : Runnable {
+        override fun run() {
+            val p = player ?: return
+            val start = loopA ?: return
+            val end = loopB ?: return
+            if (!p.isPlaying) return
+            if (p.currentPosition >= end) p.seekTo(start)
+            scheduleLoop()
+        }
+    }
+    private fun scheduleLoop() {
+        loopHandler.removeCallbacks(loopTick)
+        if (player?.isPlaying == true && loopA != null && loopB != null) {
+            loopHandler.postDelayed(loopTick, 40)
+        }
+    }
     private var userPaused = false
     private var pendingPause = ""
     private val back = object : OnBackPressedCallback(false) {
@@ -90,7 +117,7 @@ class VideoPlayer(private val activity: Activity) {
     fun open(invoke: Invoke, foreground: Boolean) {
         val args = invoke.parseArgs(VideoArgs::class.java)
         require(Uri.parse(args.uri).scheme == "content")
-        destroy()
+        destroy(keepFullscreen = fullscreen)
         uri = args.uri; sessionId = args.sessionId; error = null
         revision++; mediaRevision++; userPaused = false; pendingPause = "";originalSubtitleKey="";subtitleDelayMs=0
         val prefs=args.advanced
@@ -104,6 +131,16 @@ class VideoPlayer(private val activity: Activity) {
             addListener(object : Player.Listener {
                 override fun onPlayerError(failure: PlaybackException) { if (sessionId == args.sessionId) error = "视频无法播放：${failure.errorCodeName}。请检查文件授权和编码。" }
                 override fun onPlaybackSuppressionReasonChanged(reason: Int) { if (reason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) pause() }
+                override fun onIsPlayingChanged(isPlaying: Boolean) { scheduleLoop() }
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED && fullscreen) {
+                        view?.postDelayed({
+                            if (fullscreen && sessionId == args.sessionId && player?.playbackState == Player.STATE_ENDED) {
+                                android.widget.Toast.makeText(activity, "本集已播放完成", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }, 1000)
+                    }
+                }
                 override fun onPlayWhenReadyChanged(ready: Boolean, reason: Int) {
                     if (sessionId != args.sessionId) return
                     revision++
@@ -137,18 +174,73 @@ class VideoPlayer(private val activity: Activity) {
         }
         val content = activity.findViewById<ViewGroup>(android.R.id.content)
         content.addView(view, FrameLayout.LayoutParams(1, 1))
-        secondary=android.widget.TextView(activity).apply{
-            setTextColor(android.graphics.Color.YELLOW);gravity=android.view.Gravity.CENTER;setPadding(4,2,4,2)
-            view?.overlayFrameLayout?.addView(this,FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT,android.view.Gravity.TOP))
+        val captions = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
         }
-        style();loopHandler.post(loopTick)
+        secondary = TextView(activity).apply {
+            setTextColor(Color.WHITE)
+            setShadowLayer(4f, 0f, 2f, Color.BLACK)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+            maxLines = 3
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            visibility = View.GONE
+            captions.addView(this)
+        }
+        pauseActions = LinearLayout(activity).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xdf17181d.toInt())
+                cornerRadius = dp(12).toFloat()
+            }
+            visibility = View.GONE
+            addView(action("重播本句") {
+                player?.seekTo(replayMs)
+                player?.play()
+            })
+            addView(action("学习本句") { setFullscreen(false) })
+            captions.addView(this)
+        }
+        view?.addView(captions, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
+        ).apply { topMargin = dp(8) })
+        style()
+        if (fullscreen) setFullscreen(true)
         invoke.resolve(snapshot())
     }
-    private fun style(){
-        val color=if(background)android.graphics.Color.BLACK else android.graphics.Color.TRANSPARENT
-        view?.subtitleView?.setStyle(androidx.media3.ui.CaptionStyleCompat(android.graphics.Color.WHITE,color,android.graphics.Color.TRANSPARENT,androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,android.graphics.Color.BLACK,null))
-        view?.subtitleView?.setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,font)
-        secondary?.textSize=font;secondary?.setBackgroundColor(color);secondary?.visibility=if(dual)View.VISIBLE else View.GONE
+
+    private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
+    private fun action(label: String, click: () -> Unit) = TextView(activity).apply {
+        text = label
+        textSize = 15f
+        setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER
+        minHeight = dp(48)
+        setPadding(dp(16), 0, dp(16), 0)
+        isFocusable = true
+        setOnClickListener { click() }
+    }
+
+    fun caption(invoke: Invoke) {
+        val args = invoke.parseArgs(VideoArgs::class.java)
+        if (args.sessionId == sessionId && args.revision == revision) {
+            val pausedCue = fullscreen && player?.playWhenReady == false && args.positionMs >= 0
+            replayMs = args.positionMs
+            pauseActions?.visibility = if (pausedCue) View.VISIBLE else View.GONE
+            secondary?.apply {
+                if (text.toString() != args.text) text = args.text
+                visibility = if ((dual || pausedCue) && args.text.isNotBlank()) View.VISIBLE else View.GONE
+            }
+        }
+        invoke.resolve()
+    }
+
+    private fun style() {
+        val color = if (background) Color.BLACK else Color.TRANSPARENT
+        view?.subtitleView?.setStyle(androidx.media3.ui.CaptionStyleCompat(Color.WHITE, color, Color.TRANSPARENT, androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null))
+        view?.subtitleView?.setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, font)
+        secondary?.textSize = font
+        secondary?.setBackgroundColor(color)
     }
 
     private fun trackKey(type: Int, group: TrackGroup, index: Int): String {
@@ -207,13 +299,12 @@ class VideoPlayer(private val activity: Activity) {
         val args = invoke.parseArgs(VideoArgs::class.java)
         if (args.sessionId != sessionId) { invoke.reject("当前视频已切换，请重新操作。", "conflict"); return }
         when (args.action) {
-            "dual_subtitles" -> {dual=args.value!=0.0;secondary?.text="";style()}
+            "dual_subtitles" -> { dual = args.value != 0.0; revision++ }
             "subtitle_font" -> {font=args.value.toFloat().coerceIn(14f,48f);style()}
             "subtitle_background" -> {background=args.value!=0.0;style()}
-            "secondary_text" -> secondary?.text=args.text
-            "loop_a" -> {loopA=player?.currentPosition;loopB=null}
-            "loop_b" -> {val p=player?.currentPosition ?: 0;require(loopA!=null && p>loopA!!);loopB=p}
-            "loop_clear" -> {loopA=null;loopB=null}
+            "loop_a" -> {loopA=player?.currentPosition;loopB=null;scheduleLoop()}
+            "loop_b" -> {val p=player?.currentPosition ?: 0;require(loopA!=null && p>loopA!!);loopB=p;scheduleLoop()}
+            "loop_clear" -> {loopA=null;loopB=null;scheduleLoop()}
 
             "play" -> if (foreground) player?.apply { if (playbackState == Player.STATE_ENDED) seekTo(0); play() }
             "pause" -> pause(true)
@@ -341,5 +432,15 @@ class VideoPlayer(private val activity: Activity) {
     }
     fun pause(user: Boolean = false) { revision++; pendingPause = if (user) "user" else "internal"; userPaused = user; player?.pause() }
     fun interruptLearning() {revision++;userPaused=false}
-    fun destroy() { loopHandler.removeCallbacks(loopTick);secondary=null; if (fullscreen) setFullscreen(false); (view?.parent as? ViewGroup)?.removeView(view); view?.player = null; view = null; player?.release(); player = null }
+    fun destroy(keepFullscreen: Boolean = false) {
+        loopHandler.removeCallbacks(loopTick)
+        secondary = null
+        pauseActions = null
+        if (fullscreen && !keepFullscreen) setFullscreen(false)
+        (view?.parent as? ViewGroup)?.removeView(view)
+        view?.player = null
+        view = null
+        player?.release()
+        player = null
+    }
 }

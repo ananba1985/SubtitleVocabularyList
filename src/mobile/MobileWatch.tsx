@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { call, message, terminal, uid, waitTask } from "../api";
 import type { CommandResult } from "../commands";
 import type { CollectionSeed, Settings } from "../types";
+import { WatchAutoCollect } from "../components/WatchAutoCollect";
 import { AudioPlayer } from "../components/AudioPlayer";
 import { useVideoLearning } from "./useVideoLearning";
 import { MobileWordQuery } from "./MobileWordQuery";
@@ -30,10 +31,15 @@ export function MobileWatch({
   const [folderTask,setFolderTask]=useState("");
   async function pickFolder(){try{setFolderFiles(await call("video_folder_pick"));}catch(e){setError(message(e));}}
   async function indexFolder(){setBusy(true);setError("");try{const task=await call("video_folder_index",{files:folderFiles,operationId:uid()});setFolderTask(task.id);await waitTask(task);setFolderFiles([]);setLibrary(await call("video_library"));setNotice("目录字幕已索引，可在学习 → 按词预习中查看。");}catch(e){setError(message(e));}finally{setFolderTask("");setBusy(false);}}
-  const [library, setLibrary] = useState<CommandResult<"video_library"> | null>(
+  const [videos, setLibrary] = useState<CommandResult<"video_library"> | null>(
     null,
   );
   const [state, setState] = useState<VideoState | null>(null);
+  const library = videos?.playback;
+  const queue = videos?.queue ?? [];
+  const position = state ? queue.indexOf(state.uri) : -1;
+  const previous = position > 0 ? queue[position - 1] : undefined;
+  const following = position >= 0 ? queue[position + 1] : undefined;
   const [study, setStudy] = useState<CommandResult<"video_study">>(null);
   const [queryTarget, setQueryTarget] = useState("");
   const [clip, setClip] = useState<{ path: string } | null>(null);
@@ -79,21 +85,12 @@ export function MobileWatch({
     .filter((track) => track.selected)
     .map((track) => track.id)
     .join("|");
-  const previousIntent = useRef(false);
   useEffect(() => {
-    if (!state) return;
-    if (
-      state.fullscreen &&
-      state.paused &&
-      state.userPaused &&
-      previousIntent.current
-    )
-      void control("fullscreen");
-    previousIntent.current = !state.paused;
-  }, [state?.sessionId, state?.paused, state?.fullscreen]);
-  useEffect(() => {
+    const initial = generation.current;
     call("video_library")
-      .then(setLibrary)
+      .then((result) => {
+        if (!disposed && generation.current === initial) setLibrary(result);
+      })
       .catch((e) => setError(message(e)));
     let reading = false,
       disposed = false;
@@ -175,20 +172,19 @@ export function MobileWatch({
     selectedTracks,
   ]);
   useEffect(() => {
-    if (
-      covered ||
-      busy ||
-      queryTarget ||
-      !state?.ended ||
-      !library?.preferences.autoNext ||
-      advanced.current === state.sessionId
-    )
+    if (!state?.ended) {
+      advanced.current = "";
       return;
+    }
+    if (
+      covered || busy || queryTarget || !state.foreground || !state.windowFocused ||
+      !library?.preferences.autoNext || !following ||
+      advanced.current === state.sessionId
+    ) return;
     advanced.current = state.sessionId;
-    const index = library.playlist.findIndex((i) => i.path === state.uri);
-    if (index >= 0 && index + 1 < library.playlist.length)
-      open(library.playlist[index + 1].path);
-  }, [state?.ended, state?.sessionId, library, covered, busy, queryTarget]);
+    void open(following);
+  }, [state?.ended, state?.sessionId, state?.foreground, state?.windowFocused,
+    following, library?.preferences.autoNext, covered, busy, queryTarget]);
 
   async function open(uri: string) {
     const version = ++generation.current;
@@ -202,6 +198,9 @@ export function MobileWatch({
       if (version !== generation.current) return;
       session.current = next.sessionId;
       setState(next);
+      const updated = await call("video_library");
+      if (version !== generation.current) return;
+      setLibrary(updated);
       setIndexing(true);
       setBusy(false);
       setNotice("正在准备本地指纹与字幕，视频可继续播放…");
@@ -210,7 +209,6 @@ export function MobileWatch({
       if (version === generation.current) {
         setStudy(result);
         setNotice("");
-        setLibrary(await call("video_library"));
       }
     } catch (e) {
       if (version === generation.current) {
@@ -228,12 +226,8 @@ export function MobileWatch({
     setError("");
     setBusy(true);
     try {
-      const result = await call("video_pick");
-      setLibrary(result);
-      const next = result.playlist.find(
-        (i) => !library?.playlist.some((old) => old.path === i.path),
-      );
-      if (next) await open(next.path);
+      const uri = await call("video_pick");
+      if (uri) await open(uri);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -257,12 +251,15 @@ export function MobileWatch({
           kind: kind ?? null,
         },
       });
+      if (next.sessionId !== session.current) return;
       if (action === "stop") {
         generation.current++;
         session.current = "";
         setState(null);
         setStudy(null);
         setClip(null);
+        setIndexing(false);
+        setNotice("");
       } else setState(next);
       if (action === "track" || action === "learning_offset")
         setStudy(await call("video_study", { uri: next.uri }));
@@ -273,10 +270,16 @@ export function MobileWatch({
           block: "center",
           behavior: "smooth",
         });
+      return next;
     } catch (e) {
       setError(message(e));
     }
   }
+  async function replay() {
+    const seek = await control("seek", context?.startMs ?? 0);
+    if (seek && seek.sessionId === session.current && seek.paused) await control("play");
+  }
+
   async function subtitle(language: "en" | "zh") {
     if (!state) return;
     setBusy(true);
@@ -351,18 +354,6 @@ export function MobileWatch({
       setBusy(false);
     }
   }
-  async function configure(value: Settings) {
-    setBusy(true);
-    setError("");
-    try {
-      saved(await call("settings_update", { settings: value }));
-    } catch (e) {
-      setError(message(e));
-      saved(await call("settings_get"));
-    } finally {
-      setBusy(false);
-    }
-  }
   async function draft(text: string, kind: string, meaning: string) {
     if (!context) return;
     setBusy(true);
@@ -380,7 +371,8 @@ export function MobileWatch({
       setBusy(false);
     }
   }
-  const title = library?.playlist.find((i) => i.path === state?.uri)?.title;
+  const titles = new Map(library?.playlist.map((item) => [item.path, item.title]));
+  const others = library?.playlist.filter((item) => !queue.includes(item.path));
   return (
     <section className="mobile-watch">
       <div className="toolbar">
@@ -405,12 +397,12 @@ export function MobileWatch({
       )}
       {!state && (
         <p className="muted">
-          选择手机上的视频。字幕、词库和学习记录均可离线使用。
+          可多选视频按选择顺序播放，单选会匹配已授权的同剧视频。
         </p>
       )}
       {!!library?.playlist.length && (
         <label>
-          播放列表
+          播放列表{position >= 0 && <> · {position + 1}/{queue.length}</>}
           <select
             aria-label="播放列表"
             value={state?.uri ?? ""}
@@ -420,17 +412,25 @@ export function MobileWatch({
             <option value="" disabled>
               选择视频
             </option>
-            {library.playlist.map((i) => (
-              <option key={i.path} value={i.path}>
-                {i.title}
-              </option>
-            ))}
+            {queue.length > 0 && (
+              <optgroup label="当前播放顺序">
+                {queue.map((uri) => (
+                  <option key={uri} value={uri}>{titles.get(uri)}</option>
+                ))}
+              </optgroup>
+            )}
+            {!!others?.length && (
+              <optgroup label="已授权视频">
+                {others.map((i) => (
+                  <option key={i.path} value={i.path}>{i.title}</option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </label>
       )}
       {state && (
         <>
-          <h2>{title}</h2>
           <div
             ref={surface}
             className="mobile-video-surface"
@@ -441,10 +441,24 @@ export function MobileWatch({
               {state.error}
             </p>
           )}
-          <div className="toolbar">
-            <button onClick={() => control(state.paused ? "play" : "pause")}>
-              {state.paused ? "播放视频" : "暂停视频"}
+          {state.ended && !following && (
+            <p role="status">{queue.length > 1 ? "播放列表已全部播完" : "视频已播放完成"}</p>
+          )}
+          <div className="mobile-episode-controls">
+            <button disabled={busy || !previous} onClick={() => previous && open(previous)}>
+              上一集
             </button>
+            <button className="primary" onClick={() => control(state.ended || state.paused ? "play" : "pause")}>
+              {state.ended ? "重新播放" : state.paused ? "播放" : "暂停"}
+            </button>
+            <button disabled={busy || (!following && state.ended)} onClick={() => following ? open(following) :
+              setNotice("已经是最后一集了")}>
+              下一集
+            </button>
+            <button onClick={() => control("fullscreen")}>全屏</button>
+          </div>
+          {notice && <p role="status">{notice}</p>}
+          <div className="toolbar">
             <button onClick={() => control("stop")}>停止播放</button>
             <button
               onClick={() =>
@@ -463,10 +477,9 @@ export function MobileWatch({
             >
               前进 10 秒
             </button>
-            <button onClick={() => control("seek", context?.startMs ?? 0)}>
+            <button onClick={replay}>
               {context ? "重播当前句" : "从头播放"}
             </button>
-            <button onClick={() => control("fullscreen")}>全屏</button>
             <button
               disabled={busy || indexing || !study || !state.paused}
               onClick={frame}
@@ -474,6 +487,26 @@ export function MobileWatch({
               暂停帧 OCR
             </button>
           </div>
+          <WatchAutoCollect
+            enabled={settings.watchAutoCollect}
+            seconds={settings.watchCollectDelaySeconds}
+            saving={busy}
+            onEdit={() => void skip()}
+            save={async ({ autoCollect, delaySeconds }) => {
+              setBusy(true);
+              try {
+                const current = await call("settings_get");
+                saved(await call("settings_update", { settings: {
+                  ...current,
+                  watchAutoCollect: autoCollect ?? current.watchAutoCollect,
+                  watchCollectDelaySeconds: delaySeconds ?? current.watchCollectDelaySeconds,
+                } }));
+                return true;
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
           <label className="video-seek">
             {time(state.positionMs)} / {time(state.durationMs)}
             <input
@@ -525,7 +558,6 @@ export function MobileWatch({
               </label>
             ))}
           </div>
-          {notice && <p role="status">{notice}</p>}
           {!study && !indexing && (
             <button disabled={busy} onClick={() => open(state.uri)}>
               重试字幕准备
@@ -643,36 +675,6 @@ export function MobileWatch({
               添加中文字幕
             </button>
           </div>
-          <details className="mobile-learning-options">
-            <summary>暂停学习设置</summary>
-            <label className="check-label">
-              <input
-                type="checkbox"
-                checked={settings.watchAutoCollect}
-                disabled={busy}
-                onChange={(e) =>
-                  configure({ ...settings, watchAutoCollect: e.target.checked })
-                }
-              />
-              译文显示后自动收录整句
-            </label>
-            <label>
-              等待秒数
-              <input
-                aria-label="自动收录等待秒数"
-                type="number"
-                min={1}
-                value={settings.watchCollectDelaySeconds}
-                onChange={(e) =>
-                  saved({
-                    ...settings,
-                    watchCollectDelaySeconds: Number(e.target.value),
-                  })
-                }
-                onBlur={() => configure(settings)}
-              />
-            </label>
-          </details>
           {study?.subtitles.warnings.map((warning) => (
             <p className="notice" key={warning}>
               {warning}
@@ -782,6 +784,7 @@ export function MobileWatch({
                 >
                   本次不收录
                 </button>
+                <button onClick={replay}>重播本句</button>
                 <button onClick={() => control("play")}>继续播放</button>
               </div>
               {queryTarget && (

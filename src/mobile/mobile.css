@@ -43,7 +43,10 @@
 .mobile-app .mobile-audio input[type=range] { flex:1; min-width:90px; width:100%; }
 .mobile-app .mobile-card select { max-width:100%; display:block; width:100%; margin-top:8px; }
 .mobile-watch label > select { display:block; width:100%; max-width:100%; margin:8px 0; }
-.mobile-watch h2 { font-size:18px; overflow-wrap:anywhere; }
+.mobile-episode-controls { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; margin-bottom:10px; }
+.mobile-episode-controls button { padding-inline:3px; }
+.mobile-watch .watch-auto-collect { margin:10px 0; justify-content:space-between; font-size:14px; }
+.mobile-watch .watch-auto-collect button[role=switch],.mobile-watch .watch-auto-collect input[type=text] { min-height:var(--ui-touch-height); }
 .mobile-video-surface { width:100%; aspect-ratio:16/9; background:var(--ui-media); border-radius:8px; margin-bottom:12px; }
 .mobile-watch .video-seek { display:block; margin:14px 0; }
 .mobile-watch .video-seek input { width:100%; display:block; }

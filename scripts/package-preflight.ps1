@@ -138,10 +138,11 @@ function Remove-SvlPackageStage {
         [Parameter(Mandatory=$true)][string]$Workspace
     )
     $svlDirectory = Get-Item -LiteralPath $Stage -Force
-    $svlParent = [IO.Path]::GetFullPath((Join-Path $Workspace '.local'))
-    if ($svlDirectory.Parent.FullName -ne $svlParent -or
-        $svlDirectory.Name -notmatch '^package-src-[0-9a-f]{12}$' -or
-        ($svlDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    $svlParent = $svlDirectory.Parent
+    $svlSnapshot = $svlParent.FullName -eq (Join-Path $Workspace '.local') -and $svlDirectory.Name -match '^package-src-[0-9a-f]{12}$'
+    $svlMaterials = $svlParent.FullName -eq (Join-Path $Workspace '.tools') -and $svlDirectory.Name -match '^source-materials-[0-9a-f]{32}$'
+    if (-not ($svlSnapshot -or $svlMaterials) -or
+        (($svlParent.Attributes -bor $svlDirectory.Attributes) -band [IO.FileAttributes]::ReparsePoint)) {
         Write-Warning "保留未识别的临时目录：$Stage"
         return
     }

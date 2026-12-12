@@ -8,6 +8,7 @@ $svlVersion=(Get-Content -LiteralPath (Join-Path $svlSourceRoot 'src-tauri/tauri
 if(-not $OutputDirectory){$OutputDirectory='release/full/'+$svlVersion}
 $svlStage=Join-Path $svlWorkspace ('.tools/source-materials-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $svlStage -Force | Out-Null
+try {
 $svlOwnArchive=Join-Path $svlStage ('SubtitleVocabularyList-'+$svlVersion+'.zip')
 if($SourceArchive){
     Copy-Item -LiteralPath $SourceArchive -Destination $svlOwnArchive
@@ -111,10 +112,12 @@ foreach($svlFile in Get-ChildItem -LiteralPath $svlStage -Recurse -File){
     if($svlFile.LastWriteTime.Year -lt 1980 -or $svlFile.LastWriteTime.Year -gt 2107){$svlFile.LastWriteTime=[datetime]::new(1980,1,2)}
 }
 Compress-Archive -Path (Join-Path $svlStage '*') -DestinationPath $svlArchive -Force
-if(-not $svlStage.StartsWith((Join-Path $svlWorkspace '.tools/source-materials-'),[StringComparison]::OrdinalIgnoreCase)){throw 'Unexpected generated staging directory.'}
-$svlGenerated=@(Get-ChildItem -LiteralPath $svlStage -Recurse -Force)
-if($svlGenerated | Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}){throw 'Unexpected link in generated staging directory.'}
-$svlGenerated | Where-Object {-not $_.PSIsContainer} | Remove-Item
-$svlGenerated | Where-Object {$_.PSIsContainer} | Sort-Object {$_.FullName.Length} -Descending | ForEach-Object {Remove-Item -LiteralPath $_.FullName}
-Remove-Item -LiteralPath $svlStage
 Write-Output ('Release source materials: '+$svlArchive)
+} finally {
+    try {
+        . (Join-Path $PSScriptRoot 'package-preflight.ps1')
+        Remove-SvlPackageStage -Stage $svlStage -Workspace $svlWorkspace
+    } catch {
+        Write-Warning ("未能清理本次源码材料临时目录 $svlStage "+$_.Exception.Message)
+    }
+}

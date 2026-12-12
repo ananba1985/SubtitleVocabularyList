@@ -114,6 +114,11 @@ foreach($svlItem in $svlDictionaryFiles){
     if((Get-FileHash -LiteralPath (Join-Path $svlDictionaries $svlItem.path)).Hash.ToLowerInvariant() -ne $svlItem.sha256){throw 'Reference dictionaries changed during packaging; prepare them again.'}
 }
 & (Join-Path $svlFrozenScripts 'publish-windows-package.ps1') -Version $svlVersion -OutputDirectory $svlDelivery -FullRelease:$FullRelease -SourceArchive $svlArchive -BaseCommit $svlSource.baseCommit
+try {
+    & (Join-Path $svlFrozenScripts 'retire-windows-installers.ps1') -Workspace $svlWorkspace -Version $svlVersion -FullRelease:$FullRelease
+} catch {
+    Write-Warning ("本次安装包已生成，未完成旧包清理。"+$_.Exception.Message)
+}
 if($UpgradeInstalled){
     $svlInstaller=Join-Path $svlDelivery "SubtitleVocabularyList_${svlVersion}_x64-setup.exe"
     Install-SvlLocalUpdate -Installer $svlInstaller -Version $svlVersion -Target $svlClient.FullName

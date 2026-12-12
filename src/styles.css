@@ -261,6 +261,10 @@ textarea {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* Keep focus rings inside controls that sit flush with the scroll area. */
+.practice-work :focus-visible {
+  outline-offset: -2px;
+}
 .practice-playbar,
 .practice-section-heading {
   display: flex;

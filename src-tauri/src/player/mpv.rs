@@ -530,39 +530,70 @@ impl Engine {
         ]))?;
         Ok(())
     }
-    pub fn translation(&self, text: &str, width: i32, height: i32) -> Result<(), AppError> {
-        if text.is_empty() {
-            self.pending_display.set(None);
-            self.command(json!({"name":"osd-overlay","id":11,"format":"none","data":""}))?;
-            return Ok(());
-        }
-        let escaped = self
-            .command(json!(["escape-ass", text]))?
-            .as_str()
-            .unwrap_or(text)
-            .to_owned();
+    pub fn clear_translation(&self) -> Result<(), AppError> {
+        self.pending_display.set(None);
+        self.command(json!({"name":"osd-overlay","id":11,"format":"none","data":""}))?;
+        Ok(())
+    }
+    /// Return true when the action menu should avoid subtitles near the top.
+    pub fn translation(
+        &self,
+        chinese: &str,
+        english: &str,
+        width: i32,
+        height: i32,
+    ) -> Result<bool, AppError> {
         let detected = self.subtitle_bounds(width, height);
+        let near_top = detected.is_some_and(|b| b[1] < height as f64 * 0.35);
+        if chinese.is_empty() && english.is_empty() {
+            // Both languages may already be in the native tracks. The same
+            // presentation fence still applies before collecting a sentence.
+            self.clear_translation()?;
+            self.pending_display.set(Some(Instant::now()));
+            return Ok(near_top);
+        }
+        let escape = |text: &str| -> Result<String, AppError> {
+            Ok(self
+                .command(json!(["escape-ass", text]))?
+                .as_str()
+                .unwrap_or(text)
+                .replace('\n', "\\N"))
+        };
+        let mut escaped = String::new();
+        if !chinese.is_empty() {
+            escaped = escape(chinese)?;
+        }
+        if !english.is_empty() {
+            // Use proportional Latin punctuation for contractions in a restored cue.
+            if !escaped.is_empty() {
+                escaped.push_str("\\N");
+            }
+            escaped.push_str("{\\fnSegoe UI\\b600}");
+            escaped.push_str(&escape(english)?);
+        }
         let bounds = detected.unwrap_or([
             width as f64 * 0.25,
             height as f64 * 0.82,
             width as f64 * 0.75,
             height as f64 * 0.9,
         ]);
-        let line_count = self
-            .property("sub-text")
-            .as_str()
-            .map(|s| s.lines().count().max(1))
-            .unwrap_or(1);
+        let line_count = ["sub-text", "secondary-sub-text"]
+            .iter()
+            .map(|key| self.property(key).as_str().map_or(0, |s| s.lines().count()))
+            .sum::<usize>()
+            .max(1);
         let font = detected
             .map(|b| (b[3] - b[1]) / line_count as f64 * 1.15)
             .unwrap_or(height as f64 * 0.046)
             .clamp(22.0, 48.0);
         let line_width = ((width as f64 - 32.0) / font).floor().max(1.0) as usize;
-        let lines = text
-            .lines()
-            .map(|line| line.chars().count().div_ceil(line_width).max(1))
-            .sum::<usize>()
-            .max(1);
+        let mut longest = 0;
+        let mut lines = 0;
+        for line in chinese.lines().chain(english.lines()) {
+            let length = line.chars().count();
+            longest = longest.max(length);
+            lines += length.div_ceil(line_width).max(1);
+        }
         let translation_height = font * 1.35 * lines as f64;
         // The native subtitle can extend into the letterbox when the video
         // viewport changes shape. Place the translation toward the picture's
@@ -575,7 +606,7 @@ impl Engine {
         } else {
             (bounds[1] - gap).max(translation_height + 8.0)
         };
-        let half_width = (text.chars().count().min(line_width) as f64 * font / 2.0)
+        let half_width = (longest.min(line_width) as f64 * font / 2.0)
             .min((width as f64 - 16.0) / 2.0);
         let x = ((bounds[0] + bounds[2]) / 2.0).clamp(
             half_width + 8.0,
@@ -591,7 +622,7 @@ impl Engine {
         self.pending_display.set(None);
         self.command(json!({"name":"osd-overlay","id":11,"format":"ass-events","data":data,"res_x":width,"res_y":height}))?;
         self.pending_display.set(Some(Instant::now()));
-        Ok(())
+        Ok(near_top)
     }
     #[cfg(debug_assertions)]
     pub fn capture(&self, path: &Path) -> Result<(), AppError> {

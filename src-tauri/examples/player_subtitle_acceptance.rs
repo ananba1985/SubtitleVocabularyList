@@ -146,7 +146,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
             assert_ne!(diagnostics["nativeVo"], json!("libmpv"));
             assert!(diagnostics["nativeVo"].as_str().is_some());
-            engine.translation("原生播放器暂停译文", 960, 600)?;
+            engine.translation("原生播放器暂停译文", "", 960, 600)?;
             pump_until(&|| engine.translation_presented(960, 600).unwrap())?;
             engine.capture(&root.join("paused.png"))?;
             let captured = image::open(root.join("paused.png"))?;

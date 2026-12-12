@@ -27,7 +27,8 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
         Graphics::Gdi::{
-            CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, ScreenToClient, SetWindowRgn,
+            CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, OffsetRgn, RGN_DIFF,
+            ScreenToClient, SetWindowRgn,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
@@ -92,6 +93,7 @@ pub struct PlayerSnapshot {
     pub subtitle_delay: f64,
     pub tracks: Vec<WatchTrack>,
     pub context: Option<WatchContext>,
+    pub pause_menu_below: bool,
     pub status: String,
     pub remaining_seconds: Option<f64>,
     pub collected_entry_id: Option<String>,
@@ -127,6 +129,8 @@ pub struct WatchViewport {
     pub width: f64,
     pub height: f64,
     pub visible: bool,
+    // Left, top, right, bottom in CSS pixels relative to the video content.
+    pub pause_menu: Option<[f64; 4]>,
 }
 
 type Reply = Sender<Result<PlayerSnapshot, AppError>>;
@@ -629,23 +633,37 @@ impl NativePlayer {
                             SWP_HIDEWINDOW
                         },
                 );
-                // WebView2's compositor can cover a native video sibling despite
-                // HWND z-order. Cut its video rectangle out of the WebView surface;
-                // restore the complete WebView for dialogs, hidden video and other pages.
+                // Use complementary regions so WebView2 can draw and receive clicks
+                // inside the pause menu without resizing the native video surface.
                 if let Ok(view) = FindWindowExW(GetParent(hwnd).ok(), None, w!("WRY_WEBVIEW"), None)
                 {
                     if viewport.visible {
                         let mut client = Default::default();
                         if GetClientRect(view, &mut client).is_ok() {
                             let region = CreateRectRgn(0, 0, client.right, client.bottom);
-                            let video = CreateRectRgn(x, y, x + width, y + height);
+                            let video = CreateRectRgn(0, 0, width, height);
+                            if let Some(rect) = viewport.pause_menu {
+                                let [left, top, right, bottom] = rect.map(|v| (v * scale).round() as i32);
+                                let diameter = (20.0 * scale).round() as i32;
+                                let menu = CreateRoundRectRgn(left, top, right, bottom, diameter, diameter);
+                                CombineRgn(Some(video), Some(video), Some(menu), RGN_DIFF);
+                                let _ = DeleteObject(menu.into());
+                            }
+                            OffsetRgn(video, x, y);
                             CombineRgn(Some(region), Some(region), Some(video), RGN_DIFF);
-                            let _ = DeleteObject(video.into());
+                            OffsetRgn(video, -x, -y);
+                            if viewport.pause_menu.is_none() {
+                                SetWindowRgn(hwnd, None, true);
+                                let _ = DeleteObject(video.into());
+                            } else if SetWindowRgn(hwnd, Some(video), true) == 0 {
+                                let _ = DeleteObject(video.into());
+                            }
                             if SetWindowRgn(view, Some(region), true) == 0 {
                                 let _ = DeleteObject(region.into());
                             }
                         }
                     } else {
+                        SetWindowRgn(hwnd, None, true);
                         SetWindowRgn(view, None, true);
                     }
                 }
@@ -988,9 +1006,16 @@ impl Actor {
                 if !visible {
                     let _ = self.engine.command(json!(["set_property", "pause", true]));
                     self.state.playing = false;
-                    self.invalidate();
+                    // A collection dialog temporarily covers the paused video.
+                    // Keep its sentence when the dialog closes. Leaving the page
+                    // still explicitly sends "hide" and invalidates the session.
+                    if self.user_pause && self.state.context.is_some() {
+                        self.cancel_countdown();
+                    } else {
+                        self.invalidate();
+                    }
                     self.save_progress();
-                } else if resized && !self.overlay.is_empty() {
+                } else if resized && self.state.context.is_some() {
                     // Wait for the host window and video output to adopt the new size.
                     self.overlay_resize = Some(Instant::now() + Duration::from_millis(100));
                 }
@@ -1065,9 +1090,16 @@ impl Actor {
         self.state.collected_entry_id = None;
         self.state.status = "paused".into();
         self.overlay.clear();
-        let _ = self
-            .engine
-            .translation("", self.viewport.0, self.viewport.1);
+        self.state.pause_menu_below = false;
+        let _ = self.engine.clear_translation();
+    }
+    fn cancel_countdown(&mut self) {
+        self.clock.cancel();
+        self.pending_display = false;
+        self.state.remaining_seconds = None;
+        if matches!(self.state.status.as_str(), "counting" | "awaiting_display") {
+            self.state.status = "cancelled".into();
+        }
     }
     fn open(&mut self, media: WatchTarget) -> Result<(), AppError> {
         self.save_progress();
@@ -1909,14 +1941,9 @@ impl Actor {
                 let settings = self.application.settings()?;
                 self.enabled = settings.watch_auto_collect;
                 self.delay = settings.watch_collect_delay_seconds;
-                self.clock.cancel();
-                self.pending_display = false;
-                self.state.remaining_seconds = None;
                 // The new preferences apply on the next pause. Keep an existing
                 // receipt or an in-flight save visible for the current sentence.
-                if matches!(self.state.status.as_str(), "counting" | "awaiting_display") {
-                    self.state.status = "cancelled".into();
-                }
+                self.cancel_countdown();
                 return Ok(());
             }
             "query_translation" => {
@@ -1950,11 +1977,9 @@ impl Actor {
                         .all(|r| matches!(r.state.as_str(), "failed" | "cancelled"))
                 {
                     self.overlay.clear();
-                    self.engine
-                        .translation("", self.viewport.0, self.viewport.1)?;
+                    self.draw_captions()?;
                     self.state.status = "translation_failed".into();
-                }
-                if let Some(result) = query.results.iter().find(|r| r.value.is_some()) {
+                } else if let Some(result) = query.results.iter().find(|r| r.value.is_some()) {
                     let value = result.value.as_ref().unwrap();
                     if result.state == "ready" {
                         if context.translation == value.translation && !self.overlay.is_empty() {
@@ -1977,8 +2002,7 @@ impl Actor {
                         self.state.remaining_seconds = None;
                         self.state.status = "translating".into();
                         self.overlay = value.translation.clone();
-                        self.engine
-                            .translation(&self.overlay, self.viewport.0, self.viewport.1)?;
+                        self.draw_captions()?;
                     }
                 }
             }
@@ -2051,12 +2075,7 @@ impl Actor {
             }
             "audio_focus" if self.engine.flag("pause") => {
                 // Previewing an OCR clip must not discard the paused sentence or its editor.
-                self.clock.cancel();
-                self.pending_display = false;
-                self.state.remaining_seconds = None;
-                if self.state.status == "counting" || self.state.status == "awaiting_display" {
-                    self.state.status = "cancelled".into();
-                }
+                self.cancel_countdown();
             }
             "hide" | "audio_focus" => {
                 self.engine
@@ -2494,13 +2513,52 @@ impl Actor {
         Ok(())
     }
 
+    fn draw_captions(&mut self) -> Result<(), AppError> {
+        let Some(context) = self.state.context.as_ref() else { return Ok(()) };
+        // Native tracks keep their own styles. Fill only missing lines, including
+        // the previous English cue which has already disappeared between lines.
+        let mut english = context.text.as_str();
+        let mut chinese = self.overlay.as_str();
+        for prefix in ["", "secondary-"] {
+            if !self.engine.flag(&format!("{prefix}sub-visibility")) {
+                continue;
+            }
+            let raw = self.engine.property(&format!("{prefix}sub-text"));
+            let Some(raw) = raw.as_str() else { continue };
+            if crate::subtitles::english_text(raw)
+                .is_some_and(|s| s.split_whitespace().eq(english.split_whitespace()))
+            {
+                english = "";
+            }
+            if crate::subtitles::chinese_text(raw)
+                .is_some_and(|s| s.split_whitespace().eq(chinese.split_whitespace()))
+            {
+                chinese = "";
+            }
+        }
+        self.state.pause_menu_below = self.engine.translation(
+            chinese.trim(),
+            english.trim(),
+            self.viewport.0,
+            self.viewport.1,
+        )?;
+        Ok(())
+    }
     fn present_context(&mut self, context: WatchContext) -> Result<(), AppError> {
         let has_translation = context
             .translation
             .chars()
             .any(|c| ('\u{3400}'..='\u{9fff}').contains(&c));
-        self.state.context = Some(context.clone());
         if !has_translation {
+            // Background preparation polls once a second. Reuse the already
+            // displayed original until a translation actually arrives.
+            let redraw = self.state.status != "missing_translation"
+                || self.state.context.as_ref().is_none_or(|old| old.text != context.text);
+            self.state.context = Some(context);
+            if redraw {
+                self.overlay.clear();
+                self.draw_captions()?;
+            }
             self.state.status = "missing_translation".into();
             return Ok(());
         }
@@ -2516,8 +2574,8 @@ impl Actor {
             .into();
         }
         self.overlay = context.translation.clone();
-        self.engine
-            .translation(&self.overlay, self.viewport.0, self.viewport.1)?;
+        self.state.context = Some(context);
+        self.draw_captions()?;
         self.pending_display = self.preview.is_none() && self.enabled && self.state.collected_entry_id.is_none();
         Ok(())
     }
@@ -2672,11 +2730,7 @@ impl Actor {
         }
         if self.overlay_resize.is_some_and(|at| now >= at) {
             self.overlay_resize = None;
-            if !self.overlay.is_empty()
-                && let Err(error) =
-                    self.engine
-                        .translation(&self.overlay, self.viewport.0, self.viewport.1)
-            {
+            if let Err(error) = self.draw_captions() {
                 self.state.error = Some(error.message);
             }
         }
@@ -2807,25 +2861,6 @@ impl Actor {
                 && self.engine.flag("eof-reached");
             let notice = if finished {
                 "已播放完毕".into()
-            } else if self.fullscreen {
-                match self.state.status.as_str() {
-                    "counting" => format!(
-                        "{} 秒后收录整句 · 右键可取消 · Esc 返回并取消",
-                        self.state
-                            .remaining_seconds
-                            .unwrap_or(self.delay as f64)
-                            .ceil() as u32
-                    ),
-                    "saved" => "已自动收录整句".into(),
-                    "already_saved" => "本句已收录".into(),
-                    "cancelled" => "本次不收录".into(),
-                    "verifying" => "正在校验视频，完成后显示本句资料".into(),
-                    "missing_translation" => "暂无已保存译文".into(),
-                    "recognizing" => "正在识别暂停帧字幕…".into(),
-                    "ocr_review" => "按 Esc 核对识别原文".into(),
-                    "saving" => "正在收录整句…".into(),
-                    _ => String::new(),
-                }
             } else {
                 String::new()
             };

@@ -7,9 +7,7 @@ import { call, message, time } from "../api";
 import type { CommandArgs } from "../commands";
 import { SubtitleSettings } from "./SubtitleSettings";
 import { PreparedEpisodeSharing } from "./PreparedEpisodeSharing";
-import { WatchQuery, type WatchRequest } from "./WatchQuery";
-import { WatchOcr } from "./WatchOcr";
-import { WatchClip } from "./WatchClip";
+import { WatchPauseMenu } from "./WatchPauseMenu";
 import { WatchTransport } from "./WatchTransport";
 import { WatchAutoCollect } from "./WatchAutoCollect";
 import { WatchPlaylist } from "./WatchPlaylist";
@@ -20,7 +18,6 @@ import type {
   PlayerSnapshot,
   WatchControl,
   WatchProgress,
-  WatchClipRange,
 } from "../generated/ipc";
 
 import type { ReplayClip } from "./LibraryView";
@@ -82,15 +79,18 @@ export function WatchView({
   useEffect(() => {
     if (state?.loaded) video.current?.focus({ preventScroll: true });
   }, [state?.sessionId, state?.loaded]);
-  const [query, setQuery] = useState<
-    (WatchRequest & { revision: number; playerSession: string }) | null
-  >(null);
   const [fullscreen, setFullscreen] = useState(false);
-  const [manualClip, setManualClip] = useState<{
-    session: string;
-    revision: number;
-    range: WatchClipRange;
-  } | null>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const showMenu = !!(
+    state?.loaded &&
+    !state.playing &&
+    !preview &&
+    (state.context ||
+      state.frame ||
+      ["verifying", "failed", "no_subtitle", "subtitle_changed"].includes(
+        state.status,
+      ))
+  );
   const controls = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLDivElement>(null),
     request = useRef(0);
@@ -250,7 +250,14 @@ export function WatchView({
         },
       }).catch(() => {});
       void call("watch_viewport_set", {
-        viewport: { x: 0, y: 0, width: 1, height: 1, visible: false },
+        viewport: {
+          x: 0,
+          y: 0,
+          width: 1,
+          height: 1,
+          visible: false,
+          pauseMenu: null,
+        },
       }).catch(() => {});
     };
   }, [refresh]);
@@ -290,6 +297,14 @@ export function WatchView({
       )
         return;
       if (!state?.loaded && !fullscreen) return;
+      const inMenu =
+        event.target instanceof Node && menu.current?.contains(event.target);
+      if (
+        inMenu &&
+        event.key === "Escape" &&
+        menu.current?.querySelector('[aria-expanded="true"]')
+      )
+        return;
       if (event.key === "F11" || (event.key === "Escape" && fullscreen)) {
         event.preventDefault();
         if (!event.repeat) void current.setFullscreen(!fullscreen).then(update);
@@ -297,6 +312,7 @@ export function WatchView({
       }
       if (
         !fullscreen &&
+        !inMenu &&
         event.target instanceof Element &&
         event.target.closest('button, a, summary, [role="button"]')
       )
@@ -346,36 +362,52 @@ export function WatchView({
     if (!element || !state?.sessionId) return;
     let disposed = false,
       frame = 0;
+    let lastViewport = "";
+    const syncViewport = () => {
+      if (disposed) return;
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      const left = parseFloat(style.borderLeftWidth) || 0,
+        top = parseFloat(style.borderTopWidth) || 0;
+      const right = parseFloat(style.borderRightWidth) || 0,
+        bottom = parseFloat(style.borderBottomWidth) || 0;
+      const x = rect.left + left,
+        y = rect.top + top;
+      const box = menu.current?.getBoundingClientRect();
+      const viewport: CommandArgs<"watch_viewport_set">["viewport"] = {
+        x,
+        y,
+        pauseMenu:
+          box && box.width && box.height
+            ? [box.left - x, box.top - y, box.right - x, box.bottom - y]
+            : null,
+        width: rect.width - left - right,
+        height: rect.height - top - bottom,
+        // Native window visibility is authoritative. WebView2 can report its
+        // own surface occluded when the native fullscreen video covers it.
+        visible: !collectionOpen && !!state.path,
+      };
+      const next = JSON.stringify(viewport);
+      if (lastViewport === next) return;
+      lastViewport = next;
+      void call("watch_viewport_set", { viewport }).catch((e) =>
+        setError(message(e)),
+      );
+    };
     const update = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        if (disposed) return;
-        const rect = element.getBoundingClientRect();
-        const style = getComputedStyle(element);
-        const left = parseFloat(style.borderLeftWidth) || 0,
-          top = parseFloat(style.borderTopWidth) || 0;
-        const right = parseFloat(style.borderRightWidth) || 0,
-          bottom = parseFloat(style.borderBottomWidth) || 0;
-        void call("watch_viewport_set", {
-          viewport: {
-            x: rect.left + left,
-            y: rect.top + top,
-            width: rect.width - left - right,
-            height: rect.height - top - bottom,
-            // Native window visibility is authoritative. WebView2 can report its
-            // own surface occluded when the native fullscreen video covers it.
-            visible: !collectionOpen && !!state.path,
-          },
-        }).catch((e) => setError(message(e)));
-      });
+      frame = requestAnimationFrame(syncViewport);
     };
-    const observer = new ResizeObserver(update);
+    const observer = new ResizeObserver(syncViewport);
     observer.observe(element);
+    if (menu.current) observer.observe(menu.current);
     if (controls.current) observer.observe(controls.current);
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
     document.addEventListener("visibilitychange", update);
-    update();
+    // A fullscreen native video can occlude the entire WebView and throttle rAF.
+    // Expose the first menu rectangle immediately on pause.
+    syncViewport();
     return () => {
       disposed = true;
       cancelAnimationFrame(frame);
@@ -384,7 +416,15 @@ export function WatchView({
       window.removeEventListener("scroll", update, true);
       document.removeEventListener("visibilitychange", update);
     };
-  }, [state?.sessionId, !!state?.path, collectionOpen]);
+  }, [
+    state?.sessionId,
+    !!state?.path,
+    collectionOpen,
+    showMenu,
+    showMenu ? state?.revision : null,
+    state?.pauseMenuBelow,
+    fullscreen,
+  ]);
   useEffect(() => {
     if (!preview && !openSource) return;
     let disposed = false;
@@ -502,35 +542,7 @@ export function WatchView({
       setError(message(e));
     }
   };
-  const context = state?.context;
-  const studying = state?.loaded && !state.playing;
   const status = state?.status;
-  const statusText =
-    status === "verifying"
-      ? "正在校验视频，完成后显示本句资料"
-      : status === "failed"
-        ? "当前句资料暂不可用"
-        : status === "counting"
-          ? `${Math.ceil(state?.remainingSeconds ?? settings?.watchCollectDelaySeconds ?? 5)} 秒后自动收录整句`
-          : status === "saving"
-            ? "正在保存当前整句…"
-            : status === "saved"
-              ? "已自动收录"
-              : status === "already_saved"
-                ? "本句已收录"
-                : status === "missing_translation"
-                  ? "暂无已保存译文，可先在后台准备中文资料。"
-                  : status === "no_subtitle"
-                    ? "此处没有已导入的对白。可先导入字幕资料，或继续观看。"
-                    : status === "subtitle_changed"
-                      ? "字幕轨已切换，暂不使用原导入版本的译文。"
-                      : status === "reading" || status === "awaiting_display"
-                        ? "正在读取当前句…"
-                        : status === "cancelled"
-                          ? settings?.watchAutoCollect === false
-                            ? "自动收录已关闭"
-                            : "本次不自动收录"
-                          : "";
   const skipCurrent = () => {
     if (state && (status === "counting" || status === "awaiting_display")) {
       void control("cancel_auto", undefined, undefined, state.revision);
@@ -545,56 +557,8 @@ export function WatchView({
       save={savePreferences}
     />
   );
-  const lookup = async (target: string, mode: "explain" | "translate") => {
-    if (!context || !state || !target.trim()) return;
-    await control("cancel_auto");
-    setQuery({
-      target: target.trim(),
-      mode,
-      nonce: Date.now(),
-      revision: context.revision,
-      playerSession: state.sessionId,
-    });
-  };
-  const manual = async (target: string, kind: string, meaning?: string) => {
-    if (!context || !target.trim()) return;
-    await control("cancel_auto");
-    let bound = context;
-    try {
-      bound = await call("watch_collection_prepare", {
-        sessionId: state!.sessionId,
-        expectedRevision: context.revision,
-        clipRange:
-          manualClip?.session === state!.sessionId &&
-          manualClip.revision === context.revision
-            ? manualClip.range
-            : null,
-      });
-    } catch (e) {
-      setError(message(e));
-      return;
-    }
-    collect({
-      kind,
-      text: target.trim(),
-      context: context.text,
-      meaning: meaning ?? (kind === "sentence" ? context.translation : ""),
-      sourceId: bound.sourceId,
-      locationKey: bound.locationKey,
-      example: bound.preciseTiming
-        ? {
-            id: bound.exampleId,
-            text: bound.text,
-            startMs: bound.startMs,
-            endMs: bound.endMs,
-            decision: null,
-            revision: 1,
-          }
-        : undefined,
-    });
-  };
   return (
-    <section className={studying ? "watch-view watch-studying" : "watch-view"}>
+    <section className="watch-view">
       <div className="watch-controls" ref={controls}>
         <div className="watch-toolbar">
           <strong className="watch-title" title={state?.path || undefined}>
@@ -767,156 +731,21 @@ export function WatchView({
             )}
           </div>
         )}
+        {showMenu && state && (
+          <WatchPauseMenu
+            key={state.sessionId + ":" + state.revision}
+            ref={menu}
+            state={state}
+            control={control}
+            collect={collect}
+            autoCollect={autoCollect}
+            skipCurrent={skipCurrent}
+            onError={setError}
+          />
+        )}
       </div>
       {state?.loaded && !fullscreen && !preview && (
         <WatchTransport key={state.sessionId} state={state} control={control} />
-      )}
-      {studying && !preview && (
-        <div className="watch-caption">
-          <div className="watch-caption-heading">
-            <div className="watch-caption-status">
-              <span role="status">{statusText || "已暂停 · 空格继续播放"}</span>
-              {status === "counting" && (
-                <button className="text-button" onClick={skipCurrent}>
-                  本次不收录
-                </button>
-              )}
-            </div>
-            {!options && autoCollect}
-          </div>
-          {context && (
-            <>
-              <div className="watch-caption-lines">
-                <div
-                  className="watch-sentence"
-                  onMouseUp={() => {
-                    const selection = window.getSelection();
-                    const target = selection?.toString().trim();
-                    if (
-                      target &&
-                      selection?.anchorNode &&
-                      selection.focusNode &&
-                      selection.anchorNode.parentElement?.closest(
-                        ".watch-sentence",
-                      ) &&
-                      selection.focusNode.parentElement?.closest(
-                        ".watch-sentence",
-                      )
-                    )
-                      void lookup(target, "explain");
-                  }}
-                >
-                  {context.text
-                    .split(/([A-Za-z]+(?:['’\-][A-Za-z]+)*)/)
-                    .map((part, index) =>
-                      /^[A-Za-z]/.test(part) ? (
-                        <button
-                          key={index}
-                          className="watch-word"
-                          onClick={() => {
-                            if (!window.getSelection()?.toString().trim())
-                              void lookup(part, "explain");
-                          }}
-                        >
-                          {part}
-                        </button>
-                      ) : (
-                        <span key={index}>{part}</span>
-                      ),
-                    )}
-                </div>
-                <p className="watch-translation">
-                  {context.translation || "暂无已保存译文"}
-                </p>
-              </div>
-              <div className="watch-caption-actions">
-                <small>
-                  {context.previous ? "上一句 · " : ""}
-                  {context.preciseTiming
-                    ? `${time(context.startMs)}—${time(context.endMs)}`
-                    : `OCR 采集位置 ${time(context.startMs)} · 无精确原声区间`}
-                </small>
-                {context.preciseTiming && (
-                  <button
-                    className="text-button with-icon"
-                    onClick={() =>
-                      void control(
-                        "subtitle_seek",
-                        0,
-                        undefined,
-                        context.revision,
-                      )
-                    }
-                  >
-                    <UiIcon name="replay" /> 重播本句
-                  </button>
-                )}
-                <button
-                  className="text-button"
-                  onClick={() => void manual(context.text, "sentence")}
-                >
-                  手动收录整句
-                </button>
-                {!context.translation && (
-                  <button
-                    className="text-button"
-                    onClick={() => void lookup(context.text, "translate")}
-                  >
-                    翻译当前句
-                  </button>
-                )}
-              </div>
-              {!context.preciseTiming && context.textSource === "frame_ocr" && (
-                <WatchClip
-                  key={`${state.sessionId}:${context.revision}`}
-                  context={context}
-                  playerSession={state.sessionId}
-                  duration={state.duration}
-                  onChange={(range) =>
-                    setManualClip(
-                      range
-                        ? {
-                            session: state.sessionId,
-                            revision: context.revision,
-                            range,
-                          }
-                        : null,
-                    )
-                  }
-                />
-              )}
-              {query &&
-                state.sessionId === query.playerSession &&
-                context.revision === query.revision && (
-                  <WatchQuery
-                    key={`${query.playerSession}:${query.revision}:${query.nonce}`}
-                    request={query}
-                    context={context}
-                    playerSession={state.sessionId}
-                    collect={(target, meaning) =>
-                      void manual(
-                        target,
-                        query.mode === "translate"
-                          ? "sentence"
-                          : target.includes(" ")
-                            ? "phrase"
-                            : "word",
-                        meaning,
-                      )
-                    }
-                  />
-                )}
-            </>
-          )}
-          {state.frame && (
-            <WatchOcr
-              frame={state.frame}
-              control={(action, text) =>
-                control(action, undefined, text, state.revision)
-              }
-            />
-          )}
-        </div>
       )}
       {!preview && (
         <RelatedEpisodes

@@ -115,7 +115,7 @@ export function WatchOcr({
         确认原文
       </button>
       <small className="muted">
-        只有画面采集位置，自动收录仅存文字；确认原文后可展开“原声区间”，手动选择并试听。
+        只有画面采集位置，自动收录仅存文字；确认原文后可点“原声”选择片段并试听。
       </small>
     </div>
   );

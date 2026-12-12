@@ -93,8 +93,8 @@ export function WatchClip({
     }
   }
   return (
-    <details className="watch-clip">
-      <summary>原声区间（可选）{accepted ? " · 已选" : ""}</summary>
+    <div className="watch-clip">
+      <strong>原声区间（可选）{accepted ? " · 已选" : ""}</strong>
       <p className="muted">
         OCR
         只有采集位置。下面是建议范围，请试听核对；采用后仅用于手动收录，自动收录仍只保存文字。
@@ -159,7 +159,7 @@ export function WatchClip({
                   </button>
                   {accepted && (
                     <small role="status">
-                      已选；点击手动收录后仍需确认保存。
+                      已选，收录时仍需确认保存。
                     </small>
                   )}
                 </div>
@@ -187,6 +187,6 @@ export function WatchClip({
           {error}
         </p>
       )}
-    </details>
+    </div>
   );
 }

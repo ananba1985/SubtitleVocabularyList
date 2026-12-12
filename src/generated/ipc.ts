@@ -196,7 +196,7 @@ export type PlaybackPreferences = { speed: number, volume: number, muted: boolea
 
 export type PlaybackState = { preferences: PlaybackPreferences, playlist: Array<PlaylistItem>, currentPath: string | null, manualPlaylist: boolean | null, };
 
-export type PlayerSnapshot = { sessionId: string, revision: number, title: string, path: string, sourceId: string | null, importStatus: WatchImportStatus | null, playing: boolean, loaded: boolean, position: number, duration: number, volume: number, subtitleDelay: number, tracks: Array<WatchTrack>, context: WatchContext | null, status: string, remainingSeconds: number | null, collectedEntryId: string | null, error: string | null, renderer: string, translationVisibleAt: number | null, collectionStartedAt: number | null, frame: WatchFrame | null, playback: PlaybackState, playlistIndex: number | null, chapters: Array<WatchChapter>, chapterIndex: number | null, loopA: number | null, loopB: number | null, };
+export type PlayerSnapshot = { sessionId: string, revision: number, title: string, path: string, sourceId: string | null, importStatus: WatchImportStatus | null, playing: boolean, loaded: boolean, position: number, duration: number, volume: number, subtitleDelay: number, tracks: Array<WatchTrack>, context: WatchContext | null, pauseMenuBelow: boolean, status: string, remainingSeconds: number | null, collectedEntryId: string | null, error: string | null, renderer: string, translationVisibleAt: number | null, collectionStartedAt: number | null, frame: WatchFrame | null, playback: PlaybackState, playlistIndex: number | null, chapters: Array<WatchChapter>, chapterIndex: number | null, loopA: number | null, loopB: number | null, };
 
 export type PlaylistChange = { action: string, paths: Array<string>, index: number | null, destination: number | null, };
 
@@ -384,7 +384,7 @@ export type WatchProgress = { sourceId: string | null, path: string, position: n
 
 export type WatchTrack = { id: number, kind: string, title: string, selected: boolean, secondary: boolean, };
 
-export type WatchViewport = { x: number, y: number, width: number, height: number, visible: boolean, };
+export type WatchViewport = { x: number, y: number, width: number, height: number, visible: boolean, pauseMenu: [number, number, number, number] | null, };
 
 export interface CommandMap {
   app_capabilities: { args: undefined; result: AppCapabilities };

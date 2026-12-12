@@ -20,8 +20,12 @@ const results: Record<string, string> = {
 export function AssessmentFeedbackCard({
   value,
   onChanged,
+  onNext,
+  finished,
 }: {
   value: AssessmentFeedback;
+  onNext?: () => void;
+  finished?: boolean;
   onChanged: () => Promise<void>;
 }) {
   const [reason, setReason] = useState(""),
@@ -47,7 +51,7 @@ export function AssessmentFeedbackCard({
     }
   }
   return (
-    <section className="assessment-feedback" aria-label="上一题讲评">
+    <section className="assessment-feedback" aria-label="本题讲评">
       <div className="assessment-line">
         <strong>
           {value.target} · {value.meaning}
@@ -71,17 +75,18 @@ export function AssessmentFeedbackCard({
             : "没有有效播放完成记录，本题不计为听力错误。"}
         </p>
       )}
+      <p lang="en">{value.sentence}</p>
+      <p>{value.translation}</p>
+      <p className="muted">{value.explanation}</p>
+      {!!value.acceptedAnswers.length && (
+        <p>参考答案：{value.acceptedAnswers.join(" / ")}</p>
+      )}
       <details open={value.result === "needs_confirmation"}>
         <summary>
-          答案与讲解
-          {value.result === "needs_confirmation" ? " · 请核对合理变体" : ""}
+          {value.result === "needs_confirmation"
+            ? "拼写或表达不同，请核对判分"
+            : "修正判分或反馈问题"}
         </summary>
-        <p>{value.sentence}</p>
-        <p>{value.translation}</p>
-        <p>{value.explanation}</p>
-        {!!value.acceptedAnswers.length && (
-          <p>已核对答案：{value.acceptedAnswers.join(" / ")}</p>
-        )}
         <label>
           判分修正依据
           <input
@@ -116,6 +121,11 @@ export function AssessmentFeedbackCard({
           </p>
         )}
       </details>
+      {onNext && (
+        <button autoFocus className="primary" disabled={busy} onClick={onNext}>
+          {finished ? "查看测试结果" : "下一题"}
+        </button>
+      )}
     </section>
   );
 }
@@ -131,6 +141,10 @@ export function AssessmentQuestionPanel({
 }) {
   const { mobile } = useRuntimeFeatures();
   const question = session.question;
+  const [review, setReview] = useState<{
+    next: AssessmentSession;
+    answer: string;
+  } | null>(null);
   const [text, setText] = useState(question?.draftText ?? ""),
     [option, setOption] = useState<string | null>(
       question?.draftOption ?? null,
@@ -175,13 +189,6 @@ export function AssessmentQuestionPanel({
       window.removeEventListener("svl_audio_started", stop);
     };
   }, []);
-  async function refresh() {
-    onChanged(
-      await call("assessment_session_get", {
-        sessionId: session.id,
-      }),
-    );
-  }
   async function transition(action: string, source = session) {
     return mutate("assessment_session_transition", {
       sessionId: source.id,
@@ -214,17 +221,27 @@ export function AssessmentQuestionPanel({
     setBusy(true);
     setError("");
     try {
-      onChanged(
-        await mutate("assessment_answer_submit", {
-          sessionId: session.id,
-          itemId: question.id,
-          expectedRevision: session.revision,
-          action,
-          optionId: option,
-          text,
-          uncertain,
-        }),
-      );
+      const next = await mutate("assessment_answer_submit", {
+        sessionId: session.id,
+        itemId: question.id,
+        expectedRevision: session.revision,
+        action,
+        optionId: option,
+        text,
+        uncertain,
+      });
+      const answer =
+        action === "unknown"
+          ? "不知道"
+          : action === "skip"
+            ? "跳过"
+            : (question.choices.find((choice) => choice.id === option)?.text ??
+              text);
+      if (next.lastFeedback) {
+        generation.current++;
+        setPlayback(null);
+        setReview({ next, answer });
+      } else onChanged(next);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -280,12 +297,54 @@ export function AssessmentQuestionPanel({
         if (version === generation.current) setError(message(e));
       });
   }
+  if (review?.next.lastFeedback) {
+    const { next, answer } = review;
+    return (
+      <div className="assessment-work">
+        <div className="assessment-line">
+          <strong>
+            第 {next.processed} / {next.planned} 题 · 讲评
+          </strong>
+          <span className="muted">你的回答：{answer}</span>
+        </div>
+        <progress
+          aria-label="水平测试进度"
+          max={next.planned}
+          value={next.processed}
+        />
+        <AssessmentFeedbackCard
+          value={review.next.lastFeedback}
+          onChanged={async () => {
+            const updated = await call("assessment_session_get", {
+              sessionId: next.id,
+            });
+            setReview({ next: updated, answer });
+          }}
+          finished={next.state === "completed"}
+          onNext={() => {
+            onChanged(next);
+            setReview(null);
+          }}
+        />
+      </div>
+    );
+  }
   return (
     <div className="assessment-work">
       <div className="assessment-line">
         <strong>
-          {assessmentStateNames[session.state]} · 已处理 {session.processed} /{" "}
-          {session.planned}
+          {question
+            ? "第 " +
+              (question.position + 1) +
+              " / " +
+              session.planned +
+              " 题 · " +
+              assessmentTypeNames[question.questionType]
+            : assessmentStateNames[session.state] +
+              " · 已答 " +
+              session.processed +
+              " / " +
+              session.planned}
         </strong>
         <div className="actions">
           {session.state === "active" && (
@@ -358,13 +417,9 @@ export function AssessmentQuestionPanel({
             void submit("answer");
           }}
         >
-          <div className="assessment-line">
-            <span className="badge">
-              {assessmentTypeNames[question.questionType]}
-            </span>
-            <span className="muted">第 {question.position + 1} 题</span>
-          </div>
-          <p className="assessment-prompt">{question.prompt}</p>
+          <p className="assessment-prompt" aria-live="polite">
+            {question.prompt}
+          </p>
           {question.questionType === "listening" && (
             <div className="assessment-listening">
               <div className="actions">
@@ -387,32 +442,40 @@ export function AssessmentQuestionPanel({
                   {played ? " · 已播放完成" : ""}
                 </span>
               </div>
-              {playback?.path && (mobile ? <MobileAudioPlayer key={playback.playbackId} path={playback.path} label="英语录音" onPlaybackEvent={audioEvent}/> :
-                <audio
-                  key={playback.playbackId}
-                  ref={audio}
-                  controls
-                  src={audioUrl(playback.path)}
-                  onPlay={() => {
-                    window.dispatchEvent(
-                      new CustomEvent("svl_audio_started", {
-                        detail: audio.current,
-                      }),
-                    );
-                    audioEvent("started", audio.current?.currentTime ?? 0);
-                  }}
-                  onEnded={() =>
-                    audioEvent("ended", audio.current?.currentTime ?? 0)
-                  }
-                  onError={() =>
-                    audioEvent(
-                      "error",
-                      audio.current?.currentTime ?? 0,
-                      "播放器未能加载本地音频。",
-                    )
-                  }
-                />
-              )}
+              {playback?.path &&
+                (mobile ? (
+                  <MobileAudioPlayer
+                    key={playback.playbackId}
+                    path={playback.path}
+                    label="英语录音"
+                    onPlaybackEvent={audioEvent}
+                  />
+                ) : (
+                  <audio
+                    key={playback.playbackId}
+                    ref={audio}
+                    controls
+                    src={audioUrl(playback.path)}
+                    onPlay={() => {
+                      window.dispatchEvent(
+                        new CustomEvent("svl_audio_started", {
+                          detail: audio.current,
+                        }),
+                      );
+                      audioEvent("started", audio.current?.currentTime ?? 0);
+                    }}
+                    onEnded={() =>
+                      audioEvent("ended", audio.current?.currentTime ?? 0)
+                    }
+                    onError={() =>
+                      audioEvent(
+                        "error",
+                        audio.current?.currentTime ?? 0,
+                        "播放器未能加载本地音频。",
+                      )
+                    }
+                  />
+                ))}
               {!played && (
                 <p className="muted">
                   先听完录音再提交答案；未能播放可跳过，本题将标为未计分。
@@ -430,7 +493,9 @@ export function AssessmentQuestionPanel({
                   setText(e.target.value);
                   setSaved(false);
                 }}
-                placeholder="输入答案，或选择不知道"
+                autoFocus
+                spellCheck={false}
+                placeholder="输入英文，按回车提交"
               />
             </label>
           ) : (
@@ -443,6 +508,11 @@ export function AssessmentQuestionPanel({
                 >
                   <input
                     type="radio"
+                    autoFocus={
+                      question.draftOption
+                        ? question.draftOption === choice.id
+                        : index === 0
+                    }
                     name="assessment-choice"
                     value={choice.id}
                     checked={option === choice.id}
@@ -484,12 +554,12 @@ export function AssessmentQuestionPanel({
               disabled={busy}
               onClick={() => void submit("unknown")}
             >
-              不知道／想不起来
+              不知道
             </button>
             <button
               type="button"
               className="text-button"
-              disabled={busy}
+              disabled={busy || question.hinted}
               onClick={() => void control("request_hint")}
             >
               需要提示
@@ -509,26 +579,6 @@ export function AssessmentQuestionPanel({
             )}
           </div>
         </form>
-      )}
-      {(session.state === "completed" || session.state === "ended_early") && (
-        <section className="assessment-pause">
-          <h2>
-            {session.state === "completed"
-              ? "本次作答已完成"
-              : "本次测试已提前结束"}
-          </h2>
-          <p>
-            已处理 {session.processed} 题，未作答{" "}
-            {session.planned - session.processed} 题。
-          </p>
-        </section>
-      )}
-      {session.lastFeedback && (
-        <AssessmentFeedbackCard
-          key={session.lastFeedback.answerId}
-          value={session.lastFeedback}
-          onChanged={refresh}
-        />
       )}
     </div>
   );

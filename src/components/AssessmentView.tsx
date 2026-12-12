@@ -1,7 +1,17 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { call, message, terminal } from "../api";
 import { useAssessmentMutation } from "../assessmentApi";
-import { assessmentStateNames, assessmentTypeNames } from "../assessmentTypes";
+import {
+  assessmentScopeLabel,
+  assessmentStateNames,
+  assessmentTypeNames,
+} from "../assessmentTypes";
 import type {
   AssessmentConfig,
   AssessmentInventory,
@@ -12,10 +22,35 @@ import type {
   AssessmentSettings,
 } from "../assessmentTypes";
 import type { TaskSnapshot } from "../types";
-import { AssessmentBankManager, type AssessmentPreparationContext } from "./AssessmentBankManager";
+import {
+  AssessmentBankManager,
+  type AssessmentPreparationContext,
+} from "./AssessmentBankManager";
 import { AssessmentQuestionPanel } from "./AssessmentQuestionPanel";
 import { AssessmentReportPanel } from "./AssessmentReportPanel";
 import { AssessmentHistory } from "./AssessmentHistory";
+
+const quickDefaults: AssessmentConfig = {
+  mode: "quick",
+  content: "word",
+  wordTopN: 3000,
+  phraseTopN: 3000,
+  questionCount: 10,
+  questionTypes: ["recognition", "cloze"],
+  bandSize: 1000,
+  avoidRecentDays: 7,
+  minimumSample: 10,
+};
+
+function isQuickPreset(config: AssessmentConfig) {
+  const preset = { ...quickDefaults, questionCount: config.questionCount };
+  return (
+    [10, 20, 30].includes(config.questionCount) &&
+    (Object.keys(preset) as (keyof AssessmentConfig)[]).every(
+      (key) => JSON.stringify(config[key]) === JSON.stringify(preset[key]),
+    )
+  );
+}
 
 export function AssessmentView({
   dataDirectory,
@@ -30,8 +65,12 @@ export function AssessmentView({
 }) {
   const [inventory, setInventory] = useState<AssessmentInventory | null>(null),
     [settings, setSettings] = useState<AssessmentSettings | null>(null);
-  const [config, setConfig] = useState<AssessmentConfig | null>(null),
-    [preview, setPreview] = useState<AssessmentPreview | null>(null),
+  const [custom, setCustom] = useState(!!preparation);
+  const [quick, setQuick] = useState(quickDefaults);
+  const [customConfig, setConfig] = useState<AssessmentConfig | null>(null);
+  const config = custom ? customConfig : quick;
+  const [previewError, setPreviewError] = useState("");
+  const [preview, setPreview] = useState<AssessmentPreview | null>(null),
     [session, setSession] = useState<AssessmentSession | null>(null);
   const [unfinished, setUnfinished] = useState<AssessmentSessionSummary[]>([]),
     [error, setError] = useState(""),
@@ -42,7 +81,13 @@ export function AssessmentView({
   const [reportId, setReportId] = useState<string | null>(null);
   const preparationButton = useRef<HTMLButtonElement>(null);
   const preparationHeading = useRef<HTMLHeadingElement>(null);
-  const showPreparation = !!(bankOpen && inventory && config && !session && !reportId);
+  const showPreparation = !!(
+    bankOpen &&
+    inventory &&
+    config &&
+    !session &&
+    !reportId
+  );
   useLayoutEffect(() => {
     if (showPreparation) preparationHeading.current?.focus();
   }, [showPreparation]);
@@ -66,7 +111,12 @@ export function AssessmentView({
       .then(([saved]) => {
         if (!disposed) {
           setSettings(saved);
-          setConfig(saved.config);
+          if (saved.revision > 0 || preparation) setCustom(true);
+          setConfig(
+            saved.revision > 0 || preparation
+              ? saved.config
+              : { ...quickDefaults, mode: "specified" },
+          );
         }
       })
       .catch((e) => {
@@ -83,31 +133,41 @@ export function AssessmentView({
   useEffect(() => {
     if (completedBanks) void refresh().catch((e) => setError(message(e)));
   }, [completedBanks, refresh]);
-  useEffect(() => {
-    if (!config || !inventory?.indexReady || session) return;
+  useLayoutEffect(() => {
+    setPreview(null);
+    setPreviewError("");
+    if (!settings || !config || !inventory?.indexReady || session || reportId)
+      return;
     let disposed = false;
     setPreviewBusy(true);
-    setPreview(null);
-    const timer = setTimeout(() => {
-      call("assessment_preview", { config })
-        .then((next) => {
-          if (!disposed) {
-            setPreview(next);
-            setError("");
-          }
-        })
-        .catch((e) => {
-          if (!disposed) setError(message(e));
-        })
-        .finally(() => {
-          if (!disposed) setPreviewBusy(false);
-        });
-    }, 250);
+    const timer = setTimeout(
+      () => {
+        call("assessment_preview", { config })
+          .then((next) => {
+            if (!disposed) setPreview(next);
+          })
+          .catch((e) => {
+            if (!disposed) setPreviewError(message(e));
+          })
+          .finally(() => {
+            if (!disposed) setPreviewBusy(false);
+          });
+      },
+      custom ? 220 : 0,
+    );
     return () => {
       disposed = true;
       clearTimeout(timer);
     };
-  }, [config, inventory?.indexReady, previewRefresh, session?.id]);
+  }, [
+    config,
+    custom,
+    inventory?.indexReady,
+    previewRefresh,
+    session?.id,
+    reportId,
+    !!settings,
+  ]);
   function change<K extends keyof AssessmentConfig>(
     key: K,
     value: AssessmentConfig[K],
@@ -117,7 +177,7 @@ export function AssessmentView({
     );
   }
   async function start() {
-    if (!config || !preview) return;
+    if (!config || !preview?.canStart || busy || previewBusy) return;
     setBusy(true);
     setError("");
     try {
@@ -138,10 +198,18 @@ export function AssessmentView({
     setBusy(true);
     setError("");
     try {
+      const current = await call("assessment_session_get", { sessionId: id });
       setSession(
-        await call("assessment_session_get", {
-          sessionId: id,
-        }),
+        current.state === "paused"
+          ? await mutate("assessment_session_transition", {
+              sessionId: id,
+              expectedRevision: current.revision,
+              action: "resume",
+              itemId: null,
+              draftText: "",
+              draftOption: null,
+            })
+          : current,
       );
     } catch (e) {
       setError(message(e));
@@ -181,7 +249,13 @@ export function AssessmentView({
           void refresh().catch((e) => setError(message(e)));
         }}
         onRetest={(original) => {
-          setConfig(original);
+          if (isQuickPreset(original)) {
+            setQuick(original);
+            setCustom(false);
+          } else {
+            setConfig(original);
+            setCustom(true);
+          }
           setReportId(null);
           setSession(null);
           setPreviewRefresh((v) => v + 1);
@@ -202,9 +276,20 @@ export function AssessmentView({
         />
       </div>
     );
-  if (!config || !inventory)
+  if (!settings || !config || !inventory)
     return <p role="status">{error || "正在读取水平测试资料…"}</p>;
   const types = Object.keys(assessmentTypeNames) as AssessmentQuestionType[];
+  const available = preview?.coverage.reduce(
+    (total, group) => total + group.preparedTargets,
+    0,
+  );
+  const gaps = types.flatMap((type) => {
+    const missing = preview?.quotas.reduce(
+      (total, q) => total + (q.questionType === type ? q.unfilled : 0),
+      0,
+    );
+    return missing ? [assessmentTypeNames[type] + " " + missing + " 题"] : [];
+  });
   return (
     <div className="assessment-view">
       {error && (
@@ -212,241 +297,321 @@ export function AssessmentView({
           {error}
         </p>
       )}
+      {!!unfinished.length && (
+        <div className="assessment-continue">
+          <strong>上次测到第 {unfinished[0].position + 1} 题</strong>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() => void resume(unfinished[0].id)}
+          >
+            继续测试 · 共 {unfinished[0].config.questionCount} 题
+          </button>
+          {unfinished.length > 1 && (
+            <details>
+              <summary>其他未完成测试（{unfinished.length - 1}）</summary>
+              {unfinished.slice(1).map((s) => (
+                <button
+                  key={s.id}
+                  disabled={busy}
+                  onClick={() => void resume(s.id)}
+                >
+                  {new Date(s.createdAt).toLocaleString()} ·{" "}
+                  {assessmentStateNames[s.state]} · {s.position}/
+                  {s.config.questionCount}
+                </button>
+              ))}
+            </details>
+          )}
+        </div>
+      )}
       <section className="assessment-home">
-        <h2>高频词汇摸底</h2>
-        <p>按常用程度抽样，通过实际作答了解本次已测表现。</p>
-        <p className="assessment-summary">
-          {config.content === "word"
-            ? `单词 Top ${config.wordTopN}`
-            : config.content === "phrase"
-              ? `组合 Top ${config.phraseTopN}`
-              : `单词 Top ${config.wordTopN} ＋ 组合 Top ${config.phraseTopN}`}{" "}
-          · {config.questionCount} 题 ·{" "}
-          {config.questionTypes.map((t) => assessmentTypeNames[t]).join("／")}
-        </p>
-        {!!unfinished.length && (
-          <div className="assessment-continue">
-            <strong>有未完成测试</strong>
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() => void resume(unfinished[0].id)}
+        <div className="assessment-picker" role="group" aria-label="测试方式">
+          <button
+            aria-pressed={!custom}
+            disabled={busy}
+            onClick={() => setCustom(false)}
+          >
+            快速摸底
+          </button>
+          <button
+            aria-pressed={custom}
+            disabled={busy}
+            onClick={() => setCustom(true)}
+          >
+            自选测试
+          </button>
+        </div>
+        {custom ? (
+          <section className="assessment-settings" aria-label="自选范围与题型">
+            <div className="assessment-config-grid">
+              <label>
+                内容类别
+                <select
+                  value={config.content}
+                  onChange={(e) =>
+                    change(
+                      "content",
+                      e.target.value as AssessmentConfig["content"],
+                    )
+                  }
+                >
+                  <option value="word">单词</option>
+                  <option value="phrase">短语与组合</option>
+                  <option value="mixed">单词＋组合</option>
+                </select>
+              </label>
+              <label>
+                题目数量
+                <input
+                  type="number"
+                  min={1}
+                  max={300}
+                  value={config.questionCount}
+                  onChange={(e) =>
+                    change("questionCount", Number(e.target.value))
+                  }
+                />
+              </label>
+            </div>
+            <div className="actions">
+              {[1000, 3000, 5000].map((n) => (
+                <button
+                  key={n}
+                  onClick={() =>
+                    setConfig((old) =>
+                      old
+                        ? {
+                            ...old,
+                            mode: "specified",
+                            wordTopN: Math.min(
+                              n,
+                              inventory.catalogs.find((c) => c.kind === "word")
+                                ?.maxRank ?? n,
+                            ),
+                            phraseTopN: Math.min(
+                              n,
+                              inventory.catalogs.find(
+                                (c) => c.kind === "phrase",
+                              )?.maxRank ?? n,
+                            ),
+                          }
+                        : old,
+                    )
+                  }
+                >
+                  Top {n}
+                </button>
+              ))}
+            </div>
+            <div className="assessment-config-grid">
+              {config.content !== "phrase" && (
+                <label>
+                  单词原排名上限
+                  <input
+                    type="number"
+                    min={1}
+                    max={
+                      inventory.catalogs.find((c) => c.kind === "word")?.maxRank
+                    }
+                    value={config.wordTopN}
+                    onChange={(e) => change("wordTopN", Number(e.target.value))}
+                  />
+                </label>
+              )}
+              {config.content !== "word" && (
+                <label>
+                  组合原排名上限
+                  <input
+                    type="number"
+                    min={1}
+                    max={
+                      inventory.catalogs.find((c) => c.kind === "phrase")
+                        ?.maxRank
+                    }
+                    value={config.phraseTopN}
+                    onChange={(e) =>
+                      change("phraseTopN", Number(e.target.value))
+                    }
+                  />
+                </label>
+              )}
+            </div>
+            <fieldset className="assessment-types">
+              <legend>题型</legend>
+              {types.map((t) => (
+                <label key={t} className="assessment-check">
+                  <input
+                    type="checkbox"
+                    checked={config.questionTypes.includes(t)}
+                    onChange={(e) =>
+                      change(
+                        "questionTypes",
+                        e.target.checked
+                          ? [...config.questionTypes, t]
+                          : config.questionTypes.filter((v) => v !== t),
+                      )
+                    }
+                  />
+                  {assessmentTypeNames[t]}
+                </label>
+              ))}
+            </fieldset>
+            <details>
+              <summary>高级抽样参数</summary>
+              <div className="assessment-config-grid">
+                <label>
+                  每个频段的排名跨度
+                  <input
+                    type="number"
+                    min={1}
+                    max={10000}
+                    value={config.bandSize}
+                    onChange={(e) => change("bandSize", Number(e.target.value))}
+                  />
+                </label>
+                <label>
+                  优先避开近期目标（天）
+                  <input
+                    type="number"
+                    min={0}
+                    max={365}
+                    value={config.avoidRecentDays}
+                    onChange={(e) =>
+                      change("avoidRecentDays", Number(e.target.value))
+                    }
+                  />
+                </label>
+                <label>
+                  样本不足提示阈值（题）
+                  <input
+                    type="number"
+                    min={1}
+                    value={config.minimumSample}
+                    onChange={(e) =>
+                      change("minimumSample", Number(e.target.value))
+                    }
+                  />
+                </label>
+              </div>
+              <p className="muted">
+                初始策略未校准；仅展示本次已测结果，不换算精确词汇量或语言等级。
+              </p>
+            </details>
+            <div className="actions">
+              <button disabled={busy} onClick={() => void save()}>
+                保存为默认方案
+              </button>
+              <button
+                onClick={() => {
+                  setConfig(
+                    settings.revision
+                      ? settings.config
+                      : { ...quickDefaults, mode: "specified" },
+                  );
+                }}
+              >
+                恢复默认方案
+              </button>
+            </div>
+          </section>
+        ) : (
+          <div className="assessment-quick">
+            <h2>高频单词摸底</h2>
+            <p>从词频排名前 3,000 的单词中抽题，看看哪些词能认出、能写出。</p>
+            <div
+              className="assessment-length"
+              role="group"
+              aria-label="测试题量"
             >
-              继续上次 · {unfinished[0].position}/
-              {unfinished[0].config.questionCount}
-            </button>
-            {unfinished.length > 1 && (
-              <details>
-                <summary>其他未完成测试（{unfinished.length - 1}）</summary>
-                {unfinished.slice(1).map((s) => (
-                  <button
-                    key={s.id}
-                    disabled={busy}
-                    onClick={() => void resume(s.id)}
-                  >
-                    {new Date(s.createdAt).toLocaleString()} ·{" "}
-                    {assessmentStateNames[s.state]} · {s.position}/
-                    {s.config.questionCount}
-                  </button>
-                ))}
-              </details>
-            )}
+              {[10, 20, 30].map((count) => (
+                <button
+                  key={count}
+                  aria-pressed={count === quick.questionCount}
+                  disabled={busy}
+                  onClick={() =>
+                    setQuick({ ...quickDefaults, questionCount: count })
+                  }
+                >
+                  {count} 题
+                </button>
+              ))}
+            </div>
+            <p className="assessment-summary">
+              词义辨识 {quick.questionCount / 2} 题　·　语境填空{" "}
+              {quick.questionCount / 2} 题
+            </p>
+            <p className="muted">
+              每题提交后看解析。可以随时暂停，下次接着答。
+            </p>
           </div>
         )}
-        {!inventory.indexReady && (
-          <p className="notice banner">缺少完整词频目录。请先准备本地参考资料。</p>
-        )}
-        {inventory.indexReady && preview && !preview.canStart && (
-          <p className="notice banner">
-            题库还差 {preview.missingSlots} 个不重复目标。可调整测试范围／题型，或准备并发布题库。
+        {custom && (
+          <p className="assessment-summary">
+            {assessmentScopeLabel(config)} ·{" "}
+            {config.questionTypes.map((t) => assessmentTypeNames[t]).join("／")}
           </p>
         )}
-        {preview?.canStart && preview.warnings.length > 0 && (
-          <p className="muted">
-            基于所选范围内已准备题目抽样。覆盖、样本和重复限制将保留在报告中。
-          </p>
-        )}
-        <div className="actions">
-          <button
-            ref={preparationButton}
-            onClick={() => setBankOpen((v) => !v)}
-            aria-expanded={bankOpen}
-            aria-controls={bankOpen ? "assessment-bank-panel" : undefined}
-            className={!unfinished.length && !preview?.canStart ? "primary" : undefined}
-          >
-            {inventory.indexReady ? "题库准备与核对" : "查看词频目录准备方法"}
-          </button>
-          <button
-            className={!unfinished.length && preview?.canStart ? "primary" : undefined}
-            disabled={!inventory.indexReady || busy || previewBusy || !preview?.canStart}
-            onClick={() => void start()}
-          >
-            {previewBusy ? "正在核对题量…" : "开始测试"}
-          </button>
+        <div className="assessment-launch" aria-live="polite">
+          {!inventory.indexReady ? (
+            <p>缺少本地词频目录，请先准备基础词库。</p>
+          ) : previewError ? (
+            <p className="error">{previewError}</p>
+          ) : previewBusy ? (
+            <p className="muted">正在核对可用题目…</p>
+          ) : preview?.canStart ? (
+            <>
+              <div>
+                <p className="muted">
+                  从 {available} 个可测{custom ? "词或短语" : "单词"}中抽取{" "}
+                  {config.questionCount} 题
+                  {!!preview.repeatCount &&
+                    "，预计有 " + preview.repeatCount + " 个近期测过"}
+                </p>
+              </div>
+              <button
+                className={unfinished.length ? "secondary" : "primary"}
+                disabled={busy}
+                onClick={() => void start()}
+              >
+                {busy
+                  ? "请稍候…"
+                  : unfinished.length
+                    ? "开始新测试"
+                    : "开始测试"}
+              </button>
+            </>
+          ) : (
+            preview && (
+              <>
+                <div>
+                  <strong>
+                    当前能出 {config.questionCount - preview.missingSlots} /{" "}
+                    {config.questionCount} 题
+                  </strong>
+                  <p>还缺{gaps.join("、")}。可调整题型和题量，或补充题库。</p>
+                </div>
+                {custom && (
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => {
+                      setQuick(quickDefaults);
+                      setCustom(false);
+                    }}
+                  >
+                    改用快速摸底 · 10 题
+                  </button>
+                )}
+              </>
+            )
+          )}
         </div>
       </section>
       <AssessmentHistory onOpen={setReportId} />
-      <details className="assessment-settings">
-        <summary>调整测试范围与题型</summary>
-        <div className="assessment-config-grid">
-          <label>
-            内容类别
-            <select
-              value={config.content}
-              onChange={(e) =>
-                change("content", e.target.value as AssessmentConfig["content"])
-              }
-            >
-              <option value="word">单词</option>
-              <option value="phrase">短语与组合</option>
-              <option value="mixed">单词＋组合</option>
-            </select>
-          </label>
-          <label>
-            题目数量
-            <input
-              type="number"
-              min={1}
-              max={300}
-              value={config.questionCount}
-              onChange={(e) => change("questionCount", Number(e.target.value))}
-            />
-          </label>
-        </div>
-        <div className="actions">
-          {[1000, 3000, 5000].map((n) => (
-            <button
-              key={n}
-              onClick={() =>
-                setConfig((old) =>
-                  old
-                    ? {
-                        ...old,
-                        mode: "specified",
-                        wordTopN: Math.min(
-                          n,
-                          inventory.catalogs.find((c) => c.kind === "word")
-                            ?.maxRank ?? n,
-                        ),
-                        phraseTopN: Math.min(
-                          n,
-                          inventory.catalogs.find((c) => c.kind === "phrase")
-                            ?.maxRank ?? n,
-                        ),
-                      }
-                    : old,
-                )
-              }
-            >
-              Top {n}
-            </button>
-          ))}
-        </div>
-        <div className="assessment-config-grid">
-          {config.content !== "phrase" && (
-            <label>
-              单词原排名上限
-              <input
-                type="number"
-                min={1}
-                max={inventory.catalogs.find((c) => c.kind === "word")?.maxRank}
-                value={config.wordTopN}
-                onChange={(e) => change("wordTopN", Number(e.target.value))}
-              />
-            </label>
-          )}
-          {config.content !== "word" && (
-            <label>
-              组合原排名上限
-              <input
-                type="number"
-                min={1}
-                max={
-                  inventory.catalogs.find((c) => c.kind === "phrase")?.maxRank
-                }
-                value={config.phraseTopN}
-                onChange={(e) => change("phraseTopN", Number(e.target.value))}
-              />
-            </label>
-          )}
-        </div>
-        <fieldset className="assessment-types">
-          <legend>题型</legend>
-          {types.map((t) => (
-            <label key={t} className="assessment-check">
-              <input
-                type="checkbox"
-                checked={config.questionTypes.includes(t)}
-                onChange={(e) =>
-                  change(
-                    "questionTypes",
-                    e.target.checked
-                      ? [...config.questionTypes, t]
-                      : config.questionTypes.filter((v) => v !== t),
-                  )
-                }
-              />
-              {assessmentTypeNames[t]}
-            </label>
-          ))}
-        </fieldset>
-        <details>
-          <summary>高级抽样参数</summary>
-          <div className="assessment-config-grid">
-            <label>
-              每个频段的排名跨度
-              <input
-                type="number"
-                min={1}
-                max={10000}
-                value={config.bandSize}
-                onChange={(e) => change("bandSize", Number(e.target.value))}
-              />
-            </label>
-            <label>
-              优先避开近期目标（天）
-              <input
-                type="number"
-                min={0}
-                max={365}
-                value={config.avoidRecentDays}
-                onChange={(e) =>
-                  change("avoidRecentDays", Number(e.target.value))
-                }
-              />
-            </label>
-            <label>
-              样本不足提示阈值（题）
-              <input
-                type="number"
-                min={1}
-                value={config.minimumSample}
-                onChange={(e) =>
-                  change("minimumSample", Number(e.target.value))
-                }
-              />
-            </label>
-          </div>
-          <p className="muted">
-            初始策略未校准；仅展示本次已测结果，不换算精确词汇量或语言等级。
-          </p>
-        </details>
-        <div className="actions">
-          <button disabled={busy} onClick={() => void save()}>
-            保存为默认配置
-          </button>
-          <button
-            onClick={() => {
-              setConfig(settings?.config ?? config);
-            }}
-          >
-            恢复已保存配置
-          </button>
-        </div>
-      </details>
       {preview && (
         <details className="assessment-preview">
-          <summary>范围覆盖与抽样配额</summary>
+          <summary>查看出题范围与分布</summary>
           {preview.coverage.map((c) => (
             <p key={c.catalogId}>
               {preview.catalogs.find((x) => x.id === c.catalogId)?.title} ·
@@ -491,14 +656,28 @@ export function AssessmentView({
           </div>
         </details>
       )}
+      <button
+        ref={preparationButton}
+        onClick={() => setBankOpen((v) => !v)}
+        aria-expanded={bankOpen}
+        aria-controls={bankOpen ? "assessment-bank-panel" : undefined}
+        className="text-button"
+      >
+        {inventory.indexReady ? "管理题库" : "查看词频目录准备方法"}
+      </button>
       {bankOpen && (
         <section className="assessment-bank-panel" id="assessment-bank-panel">
           <div className="assessment-line">
-            <h2 tabIndex={-1} ref={preparationHeading}>题库准备与核对</h2>
-            <button className="text-button" onClick={() => {
+            <h2 tabIndex={-1} ref={preparationHeading}>
+              题库准备与核对
+            </h2>
+            <button
+              className="text-button"
+              onClick={() => {
                 setBankOpen(false);
                 preparationButton.current?.focus();
-              }}>
+              }}
+            >
               收起
             </button>
           </div>

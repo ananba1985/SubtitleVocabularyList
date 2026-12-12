@@ -1,3 +1,5 @@
+mod starter;
+
 use crate::{
     assessment::{FrozenItem, SamplingSnapshot},
     assessment_bank::{
@@ -174,6 +176,12 @@ pub(crate) fn load_inventory(
                 review_note: String::new(),
                 reviewed_at: None,
             });
+        }
+        // Keep the most recent approved local question for each target and type.
+        for item in starter::questions(cat, &targets, &types, store.root())? {
+            if seen.insert((item.lexeme_key.clone(), item.question_type.clone())) {
+                items.push(item);
+            }
         }
         let ready = items[start..]
             .iter()

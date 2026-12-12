@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-IF-001 |
-| 文档版本 | 0.72 |
+| 文档版本 | 0.73 |
 | 更新日期 | 2026-12-11 |
 | 状态 | 主要命令已实现；同步边界与整体验证继续 |
 | 需求依据 | [PRD](../requirements/PRD.md) 的 FR-01 至 FR-24；FR-25 至 FR-29 核心接入、其余实施中；NFR-02 至 NFR-05 |
@@ -304,7 +304,7 @@ PlayerSnapshot 新增 `playback: {preferences:{speed,volume,muted,autoNext},play
 
 仍使用 `watch_control(control) -> PlayerSnapshot`，不新增通用执行命令接口。新增动作：menu；playlist_previous／playlist_next；secondary_subtitle（value 为轨道 ID，空为关闭）；subtitle_visible／secondary_subtitle_visible（0／1）、subtitle_scale（0.5～3）、subtitle_position（0～100）；seek_prompt；seek_time（text 为时间）；seek_relative（秒）、subtitle_seek（-1／1 定位前后句，0 重播当前句）、chapter（从 0 起）；loop_mode（text 为 none／file／playlist）、loop_a／loop_b／loop_clear。原 audio、subtitle、subtitle_delay 保留。
 
-0.28.0 复用同一命令。普通窗口通过 `volume_popup` 打开原生音量滑条。`seek` 的 value 是绝对秒数，进度条以 text 传入开始拖动时的 sessionId，已换集或视频已关闭时忽略。暂停等待媒体校验时 status 为 `verifying`。学习卡调用 `subtitle_seek` 时传入 0 和当前 expectedRevision，优先从所示精确句子的起点继续播放。无需新增 DTO。
+0.28.0 复用同一命令。普通窗口通过 `volume_popup` 打开原生音量滑条。自 0.29.1 起该操作的可选 value 表示喇叭按钮右沿相对 WebView 客户区的逻辑像素坐标，缺省时沿用鼠标位置。`seek` 的 value 是绝对秒数，进度条以 text 传入开始拖动时的 sessionId，已换集或视频已关闭时忽略。暂停等待媒体校验时 status 为 `verifying`。学习卡调用 `subtitle_seek` 时传入 0 和当前 expectedRevision，优先从所示精确句子的起点继续播放。无需新增 DTO。
 
 PlayerSnapshot 新增 chapters（index／title／position 秒）、chapterIndex、loopA／loopB 可空秒数；WatchTrack 增加 secondary，与 selected 分别表示第二和主选轨。PlaybackPreferences 新增 subtitleScale／subtitlePosition、两路 subtitleVisible、loopMode；按旧 JSON 默认读取。A–B 不保存。
 
@@ -505,3 +505,4 @@ NFR-02／NFR-03／NFR-04，沿用 system 适配层、background 和同一生成�
 | 0.70 | 2026-12-01 | 明确 CMD-87 对旧版完整剧集资料的过滤条件 |
 | 0.71 | 2026-12-11 | 补充 CMD-65 的会话定位、音量浮窗、校验状态和本句重播 |
 | 0.72 | 2026-12-11 | 登记 CMD-88 至 90 和既有命令的兼容增量 |
+| 0.73 | 2026-12-11 | 登记 CMD-65 音量浮层的可选锚点 |

@@ -3,9 +3,9 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-DES-WATCH-001 |
-| 文档版本 | 0.29 |
+| 文档版本 | 0.30 |
 | 更新日期 | 2026-12-11 |
-| 状态 | 0.28.0 桌面播放交互已实现，合成样片验证范围见[播放记录](../testing/playback-results.md)，真实片源体验待评审 |
+| 状态 | 0.29.1 桌面播放交互已实现，合成样片验证范围见[播放记录](../testing/playback-results.md)，真实片源体验待评审 |
 | 需求依据 | [PRD §3.7、§5.7、FR-25 至 FR-29、FR-32 至 FR-37](../requirements/PRD.md) |
 | 架构依据 | [DEC-08、ARC-11](architecture.md) |
 | 开发与验证 | [开发计划](../planning/watch-and-learn-plan.md)、[TC-59 至 TC-64](../testing/test-plan.md#34-边看边学正常场景) |
@@ -85,6 +85,8 @@ flowchart LR
 0.16.6 增补鼠标停止：普通窗口的紧凑播放工具区显示“■ 停止播放”，原生右键菜单顶层显示同名动作；mpv 内置 OSC 通过其 `custom_button_1_content`／`custom_button_1_mbtn_left_command` 配置增加右侧“■”按钮，普通与全屏均随原生控制条浮现，不新建绘制层或播放控件。按钮发送 `script-message svl-stop`，Actor 接收 CLIENT_MESSAGE 后调用同一个 `watch_control close`；配置依据[固定上游 OSC 源码](https://github.com/mpv-player/mpv/blob/e471496c56/player/lua/osc.lua)。停止先保存当前位置，取消旧查询／OCR／倒计时，执行 mpv stop，立即清除 playing 和当前文件状态，将原生与宿主全屏同步关闭；播放列表保留。快捷键继续使用同一路径，不退出单词本。
 
 0.16.7 将窗口入口明确命名为“⚙ 播放器设置”，原生 OSC 的 custom_button_1 改为齿轮并发送 `svl-settings`，停止移到 custom_button_2、仍位于最右侧。Actor 接到设置请求后打开已有 Windows 原生播放菜单，与窗口按钮／右键共用倍速、声音／音轨、字幕及循环参数；偏好和逐文件轨道沿用现有持久化，不新增配置文件或重写 mpv 设置系统。菜单期间仍取消未到期的自动收录。libmpv 的参数配置与本应用提供的菜单入口分别说明，不把引擎集成当作已带入完整桌面设置窗口。
+
+0.29.1 统一 FR-34 的两种音量入口。在原生视频上层保留 Windows 滑条的范围、键盘和辅助功能语义，按窗口 DPI 绘制 216 × 40 逻辑像素的深色圆角浮层。白色圆点直径 12，轨道厚度 4，拖动时圆点直径增至 14。右侧为百分比和静音提示，鼠标仅在轨道区开始调节。点击与拖动共用同一套坐标换算，播放会话和偏好保存沿用原有逻辑。普通窗口按喇叭按钮右沿和视频底边定位，全屏按原生 OSC 点击位置定位。
 
 0.27.4 将原生 OSC 喇叭的左键动作接到 `svl-volume`，在普通窗口和全屏打开靠近喇叭的 Windows 原生滑条。滑条读取 mpv 的当前音量、静音状态和上限。拖动或按方向键时，通过当前播放会话的 `volume` 操作更新软件音量和百分比，变化按 `watch:playback` 保存。按 Esc 或焦点离开时关闭浮层。滚轮和 `m` 键沿用 mpv 原生绑定。应用内 100% 对应源音量，Windows 输出设备和应用混音音量分别生效。[固定版本 OSC 源码](https://github.com/mpv-player/mpv/blob/e471496c56/player/lua/osc.lua#L116-L120) · [Windows 滑条](https://learn.microsoft.com/en-us/windows/win32/controls/trackbar-controls)
 
@@ -402,3 +404,4 @@ WatchProgress 增加可空 subtitleSelectionManual，记录自动选择与明确
 | 0.27 | 2026-12-01 | 在原生喇叭中接入可拖动且实时生效的音量滑条 |
 | 0.28 | 2026-12-01 | 以完整语料和原声音轨判定旧版导入完成，复用于单集播放和同目录发现 |
 | 0.29 | 2026-12-11 | 补充 0.28.0 观看控件、分阶段校验、原生点击处理及双语字幕布局 |
+| 0.30 | 2026-12-11 | 说明 0.29.1 的音量浮层绘制和普通窗口锚点 |

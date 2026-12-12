@@ -126,7 +126,9 @@ export function WatchTransport({
       <button
         title={"调节音量（滚轮调节，M 静音）"}
         aria-label={"调节音量，当前" + volume}
-        onClick={() => void control("volume_popup")}
+        onClick={(event) =>
+          void control("volume_popup", event.currentTarget.getBoundingClientRect().right)
+        }
       >
         <UiIcon name={muted || state.volume === 0 ? "silent" : "sound"} />
         <span className="watch-volume-value">{volume}</span>

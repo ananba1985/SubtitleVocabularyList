@@ -1544,7 +1544,7 @@ impl Actor {
             }
             "subtitle_dialog_closed" => self.subtitle_dialog_open = false,
             "menu" => self.show_menu()?,
-            "volume_popup" => self.show_volume()?,
+            "volume_popup" => self.show_volume(control.value)?,
             "playlist_previous" | "playlist_next" => self.playlist(
                 PlaylistChange {
                     action: if control.action == "playlist_next" {
@@ -2118,7 +2118,7 @@ impl Actor {
     fn volume_max(&self) -> f64 {
         self.engine.number("volume-max").unwrap_or(100.0)
     }
-    fn show_volume(&mut self) -> Result<(), AppError> {
+    fn show_volume(&mut self, button_right: Option<f64>) -> Result<(), AppError> {
         if self.menu_open || !self.state.loaded {
             return Ok(());
         }
@@ -2130,7 +2130,7 @@ impl Actor {
         let sender = self.sender.clone();
         self.menu_open = true;
         if let Err(error) = self.handle.run_on_main_thread(move || {
-            if let Err(error) = volume::show(host, session, level, maximum, muted, sender.clone()) {
+            if let Err(error) = volume::show(host, button_right, session, level, maximum, muted, sender.clone()) {
                 let _ = sender.send(Message::MenuClosed(Some(error.message)));
             }
         }) {
@@ -2508,7 +2508,7 @@ impl Actor {
                         }
                     } else if matches!(name, Some("svl-settings" | "svl-volume")) {
                         let result = if name == Some("svl-volume") {
-                            self.show_volume()
+                            self.show_volume(None)
                         } else {
                             self.show_menu()
                         };

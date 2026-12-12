@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Check', 'Init', 'Dev', 'Studio', 'Build')][string]$Mode = 'Dev',
+    [ValidateSet('Check', 'Init', 'Dev', 'Studio', 'Build', 'Apk')][string]$Mode = 'Dev',
     [string]$Device,
     [string]$ConfigPath
 )
@@ -21,6 +21,16 @@ try {
     $env:RUSTUP_TOOLCHAIN = $svlAndroid.RustToolchain
     $env:PATH = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:PATH"
     Invoke-SvlCargoCacheMaintenance
+    if ($Mode -eq 'Apk') {
+        if (-not (Test-Path -LiteralPath 'node_modules/.bin/tauri.cmd')) {
+            & pnpm install --frozen-lockfile
+            if ($LASTEXITCODE -ne 0) { throw 'Unable to prepare frontend dependencies.' }
+        }
+        if (-not (Test-Path -LiteralPath '.tools/release-dictionaries/manifest.json')) {
+            & python -X utf8 (Join-Path $PSScriptRoot 'prepare-base-dictionary.py') --release-dir '.tools/release-dictionaries'
+            if ($LASTEXITCODE -ne 0) { throw 'Unable to prepare offline dictionaries.' }
+        }
+    }
     if ($Mode -ne 'Init') {
         $svlOcrRoot = Join-Path $svlAndroid.Workspace '.local/android-ocr'
         if (-not (Test-Path -LiteralPath (Join-Path $svlOcrRoot 'install/lib/libtesseract.a'))) {
@@ -34,7 +44,7 @@ try {
     if ($Mode -eq 'Init') {
         if (Test-Path -LiteralPath (Join-Path $svlAndroid.GeneratedProject 'settings.gradle')) { throw 'Android project already exists; initialization does not overwrite maintained sources.' }
         $svlArgs = @('android', 'init', '--skip-targets-install', '--ci')
-    } elseif ($Mode -eq 'Build') {
+    } elseif ($Mode -in @('Build', 'Apk')) {
         $svlArgs = @('android', 'build', '--debug', '--target', 'aarch64', '--apk', '--features', 'mobile')
     } else {
         # USB reverse is a development transport only. The installed app is independent.
@@ -57,6 +67,9 @@ try {
     }
     & pnpm tauri @svlArgs
     if ($LASTEXITCODE -ne 0) { throw "Android $Mode failed (exit $LASTEXITCODE)." }
+    if ($Mode -eq 'Apk') {
+        & (Join-Path $PSScriptRoot 'publish-android-apk.ps1') -Android $svlAndroid
+    }
 } finally {
     Pop-Location
     foreach ($svlName in $svlNames) { [Environment]::SetEnvironmentVariable($svlName, $svlPrevious[$svlName], 'Process') }

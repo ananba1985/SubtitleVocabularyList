@@ -3,9 +3,9 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-DEV-ANDROID-001 |
-| 文档版本 | 0.7 |
-| 更新日期 | 2026-10-23 |
-| 状态 | P0 与 0.26.0 P1 已接入，必要 Windows／Android 构建与真机正常流程通过；外部服务和发布边界另记 |
+| 文档版本 | 0.8 |
+| 更新日期 | 2026-12-12 |
+| 状态 | 本机 APK 导出入口已接入，待评审。P0 与 0.26.0 P1 已接入，必要 Windows／Android 构建与真机正常流程通过；外部服务和发布边界另记 |
 | 依据 | [Android PRD](../requirements/android-PRD.md)、[架构与开发设计](../design/android-architecture.md)、[开发计划](../planning/android-development-plan.md) |
 
 ## 1 开发原则
@@ -59,18 +59,23 @@ $env:PATH = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:PATH"
 
 ### 4.1 当前可用与未来入口
 
-`android:check`、`android:init`、`android:dev`、`android:studio`、`android:build` 已接入；arm64 Rust／Kotlin、真机安装和内嵌页面 debug 构建均已有实际结果。Studio 工程可以由对应入口打开，尚未单独执行 IDE 操作验收。`android:package` 仍为按请求发布的后续入口。
+`android:check`、`android:init`、`android:dev`、`android:studio`、`android:build`、`android:apk` 已接入；arm64 Rust／Kotlin、真机安装和内嵌页面 debug 构建均已有实际结果。Studio 工程可以由对应入口打开，尚未单独执行 IDE 操作验收。`android:package` 仍为按请求发布的后续入口。
 
-| 拟增入口 | 用途 | 行为边界 |
+| 入口 | 用途 | 行为边界 |
 | --- | --- | --- |
 | `pnpm android:check` | 只读开发环境检查 | 确认工具路径／固定版本／目标和工程状态，不触发下载或编译 |
 | `pnpm android:init` | 一次性初始化 Android 工程 | 环境和平台配置准备后使用；不覆盖已维护工程，不自动装全 ABI |
 | `pnpm android:dev` | 日常手机增量调试 | 使用开发配置、mobile 特性和选定设备；不调用 NSIS 或发行入口 |
 | `pnpm android:studio` | 在 Android Studio 打开同一工程 | 交给 Tauri Android dev 的 `--open`，保持其所需开发上下文 |
 | `pnpm android:build` | 开发闭环需要核对独立运行，或用户请求导出 debug APK 时 | 首期 arm64，留在指定持久产物目录；不自动升级、签名发布或安装 |
+| [生成APK.cmd](../../生成APK.cmd) 或 `pnpm android:apk` | 导出本机可安装的开发包（AND-NFR-07） | 复用 arm64 调试构建，校验签名、应用标识、版本和架构后更新固定文件。无需手机连接，不自动安装 |
 | `pnpm android:package` | 用户明确请求时发布 | 正式签名、离线资源、条款／源码材料与摘要；与日常开发分开 |
 
-完成宿主与配置改造后，拟采用以下 CLI 路径封装入口：
+双击脚本会在成功后打开文件夹并选中 `release/android/SubtitleVocabularyList_arm64.apk`。命令行可用 `生成APK.cmd -NoOpen` 跳过打开文件夹。复用第 2 节的 SDK、JDK、NDK 和 Rust 工具链。缺少前端依赖或词库清单时自动准备，首次准备资源可能需要网络。Gradle 沿用当前用户的调试签名，供本机安装测试。需要覆盖安装时应保留原签名密钥，使用相同包名和签名，且版本码不低于已装版本。密钥和个人数据库不打入 APK。
+
+`scripts/android-development.ps1` 的 Apk 模式沿用 Build 的内嵌页面及离线资源。构建成功后，`scripts/publish-android-apk.ps1` 只取当前目标 universalDebug 的输出，校验通过后移动到固定位置。构建或校验失败保留上次成功的 APK。发布到商店的签名和材料另行处理。
+
+现有脚本封装下列 Tauri 命令。
 
 ```powershell
 # Rust 目标准备好之后，一次性初始化。
@@ -93,6 +98,8 @@ Android 采用独立开发配置处理 Vite host／devUrl。当前 `pnpm dev` �
 设备运行时确认实际使用主 SDK 的 adb。只对本项目选定设备执行操作，不自动重启全局 ADB 服务或清除设备数据。开发专用合成词库与个人服务器资料区分；不能把桌面正式 Data 目录复制进 APK 或用空库覆盖它。
 
 ## 5 日常改动与最低验证
+
+Windows 和 Android 从同一仓库构建。收录、合并、复习、水平测试和同步等 Rust 逻辑共用，手机入口 `src/mobile/MobileApp.tsx` 也直接引用单词本、听读、复习、剧集和水平测试组件。共用代码随下次构建进入 APK，已安装的客户端需升级才能运行新代码。变更涉及播放器、文件选择、系统语音或触控时，按功能核对手机入口和原生适配。学习资料同步独立于程序升级。
 
 | 改动类型 | 应修改的唯一来源 | 最少验证方向 |
 | --- | --- | --- |
@@ -155,3 +162,4 @@ Android 采用独立开发配置处理 Vite host／devUrl。当前 `pnpm dev` �
 | 0.6 | 2026-10-23 | 补剧集资料共用维护入口、真实服务器部署和具名验证位置 |
 
 | 0.7 | 2026-10-23 | 补 P1 共享页面／命令及原生适配维护入口、统一音频 IPC 与具名证据边界 |
+| 0.8 | 2026-12-12 | 增加单文件 APK 生成入口、签名与更新条件，说明共享代码的维护边界 |

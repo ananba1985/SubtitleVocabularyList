@@ -27,7 +27,8 @@
     "android:init": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android-development.ps1 -Mode Init",
     "android:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android-development.ps1 -Mode Dev",
     "android:studio": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android-development.ps1 -Mode Studio",
-    "android:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android-development.ps1 -Mode Build"
+    "android:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android-development.ps1 -Mode Build",
+    "android:apk": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android-development.ps1 -Mode Apk"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.0",

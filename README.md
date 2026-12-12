@@ -125,6 +125,8 @@ OCR 核对原文后可选择原声区间、手动试听并用于确认收录；�
 
 本机验证使用 Node.js 22、pnpm 10、Rust 1.95 和 Visual C++ 工具链。执行 `pnpm install` 后，可使用以下入口：
 
+**生成手机安装包**可双击 [生成APK.cmd](生成APK.cmd)，或运行 `pnpm android:apk`。脚本使用本机 Android 开发环境生成含离线词库、OCR 和内嵌页面的 ARM64 调试签名包，校验通过后更新 `release/android/SubtitleVocabularyList_arm64.apk`。双击成功后会打开所在文件夹并选中 APK。无需连接手机，脚本不会安装到设备。环境和签名说明见 [Android 开发指南](docs/development/android-development.md#41-当前可用与未来入口)。
+
 **更新本机已安装的客户端**可双击 [直接升级.cmd](直接升级.cmd)。准备期间可以继续使用客户端。安装包就绪后，脚本退出当前安装版，在原目录静默升级，核对版本后重新打开原先运行的客户端。无需手动运行安装器。
 
 其他常用入口也放在项目根目录。[本地调试运行.ps1](本地调试运行.ps1) 用于本地调试运行，[本地打包运行.ps1](本地打包运行.ps1) 生成本地调试 exe，[生成安装包.ps1](生成安装包.ps1) 默认只生成一个 Windows 安装 EXE。内部辅助脚本仍放在 `scripts/`。

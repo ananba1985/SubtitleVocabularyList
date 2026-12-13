@@ -71,7 +71,10 @@ pub(crate) fn setting<T: serde::de::DeserializeOwned>(store: &Store, key: &str) 
     json.map(|s| serde_json::from_str(&s).map_err(Into::into)).transpose()
 }
 pub(crate) fn save<T: Serialize>(store: &Store, key: &str, value: &T) -> Result<(), AppError> {
-    store.connection()?.execute("INSERT INTO settings(key,value_json) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json", rusqlite::params![key,serde_json::to_string(value)?])?;
+    save_value(&*store.connection()?, key, value)
+}
+fn save_value<T: Serialize>(db: &rusqlite::Connection, key: &str, value: &T) -> Result<(), AppError> {
+    db.execute("INSERT INTO settings(key,value_json) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json", rusqlite::params![key,serde_json::to_string(value)?])?;
     Ok(())
 }
 // Keep Media3 format identities in the platform adapter; shared clip recipes use
@@ -116,26 +119,82 @@ pub(crate) fn library(store: &Store) -> Result<VideoLibrary, AppError> {
     Ok(VideoLibrary { playback, queue })
 }
 
-pub(crate) fn pick(store: &Store) -> Result<Option<String>, AppError> {
-    #[derive(Deserialize)] struct Picked { files: Vec<MediaRef> }
-    let selected: Picked = invoke("pickDocuments", serde_json::json!({"kind":"video"}))?;
-    let Some(first) = selected.files.first().map(|file| file.uri.clone()) else {
+#[derive(Deserialize)]
+struct PickedVideos {
+    files: Vec<MediaRef>,
+    #[serde(default)]
+    folder: bool,
+}
+
+impl PickedVideos {
+    fn ordered(mut self) -> Result<Vec<MediaRef>, AppError> {
+        if self.folder {
+            if self.files.is_empty() {
+                return Err(AppError::new("resource_missing", "此文件夹中没有视频，请选择直接存放剧集的文件夹。"));
+            }
+            self.files.sort_by(|a, b| crate::playback::natural_cmp(&a.title, &b.title));
+        }
+        Ok(self.files)
+    }
+}
+
+pub(crate) fn pick_videos(folder: bool) -> Result<Vec<MediaRef>, AppError> {
+    let kind = if folder { "folder" } else { "video" };
+    let selected: PickedVideos = invoke("pickDocuments", serde_json::json!({"kind": kind}))?;
+    selected.ordered()
+}
+
+pub(crate) fn pick(store: &Store, folder: bool) -> Result<Option<String>, AppError> {
+    select_videos(store, pick_videos(folder)?, folder)
+}
+
+fn select_videos(store: &Store, files: Vec<MediaRef>, folder: bool) -> Result<Option<String>, AppError> {
+    let Some(first) = files.first().map(|file| file.uri.clone()) else {
         return Ok(None);
     };
-    let mut queue: Vec<_> = selected.files.iter().map(|file| file.uri.clone()).collect();
-    if queue.len() == 1 {
-        queue.clear();
-    }
+    // A folder is an explicit queue even if it only contains one video.
+    let queue: Vec<_> = if folder || files.len() > 1 {
+        files.iter().map(|file| &file.uri).collect()
+    } else {
+        Vec::new()
+    };
     let mut playback = store.playback_state()?;
-    for file in selected.files {
-        save(store, &key("media", &file.uri), &file)?;
-        if !playback.playlist.iter().any(|i| i.path == file.uri) {
-            playback.playlist.push(PlaylistItem { path: file.uri, title: file.title, source_id: None });
+    let mut known: std::collections::HashSet<_> = playback.playlist.iter().map(|item| item.path.clone()).collect();
+    let mut db = store.connection()?;
+    let tx = db.transaction()?;
+    for file in &files {
+        save_value(&tx, &key("media", &file.uri), file)?;
+        if known.insert(file.uri.clone()) {
+            playback.playlist.push(PlaylistItem { path: file.uri.clone(), title: file.title.clone(), source_id: None });
         }
     }
-    store.save_playback_state(&playback)?;
-    save(store, MANUAL_QUEUE, &queue)?;
+    save_value(&tx, "watch:playback", &playback)?;
+    save_value(&tx, MANUAL_QUEUE, &queue)?;
+    tx.commit()?;
     Ok(Some(first))
+}
+
+#[cfg(test)]
+#[test]
+fn folder_builds_a_playable_episode_queue() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let files = [10, 1, 2].into_iter().map(|n| MediaRef {
+        uri: format!("content://video/tree/show/document/{n}"),
+        title: format!("Show S01E{n}.mkv"),
+        mime: "video/x-matroska".into(),
+        size: 1024,
+    }).collect();
+    let ordered = PickedVideos { files, folder: true }.ordered().unwrap();
+    let first = select_videos(&store, ordered, true).unwrap().unwrap();
+    let mut playback = store.playback_state().unwrap();
+    playback.current_path = Some(first.clone());
+    store.save_playback_state(&playback).unwrap();
+    let list = library(&store).unwrap();
+    assert!(list.playback.preferences.auto_next);
+    assert_eq!(list.queue[0], first);
+    let titles: Vec<_> = list.queue.iter().map(|uri| reference(&store, uri).unwrap().title).collect();
+    assert_eq!(titles, ["Show S01E1.mkv", "Show S01E2.mkv", "Show S01E10.mkv"]);
 }
 
 pub(crate) fn register_shared(store:&Store,uri:&str)->Result<MediaRef,AppError> {

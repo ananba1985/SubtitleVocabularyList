@@ -239,11 +239,12 @@ export function MobileWatch({
       }
     }
   }
-  async function pick() {
+  async function pick(folder: boolean) {
     setError("");
+    setNotice("");
     setBusy(true);
     try {
-      const uri = await call("video_pick");
+      const uri = await call("video_pick", { folder });
       if (uri) await open(uri);
     } catch (e) {
       setError(message(e));
@@ -392,9 +393,12 @@ export function MobileWatch({
   const others = library?.playlist.filter((item) => !queue.includes(item.path));
   return (
     <section className="mobile-watch">
-      <div className="toolbar">
-        <button className="primary" disabled={busy} onClick={pick}>
+      <div className="mobile-video-open">
+        <button className="primary" disabled={busy} onClick={() => pick(false)}>
           打开本地视频
+        </button>
+        <button disabled={busy} onClick={() => pick(true)}>
+          打开文件夹
         </button>
         {!state && library?.currentPath && (
           <button disabled={busy} onClick={() => open(library.currentPath!)}>
@@ -414,7 +418,7 @@ export function MobileWatch({
       )}
       {!state && (
         <p className="muted">
-          可多选视频按选择顺序播放，单选会匹配已授权的同剧视频。
+          打开文件夹可按集数连播。只看一集时，直接打开视频即可。
         </p>
       )}
       {!!library?.playlist.length && (

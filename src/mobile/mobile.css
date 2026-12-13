@@ -42,6 +42,9 @@
 .mobile-app .mobile-audio { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .mobile-app .mobile-audio input[type=range] { flex:1; min-width:90px; width:100%; }
 .mobile-app .mobile-card select { max-width:100%; display:block; width:100%; margin-top:8px; }
+.mobile-video-open { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-bottom:10px; }
+.mobile-video-open button { padding-inline:6px; }
+.mobile-video-open button:nth-child(3) { grid-column:1/-1; }
 .mobile-watch label > select { display:block; width:100%; max-width:100%; margin:8px 0; }
 .mobile-episode-controls { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; margin-bottom:10px; }
 .mobile-episode-controls button { padding-inline:3px; }

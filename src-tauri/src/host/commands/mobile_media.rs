@@ -33,8 +33,9 @@ pub(crate) async fn video_learning_skip(app: AppState<'_>, revision: u64) -> Res
     let app = app.inner().clone(); background(move ||app.video_learning_skip(revision)).await
 }
 #[svl_ipc_macros::command]
-pub(crate) async fn video_pick(app: AppState<'_>) -> Result<Option<String>, AppError> {
-    let app = app.inner().clone(); background(move || mobile_video::pick(&app.store)).await
+pub(crate) async fn video_pick(app: AppState<'_>, folder: bool) -> Result<Option<String>, AppError> {
+    let app = app.inner().clone();
+    background(move || mobile_video::pick(&app.store, folder)).await
 }
 #[svl_ipc_macros::command]
 pub(crate) async fn video_open(app: AppState<'_>, uri: String) -> Result<VideoState, AppError> {
@@ -68,10 +69,13 @@ pub(crate) async fn video_subtitle_add(app: AppState<'_>, uri: String, language:
 }
 
 #[svl_ipc_macros::command]
-pub(crate) async fn video_folder_pick()->Result<Vec<crate::mobile_video::MediaRef>,AppError>{
-    background(||{#[derive(serde::Deserialize)]struct Picked{files:Vec<crate::mobile_video::MediaRef>}
-        let mut selected:Picked=mobile_video::invoke("pickDocuments",serde_json::json!({"kind":"folder"}))?;
-        selected.files.sort_by(|a,b|crate::playback::natural_cmp(&a.title,&b.title));Ok(selected.files)
+pub(crate) async fn video_folder_pick() -> Result<Vec<mobile_video::MediaRef>, AppError> {
+    background(|| {
+        let files = mobile_video::pick_videos(true)?;
+        if files.len() > 100 {
+            return Err(AppError::new("invalid_input", "批量索引最多支持 100 个视频。仅需连播时，可直接使用“打开文件夹”。"));
+        }
+        Ok(files)
     }).await
 }
 #[svl_ipc_macros::command]

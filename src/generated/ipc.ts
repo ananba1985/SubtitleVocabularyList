@@ -434,7 +434,7 @@ export interface CommandMap {
   video_learning_visible: { args: { revision: number; visible: boolean }; result: void };
   video_library: { args: undefined; result: VideoLibrary };
   video_open: { args: { uri: string }; result: VideoState };
-  video_pick: { args: undefined; result: string | null };
+  video_pick: { args: { folder: boolean }; result: string | null };
   video_state: { args: undefined; result: VideoState };
   video_study: { args: { uri: string }; result: VideoStudy | null };
   video_subtitle_add: { args: { uri: string; language: string; operationId: string }; result: TaskHandle<VideoStudy> };

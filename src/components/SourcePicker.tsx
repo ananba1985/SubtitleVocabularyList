@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { SourceSummary } from "../types";
-import { filterSourceGroups, groupSources, sourceCount } from "../sourceGroups";
+import { filterSourceGroups, groupSources, sourceCount, type SourceSeries } from "../sourceGroups";
+import { call, message } from "../api";
 
 export function SourcePicker({
   sources,
   sourceId,
   onSelect,
+  onRemoved,
   action,
   autoSelectFirst = true,
   showCandidateCount = true,
@@ -13,11 +15,13 @@ export function SourcePicker({
   sources: SourceSummary[];
   sourceId: string;
   onSelect: (id: string) => void;
+  onRemoved: (ids: Set<string>) => void;
   action?: ReactNode;
   autoSelectFirst?: boolean;
   showCandidateCount?: boolean;
 }) {
   const [query, setQuery] = useState("");
+  const [managing, setManaging] = useState<SourceSeries | null>(null);
   const groups = useMemo(() => groupSources(sources), [sources]);
   const filtered = useMemo(
     () => filterSourceGroups(groups, query),
@@ -49,6 +53,19 @@ export function SourcePicker({
     );
     if (!current) onSelect(matches[0]?.seasons[0]?.choices[0]?.source.id ?? "");
   }
+  if (managing) return (
+    <EpisodeManager
+      series={managing}
+      filtered={!!query.trim()}
+      sourceId={sourceId}
+      onClose={() => setManaging(null)}
+      onRemoved={(ids) => {
+        setManaging(null);
+        setQuery("");
+        onRemoved(ids);
+      }}
+    />
+  );
   return (
     <section className="source-picker" aria-label="剧集资料选择">
       <div className="source-search">
@@ -63,6 +80,14 @@ export function SourcePicker({
             清除搜索
           </button>
         )}
+        <button
+          type="button"
+          className="text-button"
+          disabled={!series && filtered.length !== 1}
+          onClick={() => setManaging(series ?? filtered[0])}
+        >
+          管理剧集
+        </button>
         {action}
       </div>
       <div className="source-filters">
@@ -137,6 +162,99 @@ export function SourcePicker({
           没有匹配的剧集资料，请调整或清除搜索。
         </p>
       )}
+    </section>
+  );
+}
+
+function EpisodeManager({ series, filtered, sourceId, onClose, onRemoved }: {
+  series: SourceSeries;
+  filtered: boolean;
+  sourceId: string;
+  onClose: () => void;
+  onRemoved: (ids: Set<string>) => void;
+}) {
+  const [checked, setChecked] = useState(new Set<string>());
+  const [confirming, setConfirming] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const seasons = series.seasons.map((season) => ({
+    ...season,
+    choices: season.choices.filter(({ source }) =>
+      source.importedAt > 0 && (!confirming || checked.has(source.id))),
+  })).filter((season) => season.choices.length);
+  const all = seasons.flatMap((season) => season.choices.map(({ source }) => source.id));
+  function toggle(ids: string[], enabled: boolean) {
+    const next = new Set(checked);
+    for (const id of ids) {
+      if (enabled) next.add(id);
+      else next.delete(id);
+    }
+    setChecked(next);
+  }
+  async function remove() {
+    setSaving(true);
+    setError("");
+    try {
+      await call("sources_remove", { sourceIds: [...checked] });
+      onRemoved(checked);
+    } catch (e) {
+      setError(message(e));
+      setSaving(false);
+    }
+  }
+  return (
+    <section className="source-picker episode-manager" aria-label="管理剧集">
+      <div className="episode-manager-bar">
+        <strong>{confirming ? "确认删除" : "管理剧集"} · {series.name}</strong>
+        {!confirming && all.length > 0 && (
+          <button className="text-button" onClick={() => toggle(all, checked.size !== all.length)}>
+            {checked.size === all.length ? "取消全选" : filtered ? "全选匹配项" : "全部选择"}
+          </button>
+        )}
+      </div>
+      <div className="episode-manager-list" key={String(confirming)}>
+        {!all.length && <p className="muted">暂无已完成导入的剧集。</p>}
+        {seasons.map(({ key, number, choices }) => {
+          const ids = choices.map(({ source }) => source.id);
+          const count = ids.filter((id) => checked.has(id)).length;
+          const label = number === null ? "未标注季集" : number === 0 ? "特别篇" : `第 ${number} 季`;
+          return (
+            <div key={key}>
+              <label className="episode-manager-season">
+                {!confirming && (
+                  <input type="checkbox" checked={count === ids.length}
+                    ref={(box) => { if (box) box.indeterminate = count > 0 && count < ids.length; }}
+                    onChange={(e) => toggle(ids, e.target.checked)} />
+                )}
+                {label} · {confirming ? count : `${count} / ${ids.length}`} 份{filtered && "（搜索结果）"}
+              </label>
+              {choices.map(({ source, label }) => (
+                <label key={source.id}>
+                  {!confirming && (
+                    <input type="checkbox" checked={checked.has(source.id)}
+                      onChange={(e) => toggle([source.id], e.target.checked)} />
+                  )}
+                  <span>{label}{source.id === sourceId && " · 当前选择"}</span>
+                </label>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+      {confirming && (
+        <p role="alert">将删除所选剧集在本机的预习资料和播放进度，并从播放列表移除。若正在播放选中剧集，播放将停止。原视频、外置字幕、已收录的词句、原声片段和学习记录会保留。</p>
+      )}
+      {error && <p role="alert" className="error">{error}</p>}
+      <div className="episode-manager-bar">
+        <span className="muted" role="status">已选 {checked.size} 份资料</span>
+        <button disabled={saving} onClick={confirming ? () => { setConfirming(false); setError(""); } : onClose}>
+          {confirming ? "返回选择" : "取消"}
+        </button>
+        <button className="episode-delete" disabled={saving || !checked.size}
+          onClick={confirming ? remove : () => setConfirming(true)}>
+          {saving ? "正在删除…" : confirming ? "确认删除" : "删除所选"}
+        </button>
+      </div>
     </section>
   );
 }

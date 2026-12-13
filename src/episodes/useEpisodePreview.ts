@@ -83,6 +83,7 @@ export function useEpisodePreview({
     [busy, setBusy] = useState(false);
   const [playbackKey, setPlaybackKey] = useState(0);
   const [fileTranslation, setFileTranslation] = useState(false);
+  const [includeExisting, setIncludeExisting] = useState(false);
   const [translationNotices, setTranslationNotices] = useState<TranslationNotice[]>([]);
   const defaultOptions: ImportOptions = {
     audioStream: null,
@@ -195,17 +196,24 @@ export function useEpisodePreview({
     setSources((values) => values.map((item) =>
       item.id === id ? { ...item, offlineTranslation: enabled } : item));
   }
-  async function exchangeTranslations(action: "export" | "import") {
+  function removedSources(ids: Set<string>) {
+    const remaining = sources.filter((item) => !ids.has(item.id));
+    setSources(remaining);
+    if (ids.has(currentSourceId.current)) selectSource(remaining[0]?.id ?? "");
+    setTranslationNotices([]);
+    notify(`已从本机删除 ${ids.size} 份剧集资料，原视频和单词本已保留。`);
+  }
+  async function exchangeTranslations(action: "export" | "import", update = false) {
     setBusy(true);
     setTranslationNotices([]);
     try {
       if (action === "import") {
-        setTranslationNotices(await importTranslations());
+        setTranslationNotices(await importTranslations(update));
         return;
       }
       const directory = await chooseTranslationDirectory();
       if (!directory) return;
-      const result = await call("translation_export", { sourceId, directory });
+      const result = await call("translation_export", { sourceId, directory, includeExisting: update });
       if (result.path) setOfflineMode(sourceId, true);
       setTranslationNotices([{ text: result.path
         ? `已导出 ${result.sentences} 句对白、${result.words} 个词或短语。文件保存在 ${result.path}`
@@ -351,6 +359,7 @@ export function useEpisodePreview({
         paths,
         options: choice,
         offlineDirectory,
+        includeExisting: fileTranslation && includeExisting,
         operationId: uid(),
       });
       notify(offlineDirectory
@@ -524,6 +533,7 @@ export function useEpisodePreview({
   }
   return {
     sources,
+    removedSources,
     currentSource,
     filterCount,
     busy,
@@ -541,6 +551,8 @@ export function useEpisodePreview({
     chooseSubtitle,
     fileTranslation,
     setFileTranslation,
+    includeExisting,
+    setIncludeExisting,
     translationNotices,
     exchangeTranslations,
     preparation: preparing ? "running" : preparation,

@@ -11,6 +11,31 @@ pub struct WatchImportStatus {
 }
 
 impl Actor {
+    pub(super) fn episodes_removed(&mut self, removed: crate::episode_removal::RemovedEpisodes) -> Result<(), AppError> {
+        if self.progress.as_ref().is_some_and(|p| removed.matches(p.source_id.as_deref(), &p.path)) {
+            self.progress = None;
+        }
+        if removed.matches(self.state.source_id.as_deref(), &self.state.path) {
+            // Do not save a new resume point for a deleted episode on close.
+            self.state.loaded = false;
+            self.progress = None;
+            self.prepared_media = None;
+            self.control(WatchControl {
+                action: "close".into(), value: None, text: None, expected_revision: None,
+            })?;
+            self.state.playlist_index = None;
+        } else if self.preview.is_none() && self.engine.number("playlist-count").unwrap_or(0.0) > 0.0 {
+            for (index, item) in self.state.playback.playlist.iter().enumerate().rev() {
+                if removed.matches(item.source_id.as_deref(), &item.path) {
+                    self.engine.command(json!(["playlist-remove", index]))?;
+                }
+            }
+            self.state.playlist_index = self.engine.number("playlist-pos").filter(|v| *v >= 0.0).map(|v| v as usize);
+        }
+        removed.prune(&mut self.state.playback);
+        self.application.store.save_playback_state(&self.state.playback)
+    }
+
     pub(super) fn import_current(&mut self) {
         let Some(media) = &self.media else { return };
         let path = self.state.path.clone();

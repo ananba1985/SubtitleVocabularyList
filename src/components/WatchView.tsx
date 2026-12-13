@@ -656,6 +656,13 @@ export function WatchView({
               sources={selectionSources}
               sourceId={selected}
               onSelect={setSelected}
+              onRemoved={(ids) => {
+                setSources((values) => values.filter((source) => !ids.has(source.id)));
+                if (ids.has(selected)) setSelected("");
+                setSourcePickerOpen(false);
+                void call("watch_progress_get").then(setProgress).catch(() => setProgress(null));
+                void refresh().catch((e) => setError(message(e)));
+              }}
               autoSelectFirst={false}
               showCandidateCount={false}
               action={

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useRuntimeFeatures } from "../runtimeFeatures";
 import { time } from "../api";
 import {
@@ -46,8 +47,10 @@ export function EpisodesView({
   position?: RefObject<EpisodePosition>;
 }) {
   const { mobile } = useRuntimeFeatures();
+  const [updateTranslations, setUpdateTranslations] = useState(false);
   const {
     sources,
+    removedSources,
     currentSource,
     filterCount,
     busy,
@@ -65,6 +68,8 @@ export function EpisodesView({
     chooseSubtitle,
     fileTranslation,
     setFileTranslation,
+    includeExisting,
+    setIncludeExisting,
     translationNotices,
     exchangeTranslations,
     preparation,
@@ -119,9 +124,10 @@ export function EpisodesView({
     position,
   });
   const offline = currentSource?.offlineTranslation;
-  function importResults() {
+  function importResults(update = false) {
     onPanelChange("translation");
-    void exchangeTranslations("import");
+    setUpdateTranslations(false);
+    void exchangeTranslations("import", update);
   }
   function missingMaterial(label: string) {
     if (explanation.state === "idle" || explanation.state === "loading")
@@ -137,7 +143,7 @@ export function EpisodesView({
     if (offline) return (
       <>
         暂无{label}。本集使用离线翻译。{" "}
-        <button className="text-button" disabled={busy} onClick={importResults}>
+        <button className="text-button" disabled={busy} onClick={() => importResults()}>
           导入译文
         </button>
       </>
@@ -200,7 +206,10 @@ export function EpisodesView({
                 className="secondary"
                 aria-expanded={panel === "translation"}
                 aria-controls="episode-translation"
-                onClick={() => onPanelChange(panel === "translation" ? null : "translation")}
+                onClick={() => {
+                  setUpdateTranslations(false);
+                  onPanelChange(panel === "translation" ? null : "translation");
+                }}
               >
                 离线翻译
               </button>
@@ -217,18 +226,26 @@ export function EpisodesView({
           <h3>交给其他 AI 翻译</h3>
           <p className="muted">
             将导出的 JSON 文件交给 AI，让它按文件内的说明翻译并返回 JSON。
-            一个文件可包含多集，导入时自动匹配各集。也可分批补齐，已有译文会保留。
+            一个文件可包含多集，导入时自动匹配各集。默认只补缺失内容。
           </p>
+          <label className="check-label">
+            <input type="checkbox" disabled={busy} checked={updateTranslations}
+              onChange={(e) => setUpdateTranslations(e.target.checked)} />
+            更新已有译文
+          </label>
+          {updateTranslations && (
+            <p className="muted">导出包含已有翻译的原文。导入会更新文件中所有匹配剧集的对白和通用词义，相同原文在其他剧集也会更新。空白项和单词本不变。</p>
+          )}
           <div className="actions">
             <button
               className={offline ? "secondary" : "primary"}
               disabled={busy || !sourceId}
-              onClick={() => void exchangeTranslations("export")}
+              onClick={() => void exchangeTranslations("export", updateTranslations)}
             >
-              导出本集待翻译内容
+              {updateTranslations ? "导出本集重新翻译" : "导出本集待翻译内容"}
             </button>
-            <button className={offline ? "primary" : "secondary"} disabled={busy} onClick={importResults}>
-              导入译文
+            <button className={offline ? "primary" : "secondary"} disabled={busy} onClick={() => importResults(updateTranslations)}>
+              {updateTranslations ? "导入并更新译文" : "导入译文"}
             </button>
             {offline && (
               <button className="text-button" disabled={busy} onClick={prepareCurrent}>
@@ -237,7 +254,7 @@ export function EpisodesView({
             )}
           </div>
           <p className="muted">
-            {offline ? "本集已停止自动翻译。再次导出只包含缺失内容。" :
+            {offline ? "本集已停止自动翻译。" :
               "导出后，本集将停止自动翻译。"}
             文件包含剧名和英文文本，由你决定是否分享。
           </p>
@@ -260,6 +277,13 @@ export function EpisodesView({
               onChange={(event) => setFileTranslation(event.target.checked)} />
             离线翻译 · 导出给其他 AI
           </label>
+          {fileTranslation && (
+            <label className="check-label">
+              <input type="checkbox" checked={includeExisting} disabled={busy}
+                onChange={(e) => setIncludeExisting(e.target.checked)} />
+              包含已翻译的原文，供重新翻译
+            </label>
+          )}
         </div>
         <div className="actions">
           <button
@@ -280,7 +304,7 @@ export function EpisodesView({
         {fileTranslation && (
           <p className="translation-hint">
             选择保存文件夹后，跳过本地 AI。整批导入完成后，所有待翻译内容合并为一个 JSON 文件。
-            拿到结果后，在「离线翻译」中导入译文。
+            {includeExisting ? "拿到结果后，在「离线翻译」中勾选「更新已有译文」再导入。" : "拿到结果后，在「离线翻译」中导入译文。"}
           </p>
         )}
         <div className="path-input">
@@ -409,6 +433,10 @@ export function EpisodesView({
               sources={sources}
               sourceId={sourceId}
               onSelect={selectSource}
+              onRemoved={(ids) => {
+                removedSources(ids);
+                if (ids.size === sources.length) onPanelChange(null);
+              }}
               action={
                 <button
                   className="secondary"

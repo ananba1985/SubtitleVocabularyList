@@ -13,16 +13,36 @@ pub(crate) async fn sources_list(app: AppState<'_>) -> Result<Vec<SourceSummary>
 }
 
 #[svl_ipc_macros::command]
+pub(crate) async fn sources_remove(
+    app: AppState<'_>, handle: tauri::AppHandle, source_ids: Vec<String>,
+) -> Result<usize, AppError> {
+    let app = app.inner().clone();
+    background(move || {
+        let removed = app.remove_episodes(&source_ids)?;
+        let count = removed.ids.len();
+        #[cfg(all(windows, feature = "desktop"))]
+        {
+            use tauri::Manager;
+            handle.state::<crate::player::NativePlayer>().episodes_removed(removed);
+        }
+        use tauri::Emitter;
+        let _ = handle.emit("watch_sources_updated", ());
+        Ok(count)
+    }).await
+}
+
+#[svl_ipc_macros::command]
 pub(crate) async fn import_start(
     app: AppState<'_>,
     paths: Vec<String>,
     operation_id: String,
     options: Option<crate::media::ImportOptions>,
     offline_directory: Option<String>,
+    include_existing: Option<bool>,
 ) -> Result<TaskSnapshot, AppError> {
     let app = Arc::clone(app.inner());
     background(move || app.import_with_translation(
-        paths, operation_id, options, offline_directory.map(Into::into),
+        paths, operation_id, options, offline_directory.map(Into::into), include_existing.unwrap_or(false),
     )).await
 }
 
@@ -32,9 +52,10 @@ pub(crate) async fn translation_export(
     app: AppState<'_>,
     source_id: String,
     directory: String,
+    include_existing: Option<bool>,
 ) -> Result<crate::offline_translation::TranslationExport, AppError> {
     let app = app.inner().clone();
-    background(move || app.store.export_translation(&source_id, std::path::Path::new(&directory))).await
+    background(move || app.store.export_translation(&source_id, std::path::Path::new(&directory), include_existing.unwrap_or(false))).await
 }
 
 #[cfg(all(windows, feature = "desktop"))]
@@ -42,9 +63,10 @@ pub(crate) async fn translation_export(
 pub(crate) async fn translation_import(
     app: AppState<'_>,
     path: String,
+    replace_existing: Option<bool>,
 ) -> Result<crate::offline_translation::TranslationImport, AppError> {
     let app = app.inner().clone();
-    background(move || app.store.import_translation(std::path::Path::new(&path))).await
+    background(move || app.store.import_translation(std::path::Path::new(&path), replace_existing.unwrap_or(false))).await
 }
 
 #[svl_ipc_macros::command]

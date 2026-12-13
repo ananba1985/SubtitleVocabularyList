@@ -171,7 +171,16 @@ impl Store {
         text: &str,
         context: &str,
     ) -> Result<Option<PreparedExplanation>, AppError> {
-        if let Some(value) = self.explanation(text, context)? {
+        if let Some(mut value) = self.explanation(text, context)? {
+            // A context-specific definition stays intact when the user revises the sentence.
+            if !context.trim().is_empty()
+                && let Some(translation) = self.connection()?.query_row(
+                    "SELECT translation FROM sentence_translations WHERE sentence=? AND model_url='file://offline'",
+                    [context.trim()], |r| r.get(0),
+                ).optional()?
+            {
+                value.translation = translation;
+            }
             return Ok(Some(PreparedExplanation {
                 value,
                 meaning_scope: if context.trim().is_empty() {

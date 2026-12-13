@@ -72,10 +72,12 @@ struct Item {
     context: String,
     #[serde(default)]
     zh: String,
+    #[serde(skip)]
+    missing: bool,
 }
 
 impl Item {
-    fn new(source: &str, kind: &str, text: &str, context: &str) -> Self {
+    fn new(source: &str, kind: &str, text: &str, context: &str, missing: bool) -> Self {
         let key = digest(format!("{source}\0{kind}\0{text}").as_bytes());
         Self {
             id: key[..16].to_owned(),
@@ -83,6 +85,7 @@ impl Item {
             text: text.into(),
             context: context.into(),
             zh: String::new(),
+            missing,
         }
     }
 }
@@ -128,9 +131,10 @@ pub(crate) fn mark_offline(db: &Connection, id: &str) -> Result<(), AppError> {
 
 impl Store {
     pub(crate) fn offline_translation(&self, id: &str) -> Result<bool, AppError> {
-        // An existing episode may already be in the model queue when the batch is selected.
+        // An episode may already be in the model queue when it is removed or switched to file translation.
         let (offline, path): (bool, Option<String>) = self.connection()?.query_row(
-            "SELECT EXISTS(SELECT 1 FROM settings WHERE key=?1),
+            "SELECT EXISTS(SELECT 1 FROM settings WHERE key=?1)
+                    OR EXISTS(SELECT 1 FROM sources WHERE id=?2 AND text_source='removed'),
                     (SELECT path_hint FROM sources WHERE id=?2 AND kind='video')",
             rusqlite::params![format!("{PREFIX}{id}"), id],
             |row| Ok((row.get(0)?, row.get(1)?)),
@@ -146,7 +150,7 @@ impl Store {
         Ok(())
     }
 
-    fn translation_items(&self, source: &str) -> Result<Vec<Item>, AppError> {
+    fn translation_items(&self, source: &str, include_existing: bool) -> Result<Vec<Item>, AppError> {
         // Use the same dictionary, OCR and known-word filters as local preparation.
         let mut missing: HashSet<_> = self
             .explanation_work(Some(source))?
@@ -156,25 +160,29 @@ impl Store {
             .collect();
         let db = self.connection()?;
         let mut query = db.prepare(
-            "SELECT e.text, t.sentence IS NULL, o.kind, o.candidate_key
+            "SELECT e.text, t.sentence IS NULL, o.kind, o.candidate_key, x.target IS NOT NULL
              FROM examples e JOIN occurrences o ON o.example_id=e.id AND o.source_id=e.source_id
              LEFT JOIN sentence_translations t ON t.sentence=trim(e.text)
+             LEFT JOIN explanations x ON x.target=o.candidate_key AND x.context=''
              WHERE e.source_id=? AND e.archived=0 ORDER BY e.start_ms,e.id,o.token_start",
         )?;
         let mut rows = query.query([source])?;
         let mut items = Vec::new();
         let mut words = Vec::new();
         let mut seen = HashSet::new();
+        let mut seen_words = HashSet::new();
         while let Some(row) = rows.next()? {
             let original: String = row.get(0)?;
             let sentence = original.trim();
             // Known words can still be part of a missing subtitle for playback.
-            if row.get::<_, bool>(1)? && !sentence.is_empty() && seen.insert(sentence.to_owned()) {
-                items.push(Item::new(source, "sentence", sentence, ""));
+            let untranslated: bool = row.get(1)?;
+            if (untranslated || include_existing) && !sentence.is_empty() && seen.insert(sentence.to_owned()) {
+                items.push(Item::new(source, "sentence", sentence, "", untranslated));
             }
             let key: (String, String) = (row.get(2)?, row.get(3)?);
-            if missing.remove(&key) {
-                words.push(Item::new(source, &key.0, &key.1, sentence));
+            let missing_word = missing.remove(&key);
+            if (missing_word || (include_existing && row.get::<_, bool>(4)?)) && seen_words.insert(key.clone()) {
+                words.push(Item::new(source, &key.0, &key.1, sentence, missing_word));
             }
         }
         items.extend(words);
@@ -185,8 +193,9 @@ impl Store {
         &self,
         source: &str,
         directory: &Path,
+        include_existing: bool,
     ) -> Result<TranslationExport, AppError> {
-        let episode = self.translation_episode(&self.source(source)?)?;
+        let episode = self.translation_episode(&self.source(source)?, include_existing)?;
         let export = Self::write_translation(vec![episode], directory)?;
         if export.path.is_some() {
             mark_offline(&*self.connection()?, source)?;
@@ -194,11 +203,11 @@ impl Store {
         Ok(export)
     }
 
-    pub(crate) fn translation_episode(&self, source: &SourceSummary) -> Result<Episode, AppError> {
+    pub(crate) fn translation_episode(&self, source: &SourceSummary, include_existing: bool) -> Result<Episode, AppError> {
         Ok(Episode {
             source_id: source.id.clone(),
             title: source.title.clone(),
-            items: self.translation_items(&source.id)?,
+            items: self.translation_items(&source.id, include_existing)?,
         })
     }
 
@@ -273,7 +282,7 @@ impl Store {
         })
     }
 
-    pub fn import_translation(&self, path: &Path) -> Result<TranslationImport, AppError> {
+    pub fn import_translation(&self, path: &Path, replace_existing: bool) -> Result<TranslationImport, AppError> {
         if !path.is_file() {
             return Err(AppError::new("invalid_input", "请选择翻译后的 JSON 文件。"));
         }
@@ -309,14 +318,21 @@ impl Store {
         let mut pending = HashMap::new();
         for ep in &episodes {
             if !pending.contains_key(ep.source_id.as_str()) {
-                let items = self.translation_items(&ep.source_id)?.into_iter()
+                let items = match self.translation_items(&ep.source_id, replace_existing) {
+                    Ok(items) => items,
+                    Err(error) if error.code == "not_found" => continue,
+                    Err(error) => return Err(error),
+                }.into_iter()
                     .map(|item| (item.id.clone(), item)).collect::<HashMap<_, _>>();
                 pending.insert(ep.source_id.as_str(), items);
             }
         }
+        if pending.is_empty() {
+            return Err(AppError::new("not_found", "没有匹配的本机剧集，请先重新导入原视频。"));
+        }
         let mut result = TranslationImport {
             title: if pending.len() == 1 {
-                self.source(&episodes[0].source_id)?.title
+                self.source(pending.keys().next().unwrap())?.title
             } else {
                 format!("合并译文 · {} 集", pending.len())
             },
@@ -332,7 +348,7 @@ impl Store {
         for (source, answer) in episodes.iter().flat_map(|ep| {
             ep.items.iter().map(move |item| (ep.source_id.as_str(), item))
         }) {
-            let Some(item) = pending[source].get(&answer.id) else {
+            let Some(item) = pending.get(source).and_then(|items| items.get(&answer.id)) else {
                 continue;
             };
             let key = (item.kind.as_str(), item.text.as_str());
@@ -357,24 +373,32 @@ impl Store {
                 Self::insert_explanation(&tx, &item.text, "", &word, "file://offline", "离线翻译")
                     .map(|(_, changed)| changed)
             };
-            match saved {
-                Ok(true) => {
-                    result.skipped -= 1;
-                    if sentence {
-                        result.sentences += 1
+            // The normal insert path validates first. Only the explicitly selected update
+            // mode can replace shared, generated translations, never an entry or its meanings.
+            let changed = match saved {
+                Ok(false) if replace_existing => {
+                    let sql = if sentence {
+                        "UPDATE sentence_translations SET translation=?1,model_url='file://offline',model_name='离线翻译',created_at=?2
+                         WHERE sentence=?3 AND translation<>?1"
                     } else {
-                        result.words += 1
-                    }
+                        "UPDATE explanations SET meaning=?1,model_url='file://offline',model_name='离线翻译',created_at=?2
+                         WHERE context='' AND target=?3 AND meaning<>?1"
+                    };
+                    tx.execute(sql, rusqlite::params![zh, chrono::Utc::now().timestamp_millis(), item.text])? > 0
                 }
-                Ok(false) => {}
+                Ok(changed) => changed,
                 Err(e) if matches!(e.code.as_str(), "invalid_input" | "invalid_data") => continue,
                 Err(e) => return Err(e),
+            };
+            if changed {
+                result.skipped -= 1;
+                if sentence { result.sentences += 1 } else { result.words += 1 }
             }
             resolved.insert(key);
         }
         tx.commit()?;
         result.remaining = pending.values().flat_map(|items| items.values())
-            .filter(|item| !resolved.contains(&(item.kind.as_str(), item.text.as_str()))).count();
+            .filter(|item| item.missing && !resolved.contains(&(item.kind.as_str(), item.text.as_str()))).count();
         Ok(result)
     }
 }

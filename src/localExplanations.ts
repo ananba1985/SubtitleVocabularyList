@@ -145,6 +145,14 @@ async function read(entry: Entry, refresh = false) {
   }
 }
 
+// Updated files can replace already complete translations, including inactive episodes.
+export function refreshImportedTranslations() {
+  for (const [key, entry] of entries) {
+    if (entry.listeners.size) void read(entry, true);
+    else entries.delete(key);
+  }
+}
+
 export function useLocalExplanation(
   text: string,
   context: string,
@@ -198,14 +206,12 @@ export function useLocalExplanation(
       } else if (["explanation", "explanation_batch", "import"].includes(task.kind)) refresh();
     };
     window.addEventListener("svl_task_updated", updated);
-    window.addEventListener("svl_translations_imported", reload);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     void read(current);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("svl_task_updated", updated);
-      window.removeEventListener("svl_translations_imported", reload);
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };

@@ -17,6 +17,7 @@ mod assessment_bank_tests;
 mod base_dictionary;
 mod batch_explanations;
 pub mod corpus;
+mod episode_removal;
 pub mod desktop_layout;
 pub mod error;
 pub mod explanations;

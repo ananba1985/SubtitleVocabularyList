@@ -396,6 +396,13 @@ impl Application {
         Ok(settings)
     }
 
+    pub(crate) fn remove_episodes(&self, ids: &[String]) -> Result<crate::episode_removal::RemovedEpisodes, AppError> {
+        let _guard = self.import_guard.try_lock().map_err(|_| AppError::new(
+            "conflict", "正在导入剧集，请等导入完成后再删除。",
+        ))?;
+        self.store.remove_episodes(ids)
+    }
+
     pub fn import_start(
         &self,
         paths: Vec<String>,
@@ -410,7 +417,7 @@ impl Application {
         operation_id: String,
         options: media::ImportOptions,
     ) -> Result<TaskSnapshot, AppError> {
-        self.import_with_translation(paths, operation_id, Some(options), None)
+        self.import_with_translation(paths, operation_id, Some(options), None, false)
     }
 
     pub fn import_with_translation(
@@ -419,6 +426,7 @@ impl Application {
         operation_id: String,
         options: Option<media::ImportOptions>,
         offline_directory: Option<PathBuf>,
+        include_existing: bool,
     ) -> Result<TaskSnapshot, AppError> {
         if paths.is_empty() {
             return Err(AppError::new("invalid_input", "请先选择视频或目录。"));
@@ -430,7 +438,7 @@ impl Application {
         let import_guard = Arc::clone(&self.import_guard);
         let preparation_requested = Arc::clone(&self.preparation_requested);
         let hash = match &offline_directory {
-            Some(dir) => vocabulary::digest(&serde_json::to_vec(&(&paths, &options, dir))?),
+            Some(dir) => vocabulary::digest(&serde_json::to_vec(&(&paths, &options, dir, include_existing))?),
             None => vocabulary::digest(&serde_json::to_vec(&(
                 &paths, options.as_ref().unwrap_or(&media::ImportOptions::default()),
             ))?),
@@ -470,7 +478,7 @@ impl Application {
                         }
                         if offline_directory.is_some() && included.insert(source.id.clone()) {
                             context.progress("translation_export", index, total, &format!("正在整理待翻译内容 · {}", source.title));
-                            match store.translation_episode(&source) {
+                            match store.translation_episode(&source, include_existing) {
                                 Ok(episode) => episodes.push(episode),
                                 Err(error) => translation_files.push(json!({"title":source.title, "error":error.message})),
                             }

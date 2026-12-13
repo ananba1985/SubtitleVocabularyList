@@ -58,6 +58,48 @@ fn path_key(path: &Path) -> String {
     }
 }
 
+// Only release files published by this app for this source. Never unlink input paths,
+// shared subtitle assets, saved example clips or arbitrary files in an old corpus.
+pub(crate) fn discard_episode_files(
+    store: &Store, id: &str, corpus: &str, audio: Option<&str>, bundle: Option<&str>,
+) {
+    let Ok(root) = root(store) else { return };
+    let digest = vocabulary::digest(id.as_bytes());
+    let directory = root.join("corpora").join(format!("source-{digest}"));
+    let mut files = Vec::new();
+    for (file, prefix) in [(Some(corpus), "corpus-"), (audio, "audio-")] {
+        let Some(file) = file else { continue };
+        let path = Path::new(file);
+        if path.parent() == Some(&directory)
+            && path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.strip_prefix(prefix)).is_some_and(hex)
+        {
+            files.push(path.to_owned());
+        }
+    }
+    if let Some(relative) = bundle {
+        let parts: Vec<_> = relative.split('/').collect();
+        if parts.len() == 3 && parts[0] == "subtitles" && hex(parts[1])
+            && parts[2] == format!("bundle-{digest}.json")
+        {
+            files.push(root.join(relative));
+        }
+    }
+    for path in files {
+        if owned_path(&root, &path).is_err() || !path.is_file() { continue; }
+        let Ok(db) = store.connection() else { return };
+        let referenced = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sources WHERE ?1 IN (corpus_path,audio_path,path_hint))",
+            [path.to_string_lossy().as_ref()], |r| r.get::<_, bool>(0),
+        );
+        if matches!(referenced, Ok(false)) {
+            let _ = fs::remove_file(path);
+        }
+    }
+    if owned_path(&root, &directory).is_ok() {
+        let _ = fs::remove_dir(directory);
+    }
+}
+
 fn within(path: &Path, parent: &Path) -> bool {
     let path = path_key(path);
     let parent = path_key(parent);

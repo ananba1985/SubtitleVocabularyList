@@ -399,6 +399,7 @@ function TaskCard({
       {task.kind === "import" && Boolean(task.result) && (
         <ImportResult
           value={value}
+          candidateCounts={candidateCounts}
           openEpisode={openEpisode}
           actions={actions}
         />
@@ -571,10 +572,12 @@ function TaskCard({
 
 function ImportResult({
   value,
+  candidateCounts,
   openEpisode,
   actions,
 }: {
   value: Result;
+  candidateCounts: Map<string, number>;
   openEpisode: (sourceId: string) => void;
   actions?: TaskActions;
 }) {
@@ -624,7 +627,7 @@ function ImportResult({
                   {source.title} · {source.exampleCount} 条对白 ·{" "}
                   {source.candidateCount} 个候选
                 </span>
-                {source.id && (
+                {source.id && candidateCounts.has(source.id) && (
                   <div className="actions">
                     {actions && (
                       <button onClick={() => actions.watch(source.id)}>

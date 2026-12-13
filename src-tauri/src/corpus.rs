@@ -246,7 +246,7 @@ impl Store {
         let simple = dunce::simplified(&canonical).to_string_lossy();
         let native = canonical.to_string_lossy();
         Ok(self.connection()?.query_row(
-            "SELECT id,title FROM sources WHERE kind='video' AND path_hint IN (?,?) ORDER BY imported_at DESC LIMIT 1",
+            "SELECT id,title FROM sources WHERE kind='video' AND text_source IS NOT 'removed' AND path_hint IN (?,?) ORDER BY imported_at DESC LIMIT 1",
             params![simple, native], |r| Ok((r.get(0)?, r.get(1)?)),
         ).optional()?)
     }
@@ -813,18 +813,22 @@ mod tests {
     #[test]
     fn offline_translation_round_trip_to_preview_and_playback() {
         let directory = tempfile::tempdir().unwrap();
-        let store = Store::open(directory.path()).unwrap();
-        let video = directory.path().join("example.mkv");
+        let store = Store::open(directory.path().join("Data")).unwrap();
+        let video = directory.path().join("Example S01E01.mkv");
         std::fs::write(&video, b"Synthetic offline translation fixture").unwrap();
         let mut data = corpus();
         data.segments.truncate(1);
         data.segments[0].text = "Orindle!".into();
+        data.audio_path = store.root().join("jobs/example.m4a");
+        let corpus_path = store.root().join("jobs/example.json");
+        std::fs::write(&data.audio_path, b"Synthetic audio").unwrap();
+        std::fs::write(&corpus_path, serde_json::to_vec(&data).unwrap()).unwrap();
         let source = store.install_corpus_with_translation(
-            &video, &file_hash(&video).unwrap(), &data, Path::new("example.json"), true,
+            &video, &file_hash(&video).unwrap(), &data, &corpus_path, true,
         ).unwrap();
         assert!(source.offline_translation);
         assert!(store.explanation_work(None).unwrap().is_empty());
-        let export = store.export_translation(&source.id, directory.path()).unwrap();
+        let export = store.export_translation(&source.id, directory.path(), false).unwrap();
         let doc: serde_json::Value =
             serde_json::from_slice(&std::fs::read(export.path.unwrap()).unwrap()).unwrap();
         let items = doc["items"].as_array().unwrap();
@@ -837,7 +841,7 @@ mod tests {
         });
         let path = directory.path().join("翻译结果.json");
         std::fs::write(&path, serde_json::to_vec(&response).unwrap()).unwrap();
-        let result = store.import_translation(&path).unwrap();
+        let result = store.import_translation(&path, false).unwrap();
         assert_eq!((result.sentences, result.words, result.remaining), (1, 1, 0));
         let preview = store.prepared_explanation("orindle", "Orindle!").unwrap().unwrap();
         assert_eq!(preview.value.meaning, "奥林德（人名）");
@@ -845,6 +849,50 @@ mod tests {
         let paused = store.watch_context(&media, 500, 0, 1).unwrap().unwrap();
         assert_eq!(paused.translation, "奥林德！");
         assert_eq!(preview.value.translation, paused.translation);
+
+        // A later revision of the same answer file can be submitted after a batch removal.
+        let saved = store.watch_collect(&paused, None).unwrap();
+        let mut siblings = Vec::new();
+        for episode in ["02", "03"] {
+            let file = directory.path().join(format!("Example S01E{episode}.mkv"));
+            std::fs::write(&file, episode).unwrap();
+            let other = store.install_corpus(&file, &file_hash(&file).unwrap(), &data, &corpus_path).unwrap();
+            siblings.push(crate::playback::PlaylistItem {
+                source_id: Some(other.id), title: other.title, path: file.to_string_lossy().into_owned(),
+            });
+        }
+        store.save_playback_state(&crate::playback::PlaybackState {
+            playlist: siblings.clone(), ..Default::default()
+        }).unwrap();
+        store.practice_episode(Some(source.id.clone())).unwrap();
+        let audio: String = store.connection().unwrap().query_row(
+            "SELECT audio_path FROM sources WHERE id=?", [&source.id], |r| r.get(0)
+        ).unwrap();
+        store.remove_episodes(&[source.id.clone(), siblings[0].source_id.clone().unwrap()]).unwrap();
+        assert_eq!(store.sources().unwrap().len(), 1);
+        assert_eq!(store.playback_state().unwrap().playlist, siblings[1..]);
+        assert_eq!(store.episode_playlist(&siblings[1]), siblings[1..]);
+        assert!(store.practice_get().unwrap().is_none());
+        assert!(video.exists() && !Path::new(&audio).exists());
+        let restored = store.install_corpus_with_translation(
+            &video, &file_hash(&video).unwrap(), &data, &corpus_path, true,
+        ).unwrap();
+        assert_eq!(restored.id, source.id);
+        let export = store.export_translation(&restored.id, directory.path(), true).unwrap();
+        assert_eq!((export.sentences, export.words), (1, 1));
+        let mut revised = response;
+        revised["items"][0]["zh"] = "奥林德（地名）".into();
+        revised["items"][1]["zh"] = "到奥林德了！".into();
+        std::fs::write(&path, serde_json::to_vec(&revised).unwrap()).unwrap();
+        let result = store.import_translation(&path, true).unwrap();
+        assert_eq!((result.sentences, result.words, result.remaining), (1, 1, 0));
+        let preview = store.prepared_explanation("orindle", "Orindle!").unwrap().unwrap();
+        assert_eq!(preview.value.meaning, "奥林德（地名）");
+        let media = store.watch_media(None, Some(&restored.id)).unwrap();
+        let paused = store.watch_context(&media, 500, 0, 1).unwrap().unwrap();
+        assert_eq!(paused.translation, "到奥林德了！");
+        assert_eq!(preview.value.translation, paused.translation);
+        assert_eq!(store.get_entry(&saved.entry_id).unwrap().examples[0].context_meaning, "奥林德！");
     }
 
     #[test]

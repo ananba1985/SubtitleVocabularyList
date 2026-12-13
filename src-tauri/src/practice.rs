@@ -129,6 +129,24 @@ fn load_progress(connection: &Connection) -> Result<Option<SavedProgress>, AppEr
 }
 
 impl Store {
+    pub(crate) fn forget_practice_episode(db: &Connection, ids: &str) -> Result<(), AppError> {
+        if db.execute(
+            "DELETE FROM settings WHERE key='practice_progress'
+             AND json_extract(value_json,'$.documentId') IN (SELECT value FROM json_each(?))",
+            [ids],
+        )? > 0 {
+            db.execute("DELETE FROM settings WHERE key='practice_document'", [])?;
+            let reading: Option<String> = db.query_row(
+                "SELECT value_json FROM settings WHERE key='practice_reading'", [], |r| r.get(0),
+            ).optional()?;
+            if let Some(json) = reading {
+                save_state(db, &serde_json::from_str(&json)?)?;
+                db.execute("DELETE FROM settings WHERE key='practice_reading'", [])?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn practice_get(&self) -> Result<Option<PracticeState>, AppError> {
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;

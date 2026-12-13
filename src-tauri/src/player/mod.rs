@@ -144,6 +144,7 @@ enum Message {
     MenuClosed(Option<String>),
     Open(WatchTarget, Reply),
     Playlist(PlaylistChange, Vec<PlaylistItem>, Reply),
+    EpisodesRemoved(crate::episode_removal::RemovedEpisodes),
     Files(PlaybackFiles, Reply),
     Dropped(Vec<String>),
     Prepared(u64, Result<WatchMedia, AppError>),
@@ -542,6 +543,12 @@ impl NativePlayer {
             .lock()
             .map(|s| s.clone())
             .map_err(|_| failure("播放状态不可用"))
+    }
+    pub(crate) fn episodes_removed(&self, removed: crate::episode_removal::RemovedEpisodes) {
+        // The persisted queue has already been updated. Do not start mpv just to edit it.
+        if let Ok(sender) = self.sender.lock() && let Some(sender) = sender.as_ref() {
+            let _ = sender.send(Message::EpisodesRemoved(removed));
+        }
     }
     pub fn playlist(
         &self,
@@ -965,6 +972,11 @@ impl Actor {
                 let result = self.playlist(change, items).map(|_| self.state.clone());
                 let _ = reply.send(result);
             }
+            Message::EpisodesRemoved(removed) => {
+                if let Err(error) = self.episodes_removed(removed) {
+                    self.state.error = Some(error.message);
+                }
+            }
             Message::Files(files, reply) => {
                 let result = self.files(files).map(|_| self.state.clone());
                 let _ = reply.send(result);
@@ -976,7 +988,7 @@ impl Actor {
                     match result {
                         Ok(media) => {
                             self.bind_media(media);
-                            if self.state.loaded {
+                            if self.state.loaded && self.preview.is_none() {
                                 self.import_current();
                                 if self.user_pause && self.state.status == "verifying" {
                                     self.pending_context = Some(Instant::now());

@@ -3,7 +3,7 @@ use crate::{error::AppError, playback, store::Store};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -123,6 +123,9 @@ impl Store {
             return vec![current.clone()];
         };
         let mut files = siblings(directory, &info.series).unwrap_or_default();
+        if let Ok(removed) = self.removed_video_paths() {
+            files.retain(|(file, _)| file == path || !removed.contains(file));
+        }
         let mut known = HashMap::new();
         // Only numbered episodes of a matching show may extend across imported folders.
         // Release the database lock before checking availability on disk.
@@ -180,7 +183,7 @@ impl Store {
     fn imported_video_paths(&self) -> Result<Vec<playback::PlaylistItem>, AppError> {
         let db = self.connection()?;
         let mut query = db.prepare(
-            "SELECT path_hint, title, id FROM sources WHERE kind='video' AND path_hint IS NOT NULL ORDER BY imported_at DESC",
+            "SELECT path_hint, title, id FROM sources WHERE kind='video' AND text_source IS NOT 'removed' AND path_hint IS NOT NULL ORDER BY imported_at DESC",
         )?;
         let rows = query.query_map([], |row| {
             let path: String = row.get(0)?;
@@ -195,6 +198,17 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    // An explicit open or import can bring a video back. Discovering its siblings cannot.
+    fn removed_video_paths(&self) -> Result<HashSet<PathBuf>, AppError> {
+        let db = self.connection()?;
+        let mut q = db.prepare(
+            "SELECT path_hint FROM sources WHERE kind='video' AND text_source='removed' AND path_hint IS NOT NULL
+             EXCEPT SELECT path_hint FROM sources WHERE kind='video' AND corpus_path IS NOT NULL"
+        )?;
+        Ok(q.query_map([], |row| Ok(PathBuf::from(row.get::<_, String>(0)?)))?
+            .collect::<Result<_, _>>()?)
+    }
+
     pub fn related_videos(&self, path: &str) -> Result<Option<RelatedVideos>, AppError> {
         let current = dunce::canonicalize(path)?;
         let Some(Episode { series, .. }) = episode(&current) else {
@@ -203,9 +217,11 @@ impl Store {
         let directory = current
             .parent()
             .ok_or_else(|| AppError::new("invalid_input", "视频目录不可用。"))?;
+        let removed = self.removed_video_paths()?;
         let mut files: Vec<_> = siblings(directory, &series)?
             .into_iter()
             .map(|(file, _)| file)
+            .filter(|file| *file == current || !removed.contains(file))
             .collect();
         files.sort_by(|a, b| playback::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
         let total = files.len();
@@ -356,7 +372,7 @@ mod tests {
         }));
         let app = Application::new(store.clone(), tasks, Default::default());
         app.import_with_translation(
-            offline_paths, uuid::Uuid::new_v4().to_string(), None, Some(root.path().into()),
+            offline_paths, uuid::Uuid::new_v4().to_string(), None, Some(root.path().into()), false,
         ).unwrap();
         let done = rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert_eq!(done.state, "succeeded", "{:?}", done.error);
@@ -380,7 +396,7 @@ mod tests {
         let reply = root.path().join("translated.json");
         let result = serde_json::json!({"format":doc["format"], "episodes":answers});
         std::fs::write(&reply, serde_json::to_vec(&result).unwrap()).unwrap();
-        assert_eq!(store.import_translation(&reply).unwrap().sentences, 3);
+        assert_eq!(store.import_translation(&reply, false).unwrap().sentences, 3);
         for (index, id) in source_ids.iter().enumerate() {
             let media = store.watch_media(None, Some(id)).unwrap();
             let line = store.watch_context(&media, 500, 0, 1).unwrap().unwrap();

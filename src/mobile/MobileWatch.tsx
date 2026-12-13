@@ -9,18 +9,21 @@ import { MobileWordQuery } from "./MobileWordQuery";
 import { MobileQuery } from "./MobileQuery";
 import { OnlineSubtitlePanel } from "../components/OnlineSubtitlePanel";
 import { PreparedEpisodeSharing } from "../components/PreparedEpisodeSharing";
+import { EpisodeSyncButton } from "../components/EpisodeSync";
 
 type VideoState = CommandResult<"video_state">;
 const time = (ms: number) =>
   `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
 export function MobileWatch({
+  episodeRevision,
   collect,
   covered,
   settings,
   saved,
   openRequest,
 }: {
+  episodeRevision: number;
   collect: (seed: CollectionSeed) => void;
   covered: boolean;
   settings: Settings;
@@ -58,6 +61,20 @@ export function MobileWatch({
     session = useRef("");
   const generation = useRef(0);
   const advanced = useRef("");
+  useEffect(() => {
+    if (!episodeRevision || !session.current || !state) return;
+    const expected = session.current;
+    let disposed = false;
+    void Promise.all([call("video_study", { uri: state.uri }), call("video_library")])
+      .then(([next, list]) => {
+        if (disposed || session.current !== expected) return;
+        setStudy(next);
+        setLibrary(list);
+      }).catch((e) => {
+        if (!disposed && session.current === expected) setError(message(e));
+      });
+    return () => { disposed = true; };
+  }, [episodeRevision]);
   const [offset, setOffset] = useState(0);
   const [subtitleDelay, setSubtitleDelay] = useState(0),
     [translationDraft, setTranslationDraft] = useState("");
@@ -563,9 +580,10 @@ export function MobileWatch({
               重试字幕准备
             </button>
           )}
+          {study && <EpisodeSyncButton key={study.sha256} sourceId={study.sourceId} disabled={busy || indexing} />}
           {study && (
             <PreparedEpisodeSharing
-              key={`shared:${study.sourceId}`}
+              key={`shared:${study.sourceId}:${episodeRevision}`}
               sourceId={study.sourceId}
               onApplied={async () => {
                 if (!state) return;

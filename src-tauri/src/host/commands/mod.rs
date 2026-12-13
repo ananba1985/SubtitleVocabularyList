@@ -261,6 +261,8 @@ svl_ipc_macros::catalog! {
         #[cfg(any(all(windows,feature="desktop"),all(target_os="android",feature="mobile")))]
         episode_sharing::prepared_episode_local,
         #[cfg(any(all(windows,feature="desktop"),all(target_os="android",feature="mobile")))]
+        episode_sharing::prepared_episodes_sync,
+        #[cfg(any(all(windows,feature="desktop"),all(target_os="android",feature="mobile")))]
         episode_sharing::prepared_episode_check,
         #[cfg(any(all(windows,feature="desktop"),all(target_os="android",feature="mobile")))]
         episode_sharing::prepared_episode_publish,

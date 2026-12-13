@@ -41,6 +41,8 @@ pub struct SyncResolution {
 pub struct SyncTaskResult {
     #[serde(flatten)]
     pub entries: crate::synchronization::SyncResult,
+    #[serde(default)]
+    pub episodes: Option<crate::episode_sharing::EpisodeSyncResult>,
     #[cfg(test)]
     pub assessment: crate::assessment_sync::AssessmentSyncStatus,
 }

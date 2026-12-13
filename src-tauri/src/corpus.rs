@@ -326,17 +326,28 @@ impl Store {
         ).optional()?.ok_or_else(|| AppError::new("not_found","剧集预习资料不存在。"))
     }
 
+    pub(crate) fn active_episode_sources(&self, ids: Option<&[String]>) -> Result<Vec<(String, String)>, AppError> {
+        let db = self.connection()?;
+        // A new shared subtitle revision can create a new source. Only the active
+        // Android study belongs to the URI, not its historical collected quotes.
+        let mut query = db.prepare(
+            "SELECT id,title FROM sources WHERE kind='video' AND corpus_path IS NOT NULL
+             AND (?1 IS NULL OR id IN (SELECT value FROM json_each(?1)))
+             AND (?2=0 OR id IN (SELECT json_extract(value_json,'$.sourceId')
+                                  FROM settings WHERE key LIKE 'android.study:%'))
+             ORDER BY imported_at DESC,id",
+        )?;
+        let selected = ids.map(serde_json::to_string).transpose()?;
+        Ok(query
+            .query_map(
+                rusqlite::params![selected, cfg!(target_os = "android")],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?
+            .collect::<Result<_, _>>()?)
+    }
+
     pub fn sources(&self) -> Result<Vec<SourceSummary>, AppError> {
-        let ids = {
-            let connection = self.connection()?;
-            let mut query = connection.prepare(
-                "SELECT id FROM sources WHERE corpus_path IS NOT NULL ORDER BY imported_at DESC,id",
-            )?;
-            query
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        ids.iter().map(|id| self.source(id)).collect()
+        self.active_episode_sources(None)?.iter().map(|(id, _)| self.source(id)).collect()
     }
 
     pub fn cached_source(&self, fingerprint: &str) -> Result<Option<SourceSummary>, AppError> {
@@ -812,8 +823,10 @@ mod tests {
     }
     #[test]
     fn offline_translation_round_trip_to_preview_and_playback() {
+        use crate::episode_sharing::{PreparedDocument, PreparedEpisodeMeta, canonical_bytes};
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path().join("Data")).unwrap();
+        let phone = Store::open(directory.path().join("Phone")).unwrap();
         let video = directory.path().join("Example S01E01.mkv");
         std::fs::write(&video, b"Synthetic offline translation fixture").unwrap();
         let mut data = corpus();
@@ -826,6 +839,24 @@ mod tests {
         let source = store.install_corpus_with_translation(
             &video, &file_hash(&video).unwrap(), &data, &corpus_path, true,
         ).unwrap();
+        let receive = |revision: i64| {
+            store.save_subtitle_bundle(&source.id, &crate::subtitles::SubtitleBundle {
+                media_sha256: file_hash(&video).unwrap(), selected_chinese_id: None,
+                assets: vec![], warnings: vec![],
+            }).unwrap();
+            let package = store.export_prepared_episode(&source.id).unwrap();
+            let bytes = canonical_bytes(&package).unwrap();
+            let metadata = PreparedEpisodeMeta {
+                media_sha256: package.media_sha256.clone(), revision,
+                digest: vocabulary::digest(&bytes), bytes: bytes.len() as u64,
+                title: package.title.clone(), cue_count: 1, translated_count: 1,
+                explanation_count: 1, prepared_at: package.prepared_at, updated_at: package.prepared_at,
+            };
+            let wire = canonical_bytes(&PreparedDocument { metadata, package }).unwrap();
+            let doc: PreparedDocument = serde_json::from_slice(&wire).unwrap();
+            phone.cache_prepared_episode("test-account", &doc, &false.into()).unwrap();
+            phone.prepared_explanation("orindle", "Orindle!").unwrap().unwrap().value
+        };
         assert!(source.offline_translation);
         assert!(store.explanation_work(None).unwrap().is_empty());
         let export = store.export_translation(&source.id, directory.path(), false).unwrap();
@@ -849,6 +880,7 @@ mod tests {
         let paused = store.watch_context(&media, 500, 0, 1).unwrap().unwrap();
         assert_eq!(paused.translation, "奥林德！");
         assert_eq!(preview.value.translation, paused.translation);
+        assert_eq!(receive(1), preview.value);
 
         // A later revision of the same answer file can be submitted after a batch removal.
         let saved = store.watch_collect(&paused, None).unwrap();
@@ -892,6 +924,7 @@ mod tests {
         let paused = store.watch_context(&media, 500, 0, 1).unwrap().unwrap();
         assert_eq!(paused.translation, "到奥林德了！");
         assert_eq!(preview.value.translation, paused.translation);
+        assert_eq!(receive(2), preview.value);
         assert_eq!(store.get_entry(&saved.entry_id).unwrap().examples[0].context_meaning, "奥林德！");
     }
 

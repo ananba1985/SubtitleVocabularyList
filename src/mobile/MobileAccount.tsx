@@ -71,7 +71,8 @@ export function MobileAccount({ settings, refreshKey, changed, requestSync, auto
             const preferences = await call("device_sync_update", { input: { ...state.preferences, autoSync } });
             setState({ ...state, preferences });
             if (autoSync) requestSync();
-          }); }} />自动同步（回到前台、保存后）</label>
+          }); }} />自动同步词库和剧集资料</label>
+        <p className="muted">开启后，打开视频或导入目录时，自动从同账号下载匹配的字幕、译文和词义。已下载的资料可离线使用，无需手机重新翻译。</p>
         <p className="muted">默认等待不计费网络传输原声。计费网络可在同步区查看数据上限并仅授权本次同步。</p>
         <button className="secondary" disabled={busy} onClick={() => run(() => call("connection_disconnect"))}>断开本机账号连接</button>
         <p className="muted">断开后保留手机资料。如需撤销设备访问，请到站点连接页操作。</p>

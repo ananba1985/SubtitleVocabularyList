@@ -22,6 +22,7 @@ import { ReviewView } from "../components/ReviewView";
 import { MobileSpeechSettings } from "./MobileSpeechSettings";
 import { MobileWatch } from "./MobileWatch";
 import { useAutomaticSync } from "./useAutomaticSync";
+import { refreshImportedTranslations } from "../localExplanations";
 import { useMobileInputs } from "./useMobileInputs";
 import { MobileOcrModal } from "./MobileOcrModal";
 import { MobileServiceSettings } from "./MobileServiceSettings";
@@ -55,6 +56,7 @@ export default function MobileApp() {
   const [pending, setPending] = useState(0);
   const [savedNotice, setSavedNotice] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [episodeRevision, setEpisodeRevision] = useState(0);
   useEffect(() => {
     if (!savedNotice) return;
     const timer = setTimeout(() => setSavedNotice(""), 6000);
@@ -152,6 +154,13 @@ export default function MobileApp() {
     let disposed = false;
     const stop = listen<TaskSnapshot>("task_updated", ({ payload }) => {
       if (disposed) return;
+      if (terminal(payload) && ["prepared_episodes_sync", "prepared_episode_download", "sync"].includes(payload.kind)) {
+        const result = payload.result as { episodes?: { transferred?: number } } | null;
+        if (payload.kind !== "sync" || result?.episodes?.transferred) {
+          refreshImportedTranslations();
+          setEpisodeRevision((value) => value + 1);
+        }
+      }
       refresh().catch((e) => setError(message(e)));
       if (terminal(payload)) setRefreshKey((value) => value + 1);
     });
@@ -316,6 +325,7 @@ export default function MobileApp() {
           )}
           {page === "watch" && info && settings && (
             <MobileWatch
+              episodeRevision={episodeRevision}
               collect={collect}
               covered={!!queue.current}
               settings={settings}

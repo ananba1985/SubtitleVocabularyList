@@ -277,6 +277,9 @@ fn vtt_text(cues:&[Segment],delay:i64)->String {
 #[cfg(all(target_os="android",feature="mobile"))]
 pub(crate) fn apply_prepared_episode(store:&Store,source_id:&str,document:&crate::episode_sharing::PreparedDocument)->Result<String,AppError> {
     let uri:String=store.connection()?.query_row("SELECT path_hint FROM sources WHERE id=?",[source_id],|r|r.get(0))?;
+    if study(store,&uri)?.is_none_or(|s| s.source_id != source_id) {
+        return Err(AppError::new("conflict","本机剧集已变化，请重新同步。"));
+    }
     let media=reference(store,&uri)?;
     let mut index:MediaIndex=setting(store,&key("index",&uri))?.ok_or_else(||AppError::new("resource_missing","请先完成此视频的本机索引。"))?;
     if index.sha256!=document.package.media_sha256 {return Err(AppError::new("conflict","共享资料与当前本地视频内容不匹配，请重新核对视频版本。"));}
@@ -296,7 +299,7 @@ pub(crate) fn apply_prepared_episode(store:&Store,source_id:&str,document:&crate
     let mut tracks=setting::<std::collections::HashMap<String,String>>(store,&key("tracks",&uri))?.unwrap_or_default();tracks.insert("subtitle".into(),format!("raw:{id}"));save(store,&key("tracks",&uri),&tracks)?;
     let current=state(store)?;
     if current.uri==uri {
-        invoke::<VideoState>("videoControl",serde_json::json!({"sessionId":current.session_id,"action":"pause_internal"}))?;
+        // Media3 restores both position and playWhenReady when replacing the subtitle.
         let current:VideoState=invoke("videoSubtitle",serde_json::json!({"uri":uri,"subtitleUri":id,"mime":"text/vtt","language":"en","title":format!("共享英文 v{}",document.metadata.revision)}))?;
         save(store,&key("verified",&uri),&current.session_id)?;
         render_delayed_track(store,current,Some(&id))?;

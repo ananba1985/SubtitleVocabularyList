@@ -13,6 +13,7 @@ import { OnlineLookup } from "./OnlineLookup";
 import { SourcePicker } from "./SourcePicker";
 import { SubtitleSettings } from "./SubtitleSettings";
 import { PreparedEpisodeSharing } from "./PreparedEpisodeSharing";
+import { EpisodeSyncButton } from "./EpisodeSync";
 export type { EpisodePanel } from "../episodes/useEpisodePreview";
 
 const sourceLabels: Record<string, string> = {
@@ -139,7 +140,7 @@ export function EpisodesView({
           <button className="text-button" onClick={explanation.reload}>重新读取</button>
         </>
       );
-    if (mobile) return `尚未准备${label}，可按需查询或人工补充。`;
+    if (mobile) return `暂无${label}。可在「我的 → 账号与同步」中下载电脑已准备的剧集资料。`;
     if (offline) return (
       <>
         暂无{label}。本集使用离线翻译。{" "}
@@ -263,6 +264,7 @@ export function EpisodesView({
               <p key={index} className={notice.error ? "error" : undefined}>{notice.text}</p>
             ))}
           </div>
+          <EpisodeSyncButton disabled={busy} />
         </section>
       )}
       <div

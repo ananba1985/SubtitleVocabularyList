@@ -545,16 +545,16 @@ impl Application {
         }
     }
     pub fn sync_start(self: &Arc<Self>, operation: String) -> Result<TaskHandle<SyncTaskResult>, AppError> {
-        self.sync_start_with_metered(operation,false)
+        self.sync_start_with_metered(operation,false,false)
     }
-    pub(crate) fn sync_start_with_metered(self: &Arc<Self>, operation: String, allow_metered:bool) -> Result<TaskHandle<SyncTaskResult>, AppError> {
+    pub(crate) fn sync_start_with_metered(self: &Arc<Self>, operation: String, allow_metered:bool, include_episodes:bool) -> Result<TaskHandle<SyncTaskResult>, AppError> {
         let mut remote = HttpRemote::new(Arc::clone(self))?;
         #[cfg(target_os = "android")]
         if allow_metered {remote.metered_audio_remaining=Some(crate::sync_limits::MAX_AUDIO_BYTES);}
         let scope = remote.scope();
         let store = Arc::clone(&self.store);
         let guard = Arc::clone(&self.sync_guard);
-        let hash = digest(format!("{scope}:{allow_metered}").as_bytes());
+        let hash = digest(format!("{scope}:{allow_metered}:{include_episodes}").as_bytes());
         self.start_network_task_typed("sync", &operation, &hash, move |context| {
             remote.cancelled = Some(Arc::clone(&context.cancelled));
             let _guard = guard
@@ -585,7 +585,19 @@ impl Application {
                 "INSERT OR REPLACE INTO settings(key,value_json) VALUES (?,?)",
                 [format!("sync_success:{scope}"), chrono::Utc::now().timestamp_millis().to_string()],
             )?;
+            // A completed vocabulary exchange stays successful if a later episode needs attention.
+            let episodes = if include_episodes {
+                Some(match remote.sync_episodes(&store, None, &context) {
+                    Ok(report) => report,
+                    Err(error) if error.code == "cancelled" => return Err(error),
+                    Err(error) => crate::episode_sharing::EpisodeSyncResult {
+                        issues: vec![error.message],
+                        ..Default::default()
+                    },
+                })
+            } else { None };
             Ok(SyncTaskResult {
+                episodes,
                 entries: result,
                 #[cfg(test)]
                 assessment,

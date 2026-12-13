@@ -175,7 +175,7 @@ impl Store {
             // A context-specific definition stays intact when the user revises the sentence.
             if !context.trim().is_empty()
                 && let Some(translation) = self.connection()?.query_row(
-                    "SELECT translation FROM sentence_translations WHERE sentence=? AND model_url='file://offline'",
+                    "SELECT translation FROM sentence_translations WHERE sentence=? AND (model_url='file://offline' OR model_url LIKE 'prepared://%')",
                     [context.trim()], |r| r.get(0),
                 ).optional()?
             {

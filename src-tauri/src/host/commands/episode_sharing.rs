@@ -1,9 +1,21 @@
 use super::{AppState, background};
 use crate::{
-    episode_sharing::{PreparedEpisodeApplied, PreparedEpisodeLocal, PreparedEpisodeMeta},
+    episode_sharing::{
+        EpisodeSyncResult, PreparedEpisodeApplied, PreparedEpisodeLocal, PreparedEpisodeMeta,
+    },
     error::AppError,
     tasks::TaskHandle,
 };
+
+#[svl_ipc_macros::command]
+pub(crate) async fn prepared_episodes_sync(
+    app: AppState<'_>,
+    source_ids: Option<Vec<String>>,
+    operation_id: String,
+) -> Result<TaskHandle<EpisodeSyncResult>, AppError> {
+    let app = app.inner().clone();
+    background(move || app.prepared_episodes_sync(source_ids, operation_id)).await
+}
 
 #[svl_ipc_macros::command]
 pub(crate) async fn prepared_episode_local(

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { call, message, uid, waitTask } from "../api";
 import { useRuntimeFeatures } from "../runtimeFeatures";
+import { EpisodeSyncReport } from "./EpisodeSync";
+import type { EpisodeSyncResult } from "../generated/ipc";
 import type {
   ConnectionStatus,
   SyncStatus,
   SyncConflict,
-  SyncResult,
   SyncBundle,
 } from "../types";
 
@@ -29,6 +30,8 @@ export function SyncView({
   meteredAudio?: { localBytes: number; limitBytes: number };
 }) {
   const { mobile } = useRuntimeFeatures();
+  const [includeEpisodes, setIncludeEpisodes] = useState(true);
+  const [episodeReport, setEpisodeReport] = useState<EpisodeSyncResult | null>(null);
   const [connection, setConnection] = useState<ConnectionStatus | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -78,15 +81,18 @@ export function SyncView({
     setBusy(true);
     setError("");
     setNotice("");
+    setEpisodeReport(null);
     try {
       const task = await call(
         allowMetered ? "sync_metered_start" : "sync_start",
         {
           operationId: uid(),
+          includeEpisodes,
         },
       );
       setTaskId(task.id);
       const result = await waitTask(task);
+      setEpisodeReport(result.episodes);
       setNotice(
         `已拉取 ${result.pulled} 次词条变更，发送 ${result.pushed} 份词条资料。${result.conflicts ? `还有 ${result.conflicts} 项词条需要确认。` : ""}`,
       );
@@ -168,7 +174,7 @@ export function SyncView({
     <section className="settings-panel">
       <h2>English Practice</h2>
       <p>
-        连接后可交换词条、释义、例句、原声和学习记录。剧集文件、未收录对白、截图和系统语音缓存不会上传。
+        连接后可同步词条、释义、例句、原声和学习记录。视频文件、截图和系统语音缓存不会上传。
       </p>
       {error && (
         <p className="error" role="alert">
@@ -180,6 +186,7 @@ export function SyncView({
           {notice}
         </p>
       )}
+      {episodeReport && <EpisodeSyncReport report={episodeReport} />}
       {connection && (
         <>
           {status && connection.accountScope && (
@@ -234,6 +241,14 @@ export function SyncView({
               <p>在浏览器登录并核对设备名和连接码，批准后返回此页检查连接。</p>
             </div>
           )}
+          {connected && (
+            <label className="check-label">
+              <input type="checkbox" checked={includeEpisodes} disabled={busy}
+                onChange={(event) => setIncludeEpisodes(event.target.checked)} />
+              {mobile ? "同时下载手机已打开或已导入剧集的字幕、译文和词义"
+                : "同时上传所有已导入剧集的完整字幕、译文和词义，供同账号手机使用"}
+            </label>
+          )}
           <div className="actions">
             {connected ? (
               <button
@@ -241,7 +256,7 @@ export function SyncView({
                 disabled={busy || connection.offline}
                 onClick={() => synchronize()}
               >
-                立即同步全部资料
+                {includeEpisodes ? "立即同步全部资料" : "仅同步词库和学习记录"}
               </button>
             ) : (
               <button

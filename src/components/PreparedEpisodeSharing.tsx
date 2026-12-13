@@ -109,7 +109,7 @@ export function PreparedEpisodeSharing({
   if (!sourceId) return null;
   return (
     <details className="mobile-learning-options prepared-episode-sharing">
-      <summary>同账号剧集准备资料</summary>
+      <summary>{mobile ? "查看云端版本与手动下载" : "核对与发布本集云端版本"}</summary>
       <p className="muted">
         共享当前视频的字幕、已准备译文和词语解释；视频需在手机单独选择。按视频内容匹配，手机不直连电脑。
       </p>

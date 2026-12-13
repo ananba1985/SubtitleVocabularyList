@@ -4,6 +4,19 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+#[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
+mod batch;
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeSyncResult {
+    pub transferred: usize,
+    pub unchanged: usize,
+    pub unavailable: usize,
+    pub issues: Vec<String>,
+}
+
 pub(crate) const PROTOCOL: &str = "svl-prepared-1";
 const PREPARATION_VERSION: &str = "svl-preparation-1";
 const MAX_BYTES: usize = crate::sync_limits::MAX_BUNDLE_BYTES;
@@ -393,25 +406,46 @@ impl Store {
             std::fs::write(&temporary, canonical_bytes(document)?)?;
             std::fs::rename(temporary, &path)?;
         }
-        for word in &document.package.explanations {
-            if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
-                return Err(AppError::new(
-                    "cancelled",
-                    "准备资料下载已取消，本机学习资料保持。",
-                ));
+        // Subtitles alone do not populate preview or offline word lookup. Import the
+        // actual cue translations first, before any older contextual explanations.
+        let mut db = self.connection()?;
+        let tx = db.transaction()?;
+        let origin = format!("prepared://{}", document.metadata.digest);
+        let version = &document.package.preparation_version;
+        let check = || if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+            Err(AppError::new("cancelled", "剧集资料下载已取消。"))
+        } else { Ok(()) };
+        let mut seen = HashSet::new();
+        for cue in &document.package.cues {
+            check()?;
+            let sentence = cue.text.trim();
+            if cue.translation.trim().is_empty() || !seen.insert(sentence) { continue; }
+            if !Self::insert_sentence_translation(&tx, sentence, &cue.translation, &origin, version)? {
+                tx.execute(
+                    "UPDATE sentence_translations SET translation=?1,model_url=?2,model_name=?3,created_at=?4
+                     WHERE sentence=?5 AND model_url LIKE 'prepared://%' AND translation<>?1",
+                    params![cue.translation, origin, version, chrono::Utc::now().timestamp_millis(), sentence],
+                )?;
             }
-            self.save_explanation(
-                &word.target,
-                &word.context,
-                &Explanation {
-                    meaning: word.meaning.clone(),
-                    translation: word.translation.clone(),
-                    notes: word.notes.clone(),
-                },
-                &format!("prepared://{}", document.metadata.digest),
-                &document.package.preparation_version,
-            )?;
         }
+        for word in &document.package.explanations {
+            check()?;
+            let value = Explanation {
+                meaning: word.meaning.clone(),
+                translation: word.translation.clone(),
+                notes: word.notes.clone(),
+            };
+            let (old, inserted) = Self::insert_explanation(&tx, &word.target, &word.context, &value, &origin, version)?;
+            if !inserted && old != value {
+                tx.execute(
+                    "UPDATE explanations SET meaning=?,translation=?,notes=?,model_url=?,model_name=?,created_at=?
+                     WHERE target=? AND context=? AND model_url LIKE 'prepared://%'",
+                    params![value.meaning,value.translation,value.notes,origin,version,chrono::Utc::now().timestamp_millis(),word.target,word.context],
+                )?;
+            }
+        }
+        check()?;
+        tx.commit()?;
         Ok(())
     }
     pub(crate) fn prepared_episode_receipt(
@@ -420,6 +454,10 @@ impl Store {
         source_id: &str,
         meta: &PreparedEpisodeMeta,
     ) -> Result<(), AppError> {
+        #[cfg(all(windows, feature = "desktop"))]
+        crate::mobile_video::save(self, &Self::publication_key(scope, &meta.media_sha256), meta)?;
+        #[cfg(target_os = "android")]
+        crate::mobile_video::save(self, &Self::cache_key(scope, source_id), &meta.digest)?;
         crate::mobile_video::save(
             self,
             &format!(
@@ -428,6 +466,22 @@ impl Store {
             ),
             meta,
         )
+    }
+
+    // Earlier downloads installed tracks without filling the offline sentence cache.
+    #[cfg(target_os = "android")]
+    fn cache_key(scope: &str, id: &str) -> String {
+        format!("prepared.applied:cached:{}:{id}", vocabulary::digest(scope.as_bytes()))
+    }
+
+    #[cfg(target_os = "android")]
+    fn prepared_cache_current(&self, scope: &str, id: &str, digest: &str) -> Result<bool, AppError> {
+        Ok(crate::mobile_video::setting::<String>(self, &Self::cache_key(scope, id))?.as_deref() == Some(digest))
+    }
+
+    #[cfg(all(windows, feature = "desktop"))]
+    fn publication_key(scope: &str, hash: &str) -> String {
+        format!("prepared.published:{}:{hash}", vocabulary::digest(scope.as_bytes()))
     }
 }
 

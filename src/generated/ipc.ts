@@ -48,6 +48,8 @@ export type Entry = { id: string, kind: string, text: string, matchKey: string, 
 
 export type EntryUpdate = { id: string, expectedRevision: number, text: string, meanings: Array<MeaningUpdate>, };
 
+export type EpisodeSyncResult = { transferred: number, unchanged: number, unavailable: number, issues: Array<string>, };
+
 export type Example = { id: string, text: string, contextMeaning: string, contexts: Array<ExampleContext>, sourceId: string | null, sourceTitle: string | null, startMs: number | null, endMs: number | null, audio: Array<AudioAsset>, };
 
 export type ExampleContext = { scopeKey: string, meaningId: string | null, contextMeaning: string, };
@@ -230,7 +232,7 @@ export type SyncResult = { pulled: number, pushed: number, conflicts: number, cu
 
 export type SyncStatus = { lastSuccessAt: number | null, recent: Array<PendingEntry>, cursor: number, pending: number, conflicts: number, };
 
-export type SyncTaskResult = { pulled: number, pushed: number, conflicts: number, cursor: number, };
+export type SyncTaskResult = { episodes: EpisodeSyncResult | null, pulled: number, pushed: number, conflicts: number, cursor: number, };
 
 export type SystemVoice = { id: string, name: string, };
 
@@ -363,6 +365,7 @@ export interface CommandMap {
   prepared_episode_download: { args: { sourceId: string; expectedRevision: number; operationId: string }; result: TaskHandle<PreparedEpisodeApplied> };
   prepared_episode_local: { args: { sourceId: string }; result: PreparedEpisodeLocal };
   prepared_episode_publish: { args: { sourceId: string; expectedRevision: number; operationId: string }; result: TaskHandle<PreparedEpisodeMeta> };
+  prepared_episodes_sync: { args: { sourceIds?: Array<string> | null; operationId: string }; result: TaskHandle<EpisodeSyncResult> };
   preview_start: { args: { sourceId: string; exampleId: string; operationId: string }; result: TaskHandle<PreviewAudio> };
   providers_list: { args: undefined; result: Array<Provider> };
   providers_update: { args: { update: ProviderUpdate }; result: Array<Provider> };
@@ -401,9 +404,9 @@ export interface CommandMap {
   subtitle_service_get: { args: undefined; result: SubtitleService };
   subtitle_service_set: { args: { config: SubtitleService; apiKey?: string | null }; result: SubtitleService };
   sync_conflicts: { args: undefined; result: Array<SyncConflictView> };
-  sync_metered_start: { args: { operationId: string }; result: TaskHandle<SyncTaskResult> };
+  sync_metered_start: { args: { operationId: string; includeEpisodes?: boolean | null }; result: TaskHandle<SyncTaskResult> };
   sync_resolve: { args: { input: ResolutionInput; operationId: string }; result: TaskHandle<SyncResolution> };
-  sync_start: { args: { operationId: string }; result: TaskHandle<SyncTaskResult> };
+  sync_start: { args: { operationId: string; includeEpisodes?: boolean | null }; result: TaskHandle<SyncTaskResult> };
   sync_status: { args: undefined; result: SyncStatus };
   task_cancel: { args: { taskId: string }; result: TaskSnapshot };
   task_get: { args: { taskId: string }; result: TaskSnapshot };

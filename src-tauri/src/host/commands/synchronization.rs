@@ -75,17 +75,18 @@ pub(crate) async fn sync_conflicts(
 }
 
 #[svl_ipc_macros::command]
-pub(crate) async fn sync_metered_start(app:AppState<'_>,operation_id:String)->Result<crate::tasks::TaskHandle<crate::tasks::results::SyncTaskResult>,AppError> {
-    let app=Arc::clone(app.inner());background(move||app.sync_start_with_metered(operation_id,true)).await
+pub(crate) async fn sync_metered_start(app:AppState<'_>,operation_id:String,include_episodes:Option<bool>)->Result<crate::tasks::TaskHandle<crate::tasks::results::SyncTaskResult>,AppError> {
+    let app=Arc::clone(app.inner());background(move||app.sync_start_with_metered(operation_id,true,include_episodes.unwrap_or(false))).await
 }
 
 #[svl_ipc_macros::command]
 pub(crate) async fn sync_start(
     app: AppState<'_>,
     operation_id: String,
+    include_episodes: Option<bool>,
 ) -> Result<crate::tasks::TaskHandle<crate::tasks::results::SyncTaskResult>, AppError> {
     let app = Arc::clone(app.inner());
-    background(move || app.sync_start(operation_id)).await
+    background(move || app.sync_start_with_metered(operation_id, false, include_episodes.unwrap_or(false))).await
 }
 
 #[svl_ipc_macros::command]

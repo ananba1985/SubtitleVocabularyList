@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { call, message, terminal } from "../api";
 import type { SourceSummary, TaskHistoryPage, TaskSnapshot } from "../types";
-import type { PreparationProgress, TranslationExport } from "../generated/ipc";
+import type { EpisodeSyncResult, PreparationProgress, TranslationExport } from "../generated/ipc";
+import { EpisodeSyncReport } from "./EpisodeSync";
 
 const PAGE_SIZE = 10;
 const kinds: Record<string, string> = {
@@ -30,6 +31,7 @@ const kinds: Record<string, string> = {
   prepared_episode_check: "检查剧集共享资料",
   prepared_episode_publish: "发布剧集准备资料",
   prepared_episode_download: "下载剧集准备资料",
+  prepared_episodes_sync: "同步剧集字幕和译文",
 };
 const states: Record<string, string> = {
   queued: "等待",
@@ -59,6 +61,7 @@ type Result = {
   pushed?: number;
   pulled?: number;
   conflicts?: number;
+  episodes?: EpisodeSyncResult;
   preparation?: PreparationProgress;
 };
 
@@ -444,6 +447,12 @@ function TaskCard({
           发送 {value.pushed ?? 0} 条 · 接收 {value.pulled ?? 0} 条 · 冲突{" "}
           {value.conflicts ?? 0} 条
         </p>
+      )}
+      {task.state === "succeeded" && task.kind === "sync" && value.episodes && (
+        <EpisodeSyncReport report={value.episodes} />
+      )}
+      {task.state === "succeeded" && task.kind === "prepared_episodes_sync" && (
+        <EpisodeSyncReport report={task.result as unknown as EpisodeSyncResult} />
       )}
       {task.error && <p className="error">{task.error.message}</p>}
       {actions &&

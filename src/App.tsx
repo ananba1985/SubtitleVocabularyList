@@ -778,6 +778,8 @@ export default function App() {
         )}
         {tab === "episodes" && (
           <EpisodesView
+            imports={active.filter((task) => task.kind === "import")}
+            onTasks={() => setTab("tasks")}
             sourceCount={info?.sourceCount ?? 0}
             preparing={active.some((task) => task.kind === "explanation_batch")}
             refreshKey={refreshKey}

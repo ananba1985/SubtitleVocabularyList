@@ -354,7 +354,10 @@ export function useEpisodePreview({
     setBusy(true);
     try {
       const offlineDirectory = fileTranslation ? await chooseTranslationDirectory() : null;
-      if (fileTranslation && !offlineDirectory) return;
+      if (fileTranslation && !offlineDirectory) {
+        notify("未选择翻译文件保存目录，本次导入未开始。");
+        return;
+      }
       await call("import_start", {
         paths,
         options: choice,

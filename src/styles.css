@@ -1414,6 +1414,26 @@ h3 {
 .task-metadata dd {
   margin: 0;
 }
+.import-progress {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.import-progress-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.import-progress-summary button {
+  margin-left: auto;
+}
+.import-progress progress {
+  width: 100%;
+  accent-color: var(--ui-ink);
+}
 .task-progress {
   display: flex;
   flex-wrap: wrap;

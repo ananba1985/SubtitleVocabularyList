@@ -1,3 +1,4 @@
+import { ImportProgress } from "./ImportProgress";
 import { useState } from "react";
 import { useRuntimeFeatures } from "../runtimeFeatures";
 import { time } from "../api";
@@ -6,7 +7,7 @@ import {
   type EpisodePanel,
   type EpisodePosition,
 } from "../episodes/useEpisodePreview";
-import type { CollectionSeed, ImportOptions } from "../types";
+import type { CollectionSeed, ImportOptions, TaskSnapshot } from "../types";
 import { AudioPlayer } from "./AudioPlayer";
 import { CandidateMeaning } from "./CandidateMeaning";
 import { OnlineLookup } from "./OnlineLookup";
@@ -27,6 +28,8 @@ const sourceLabels: Record<string, string> = {
 };
 
 export function EpisodesView({
+  imports = [],
+  onTasks,
   sourceCount,
   preparing = false,
   refreshKey,
@@ -37,6 +40,8 @@ export function EpisodesView({
   onPanelChange,
   position,
 }: {
+  imports?: TaskSnapshot[];
+  onTasks?: () => void;
   sourceCount: number;
   preparing?: boolean;
   refreshKey: number;
@@ -173,6 +178,9 @@ export function EpisodesView({
   }
   return (
     <>
+      {imports.map((task) => (
+        <ImportProgress key={task.id} task={task} onTasks={onTasks} />
+      ))}
       {sources.length > 0 && (
         <div className="preview-context">
           <div className="preview-source">
@@ -274,6 +282,7 @@ export function EpisodesView({
       >
         <div>
           <h3>导入视频或目录</h3>
+          <span className="muted">选择目录会一起导入子文件夹中的视频。</span>
           <label className="check-label">
             <input type="checkbox" checked={fileTranslation} disabled={busy}
               onChange={(event) => setFileTranslation(event.target.checked)} />
@@ -305,7 +314,7 @@ export function EpisodesView({
         </div>
         {fileTranslation && (
           <p className="translation-hint">
-            选择保存文件夹后，跳过本地 AI。整批导入完成后，所有待翻译内容合并为一个 JSON 文件。
+            跳过本地 AI，整批完成后合并导出一个 JSON 文件。取消会撤销本次新增的剧集，不导出文件。
             {includeExisting ? "拿到结果后，在「离线翻译」中勾选「更新已有译文」再导入。" : "拿到结果后，在「离线翻译」中导入译文。"}
           </p>
         )}
@@ -801,7 +810,7 @@ export function EpisodesView({
             </section>
           </div>
         </>
-      ) : (
+      ) : imports.length ? null : (
         <div className="empty">
           <h3>先导入一集剧集</h3>
           <p>资料准备好后，就能按词确认。</p>

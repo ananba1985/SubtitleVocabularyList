@@ -58,10 +58,66 @@ fn path_key(path: &Path) -> String {
     }
 }
 
-// Only release files published by this app for this source. Never unlink input paths,
-// shared subtitle assets, saved example clips or arbitrary files in an old corpus.
+// Different track choices for the same video share the extracted files.
+// Only release an asset listed in this bundle and not used by another bundle.
+// The caller holds subtitle_guard from the database edit through file cleanup.
+fn private_subtitle_tracks(root: &Path, bundle: &Path) -> Result<Vec<PathBuf>, AppError> {
+    owned_path(root, bundle)?;
+    let directory = bundle.parent().ok_or_else(|| error("字幕目录无效。"))?;
+    let read = |path: &Path| -> Result<crate::subtitles::SubtitleBundle, AppError> {
+        owned_path(root, path)?;
+        Ok(serde_json::from_reader(fs::File::open(path)?)?)
+    };
+    let current = read(bundle)?;
+    let mut shared = HashSet::new();
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
+        if path != bundle
+            && path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("bundle-"))
+        {
+            shared.extend(read(&path)?.assets.into_iter().map(|a| a.relative_path));
+        }
+    }
+    let mut files = Vec::new();
+    for asset in current.assets {
+        if shared.contains(&asset.relative_path) {
+            continue;
+        }
+        let path = root.join(&asset.relative_path);
+        if path.parent() != Some(directory) {
+            continue;
+        }
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let generated = match ext {
+            "sup" | "mks" | "srt" | "ass" | "ssa" | "vtt" => {
+                hex(&asset.sha256) && name.strip_prefix("download-").unwrap_or(name) == asset.sha256
+            }
+            "json" => asset.origin == "android_text" && hex(name) && name == asset.id,
+            _ => false,
+        };
+        if generated {
+            files.push(path);
+        }
+    }
+    Ok(files)
+}
+
+// Never unlink the input, saved example clips or arbitrary files in an old corpus.
 pub(crate) fn discard_episode_files(
-    store: &Store, id: &str, corpus: &str, audio: Option<&str>, bundle: Option<&str>,
+    store: &Store,
+    id: &str,
+    corpus: &str,
+    audio: Option<&str>,
+    bundle: Option<&str>,
 ) {
     let Ok(root) = root(store) else { return };
     let digest = vocabulary::digest(id.as_bytes());
@@ -71,32 +127,49 @@ pub(crate) fn discard_episode_files(
         let Some(file) = file else { continue };
         let path = Path::new(file);
         if path.parent() == Some(&directory)
-            && path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.strip_prefix(prefix)).is_some_and(hex)
+            && path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.strip_prefix(prefix))
+                .is_some_and(hex)
         {
             files.push(path.to_owned());
         }
     }
+    let mut subtitle_directory = None;
     if let Some(relative) = bundle {
         let parts: Vec<_> = relative.split('/').collect();
-        if parts.len() == 3 && parts[0] == "subtitles" && hex(parts[1])
+        if parts.len() == 3
+            && parts[0] == "subtitles"
+            && hex(parts[1])
             && parts[2] == format!("bundle-{digest}.json")
         {
-            files.push(root.join(relative));
+            let path = root.join(relative);
+            if let Ok(tracks) = private_subtitle_tracks(&root, &path) {
+                files.extend(tracks);
+            }
+            subtitle_directory = path.parent().map(Path::to_path_buf);
+            files.push(path);
         }
     }
     for path in files {
-        if owned_path(&root, &path).is_err() || !path.is_file() { continue; }
+        if owned_path(&root, &path).is_err() || !path.is_file() {
+            continue;
+        }
         let Ok(db) = store.connection() else { return };
         let referenced = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sources WHERE ?1 IN (corpus_path,audio_path,path_hint))",
-            [path.to_string_lossy().as_ref()], |r| r.get::<_, bool>(0),
+            [path.to_string_lossy().as_ref()],
+            |r| r.get::<_, bool>(0),
         );
         if matches!(referenced, Ok(false)) {
             let _ = fs::remove_file(path);
         }
     }
-    if owned_path(&root, &directory).is_ok() {
-        let _ = fs::remove_dir(directory);
+    for folder in std::iter::once(directory).chain(subtitle_directory) {
+        if owned_path(&root, &folder).is_ok() {
+            let _ = fs::remove_dir(folder);
+        }
     }
 }
 

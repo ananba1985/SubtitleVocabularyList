@@ -52,9 +52,15 @@ $svlLeptExports=[IO.File]::ReadAllText($svlLeptTargets).Replace('ZLIB::ZLIB',$sv
 [IO.File]::WriteAllText($svlLeptTargets,$svlLeptExports,[Text.UTF8Encoding]::new($false))
 $svlTesseract=Get-SvlSource 'tesseract-5.5.3' 'https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.3.zip' '697D7BF55B53A6C90F5041FFA548F7085AEE921DA45342C42D57B7CBCB2FA16D'
 Invoke-SvlCmake 'tesseract' $svlTesseract @('-DSW_BUILD=OFF','-DBUILD_TRAINING_TOOLS=OFF','-DBUILD_TESTS=OFF','-DWIN32_MT_BUILD=ON','-DOPENMP_BUILD=OFF','-DGRAPHICS_DISABLED=ON','-DDISABLE_ARCHIVE=ON','-DDISABLE_CURL=ON','-DDISABLE_TIFF=OFF','-DENABLE_NATIVE=OFF')
+# Keep the CMake source path stable across disposable packaging snapshots.
+$svlPgsSource=Join-Path $svlSources 'svl-pgs'
+New-Item -ItemType Directory -Path $svlPgsSource -Force | Out-Null
+Copy-Item -Path (Join-Path $PSScriptRoot 'pgs-ocr\*') -Destination $svlPgsSource -Force
+Invoke-SvlCmake 'pgs' $svlPgsSource @()
 $svlOcrOutput=Join-Path $svlResources 'tesseract'
 New-Item -ItemType Directory -Path (Join-Path $svlOcrOutput 'tessdata'),(Join-Path $svlOcrOutput 'licenses') -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $svlPrefix 'bin\tesseract.exe') -Destination $svlOcrOutput
+Copy-Item -LiteralPath (Join-Path $svlPrefix 'bin\svl-pgs.dll') -Destination $svlOcrOutput
 Copy-Item -LiteralPath (Join-Path $svlTesseract 'LICENSE') -Destination (Join-Path $svlOcrOutput 'licenses\Tesseract-LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $svlLeptonica 'leptonica-license.txt') -Destination (Join-Path $svlOcrOutput 'licenses\Leptonica-LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $svlPng 'LICENSE') -Destination (Join-Path $svlOcrOutput 'licenses\Libpng-LICENSE.txt')

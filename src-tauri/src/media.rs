@@ -359,12 +359,25 @@ pub fn import_media_with_options(
     progress: &dyn Fn(&str, usize, usize),
 ) -> Result<ImportedMedia, AppError> {
     let resolved = options.resolve(input)?;
-    import_resolved_media(tools, input, directory, &resolved, cancelled, progress)
+    import_resolved_media(
+        tools,
+        input,
+        directory,
+        &resolved,
+        cancelled,
+        progress,
+        &mut PgsOcr::default(),
+    )
 }
 
 pub(crate) fn import_resolved_media(
-    tools: &MediaTools, input: &Path, directory: &Path, options: &ImportOptions,
-    cancelled: &AtomicBool, progress: &dyn Fn(&str, usize, usize),
+    tools: &MediaTools,
+    input: &Path,
+    directory: &Path,
+    options: &ImportOptions,
+    cancelled: &AtomicBool,
+    progress: &dyn Fn(&str, usize, usize),
+    ocr: &mut PgsOcr,
 ) -> Result<ImportedMedia, AppError> {
     std::fs::create_dir_all(directory)?;
     progress("probe", 0, 1);
@@ -408,30 +421,30 @@ pub(crate) fn import_resolved_media(
         ));
     }
     let audio = directory.join("audio.m4a");
-    progress("audio", 0, 1);
-    run_tool(
-        &tools.ffmpeg,
-        &strings(&[
-            "-nostdin",
-            "-y",
-            "-v",
-            "error",
-            "-i",
-            &input.to_string_lossy(),
-            "-map",
-            &format!("0:{}", audio_stream.index),
-            "-vn",
-            "-af",
-            "aresample=async=1:first_pts=0",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            &audio.to_string_lossy(),
-        ]),
-        cancelled,
-    )?;
-    progress("audio", 1, 1);
+    let encode_audio = || {
+        run_tool(
+            &tools.ffmpeg,
+            &strings(&[
+                "-nostdin",
+                "-y",
+                "-v",
+                "error",
+                "-i",
+                &input.to_string_lossy(),
+                "-map",
+                &format!("0:{}", audio_stream.index),
+                "-vn",
+                "-af",
+                "aresample=async=1:first_pts=0",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                &audio.to_string_lossy(),
+            ]),
+            cancelled,
+        )
+    };
     let mut warnings = Vec::new();
     let external = if matches!(options.subtitle_mode.as_str(), "auto" | "external")
         && let Some(path) = &options.external_subtitle
@@ -481,51 +494,81 @@ pub(crate) fn import_resolved_media(
             }
         }
     }
-    if options.subtitle_mode != "speech" && selected.is_none() {
-        for stream in subtitles
+    // PGS recognition reads the subtitle stream independently of the audio
+    // encoder. Wait for the audio before repairing gaps or transcribing.
+    progress("audio", 0, 1);
+    let bitmap = if selected.is_none()
+        && options.subtitle_mode != "speech"
+        && subtitles
             .iter()
-            .filter(|s| s.codec_name == "hdmv_pgs_subtitle")
-        {
-            let path = directory.join("original-subtitles.sup");
-            let result = extract_stream(tools, input, stream.index, &path, true, cancelled)
-                .and_then(|()| scan_pgs(tools, &path, directory, duration_ms, cancelled, progress));
-            match result {
-                Ok(mut track) => {
-                    let repaired = if automatic && !track.gaps.is_empty() {
-                        track.repair(&mut warnings, progress, |start, end| {
-                            recognize_speech(
-                                tools,
-                                &audio,
-                                directory,
-                                Some((start, end)),
-                                cancelled,
-                            )
-                        })?
-                    } else {
-                        0
-                    };
-                    if repaired < track.gaps.len() {
-                        warnings.push(format!(
-                            "已保留识别出的图片字幕，另有 {} 个片段未取得对白。",
-                            track.gaps.len() - repaired
-                        ));
+            .any(|s| s.codec_name == "hdmv_pgs_subtitle")
+    {
+        thread::scope(|scope| {
+            let encoder = scope.spawn(encode_audio);
+            let mut bitmap = None;
+            for stream in subtitles
+                .iter()
+                .filter(|s| s.codec_name == "hdmv_pgs_subtitle")
+            {
+                let path = directory.join("original-subtitles.sup");
+                let result = extract_stream(tools, input, stream.index, &path, true, cancelled)
+                    .and_then(|()| {
+                        scan_pgs(
+                            tools,
+                            &path,
+                            directory,
+                            duration_ms,
+                            cancelled,
+                            progress,
+                            ocr,
+                        )
+                    });
+                match result {
+                    Ok(track) => {
+                        bitmap = Some((track, stream.index));
+                        break;
                     }
-                    let source = if repaired > 0 {
-                        "pgs_ocr_speech"
-                    } else if !track.gaps.is_empty() {
-                        "pgs_ocr_partial"
-                    } else {
-                        "pgs_ocr"
-                    };
-                    selected = Some((track.segments, source, Some(stream.index)));
-                    break;
+                    Err(e) if automatic && e.code != "cancelled" => {
+                        warnings.push(format!("图片字幕轨 {} 不可用：{}", stream.index, e.message));
+                    }
+                    Err(e) => return Err(e),
                 }
-                Err(e) if automatic && e.code != "cancelled" => {
-                    warnings.push(format!("图片字幕轨 {} 不可用：{}", stream.index, e.message));
-                }
-                Err(e) => return Err(e),
             }
+            if !encoder.is_finished() {
+                progress("audio", 0, 1);
+            }
+            encoder
+                .join()
+                .map_err(|_| AppError::new("internal_error", "音轨提取线程已退出。"))??;
+            Ok(bitmap)
+        })?
+    } else {
+        encode_audio()?;
+        None
+    };
+    progress("audio", 1, 1);
+    if let Some((mut track, index)) = bitmap {
+        let repaired = if automatic && !track.gaps.is_empty() {
+            track.repair(&mut warnings, progress, |start, end| {
+                recognize_speech(tools, &audio, directory, Some((start, end)), cancelled)
+            })?
+        } else {
+            0
+        };
+        if repaired < track.gaps.len() {
+            warnings.push(format!(
+                "已保留识别出的图片字幕，另有 {} 个片段未取得对白。",
+                track.gaps.len() - repaired
+            ));
         }
+        let source = if repaired > 0 {
+            "pgs_ocr_speech"
+        } else if !track.gaps.is_empty() {
+            "pgs_ocr_partial"
+        } else {
+            "pgs_ocr"
+        };
+        selected = Some((track.segments, source, Some(index)));
     }
     let (segments, text_source, subtitle_index) = match selected {
         Some(selection) => selection,
@@ -933,7 +976,53 @@ pub fn ocr_pgs(
     cancelled: &AtomicBool,
     progress: &dyn Fn(&str, usize, usize),
 ) -> Result<Vec<Segment>, AppError> {
-    Ok(scan_pgs(tools, sup, directory, duration_ms, cancelled, progress)?.segments)
+    Ok(scan_pgs(
+        tools,
+        sup,
+        directory,
+        duration_ms,
+        cancelled,
+        progress,
+        &mut PgsOcr::default(),
+    )?
+    .segments)
+}
+
+#[cfg(all(windows, feature = "desktop"))]
+mod pgs_worker;
+
+#[derive(Default)]
+pub(crate) struct PgsOcr {
+    #[cfg(all(windows, feature = "desktop"))]
+    pool: std::sync::OnceLock<Option<pgs_worker::Pool>>,
+}
+
+enum CueText {
+    #[cfg(all(windows, feature = "desktop"))]
+    Pending(std::sync::mpsc::Receiver<pgs_worker::Reply>),
+    Local(GrayImage),
+    Ready(String),
+}
+
+impl PgsOcr {
+    fn capacity(&self, _tools: &MediaTools) -> usize {
+        #[cfg(all(windows, feature = "desktop"))]
+        if let Some(pool) = self.pool.get_or_init(|| pgs_worker::Pool::start(_tools)) {
+            return pool.capacity();
+        }
+        1
+    }
+
+    fn submit(&self, image: GrayImage) -> CueText {
+        #[cfg(all(windows, feature = "desktop"))]
+        if let Some(Some(pool)) = self.pool.get() {
+            return match pool.submit(image) {
+                Ok(reply) => CueText::Pending(reply),
+                Err(image) => CueText::Local(image),
+            };
+        }
+        CueText::Local(image)
+    }
 }
 
 fn scan_pgs(
@@ -943,6 +1032,7 @@ fn scan_pgs(
     duration_ms: i64,
     cancelled: &AtomicBool,
     progress: &dyn Fn(&str, usize, usize),
+    ocr: &mut PgsOcr,
 ) -> Result<PgsTrack, AppError> {
     let bytes = std::fs::read(sup)?;
     let mut parser = PgsParser::new();
@@ -954,32 +1044,81 @@ fn scan_pgs(
         ));
     }
     let mut track = PgsTrack::default();
+    let capacity = ocr.capacity(tools);
     let mut recognized = HashMap::new();
+    let mut pending = std::collections::VecDeque::with_capacity(capacity);
     let mut first_error = None;
-    for index in 0..count {
+    let mut next = 0;
+    let mut last_report = std::time::Instant::now();
+    progress("pgs_ocr", 0, count);
+    while next < count || !pending.is_empty() {
+        while next < count && pending.len() < capacity {
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(AppError::new("cancelled", "图片字幕识别已取消。"));
+            }
+            let index = next;
+            next += 1;
+            if parser.get_cue_composition_count(index) == 0 {
+                continue;
+            }
+            let start = parser.get_cue_start_time(index).round() as i64;
+            let end = (parser.get_cue_end_time(index).round() as i64).min(duration_ms);
+            if end <= start || start < 0 {
+                continue;
+            }
+            let key = match render_pgs_cue(&mut parser, index) {
+                Ok(None) => continue,
+                Ok(Some(image)) => {
+                    let key = format!(
+                        "{}x{}:{}",
+                        image.width(),
+                        image.height(),
+                        digest(image.as_raw())
+                    );
+                    recognized
+                        .entry(key.clone())
+                        .or_insert_with(|| ocr.submit(image));
+                    Ok(key)
+                }
+                Err(error) => Err(error),
+            };
+            pending.push_back((index, start, end, key));
+        }
+        let Some((index, start, end, key)) = pending.pop_front() else {
+            break;
+        };
         if cancelled.load(Ordering::Relaxed) {
             return Err(AppError::new("cancelled", "图片字幕识别已取消。"));
         }
-        if parser.get_cue_composition_count(index) == 0 {
-            continue;
+        // Resolve in presentation order, even when a later image was quicker.
+        let cue = key.and_then(|key| {
+            let result = match recognized.remove(&key) {
+                Some(CueText::Ready(text)) => Ok(text),
+                #[cfg(all(windows, feature = "desktop"))]
+                Some(CueText::Pending(reply)) => match reply.recv() {
+                    Ok(result) => result,
+                    Err(_) => {
+                        return Err(AppError::new("internal_error", "图片字幕识别线程已退出。"));
+                    }
+                },
+                Some(CueText::Local(image)) => Err(prepare_pgs_image(image)),
+                None => return Err(AppError::new("invalid_data", "重复的字幕图像未能识别。")),
+            };
+            let text = match result {
+                Ok(text) => text,
+                Err((image, lines)) => {
+                    recognize_pgs_cli(tools, directory, index, cancelled, image, lines)?
+                }
+            };
+            recognized.insert(key, CueText::Ready(text.clone()));
+            Ok(text)
+        });
+        if last_report.elapsed() >= Duration::from_millis(250) {
+            progress("pgs_ocr", index + 1, count);
+            last_report = std::time::Instant::now();
         }
-        let start = parser.get_cue_start_time(index).round() as i64;
-        let end = (parser.get_cue_end_time(index).round() as i64).min(duration_ms);
-        if end <= start || start < 0 {
-            continue;
-        }
-        let cue = recognize_pgs_cue(
-            tools,
-            &mut parser,
-            index,
-            directory,
-            &mut recognized,
-            cancelled,
-        );
-        progress("pgs_ocr", index + 1, count);
         let text = match cue {
-            Ok(None) => continue, // A clear frame has no dialogue to recover.
-            Ok(Some(text)) => text,
+            Ok(text) => text,
             Err(e) if e.code == "cancelled" => return Err(e),
             Err(e) => {
                 first_error.get_or_insert(e);
@@ -1019,14 +1158,7 @@ fn scan_pgs(
     Ok(track)
 }
 
-fn recognize_pgs_cue(
-    tools: &MediaTools,
-    parser: &mut PgsParser,
-    index: usize,
-    directory: &Path,
-    recognized: &mut HashMap<String, String>,
-    cancelled: &AtomicBool,
-) -> Result<Option<String>, AppError> {
+fn render_pgs_cue(parser: &mut PgsParser, index: usize) -> Result<Option<GrayImage>, AppError> {
     let frame = parser.render_at_index(index).ok_or_else(|| {
         AppError::new(
             "invalid_data",
@@ -1095,62 +1227,65 @@ fn recognize_pgs_cue(
     if !image.as_raw().iter().any(|&pixel| pixel < 128) {
         return Ok(None);
     }
-    let key = format!(
-        "{}x{}:{}",
-        image.width(),
-        image.height(),
-        digest(image.as_raw())
-    );
-    let text = if let Some(text) = recognized.get(&key) {
-        text.clone()
+    Ok(Some(image))
+}
+
+fn prepare_pgs_image(image: GrayImage) -> (GrayImage, i32) {
+    // PGS contains small italic glyphs. Keep spacing at a useful OCR
+    // resolution, and treat a single printed line as a line, not a block.
+    let mut line_count = 0;
+    let mut in_line = false;
+    for row in image.rows() {
+        let ink = row.into_iter().any(|pixel| pixel[0] < 128);
+        if ink && !in_line {
+            line_count += 1;
+        }
+        in_line = ink;
+    }
+    let image = if image.height() <= 300 && image.width() <= 4096 {
+        image::imageops::resize(
+            &image,
+            image.width() * 2,
+            image.height() * 2,
+            image::imageops::FilterType::Lanczos3,
+        )
     } else {
-        // PGS contains small italic glyphs. Keep spacing at a useful OCR
-        // resolution, and treat a single printed line as a line, not a block.
-        let mut line_count = 0;
-        let mut in_line = false;
-        for row in image.rows() {
-            let ink = row.into_iter().any(|pixel| pixel[0] < 128);
-            if ink && !in_line {
-                line_count += 1;
-            }
-            in_line = ink;
-        }
-        let image = if image.height() <= 300 && image.width() <= 4096 {
-            image::imageops::resize(
-                &image,
-                image.width() * 2,
-                image.height() * 2,
-                image::imageops::FilterType::Lanczos3,
-            )
-        } else {
-            image
-        };
-        let path = directory.join(format!("pgs-{index}.png"));
         image
-            .save(&path)
-            .map_err(|e| AppError::new("io_error", e.to_string()))?;
-        let mut arguments = strings(&[
-            &path.to_string_lossy(),
-            "stdout",
-            "-l",
-            "eng",
-            "--psm",
-            if line_count == 1 { "7" } else { "6" },
-            "--oem",
-            "1",
-            "--dpi",
-            "300",
-        ]);
-        if let Some(data) = &tools.pgs_tessdata {
-            arguments.extend(["--tessdata-dir".into(), data.to_string_lossy().into_owned()]);
-        }
-        let output = run_tool(&tools.tesseract, &arguments, cancelled);
-        let _ = std::fs::remove_file(&path);
-        let text = String::from_utf8_lossy(&output?).trim().to_owned();
-        recognized.insert(key, text.clone());
-        text
     };
-    Ok(Some(text))
+    (image, line_count)
+}
+
+// Development runtimes without the native library retain the original CLI.
+fn recognize_pgs_cli(
+    tools: &MediaTools,
+    directory: &Path,
+    index: usize,
+    cancelled: &AtomicBool,
+    image: GrayImage,
+    line_count: i32,
+) -> Result<String, AppError> {
+    let path = directory.join(format!("pgs-{index}.png"));
+    image
+        .save(&path)
+        .map_err(|e| AppError::new("io_error", e.to_string()))?;
+    let mut arguments = strings(&[
+        &path.to_string_lossy(),
+        "stdout",
+        "-l",
+        "eng",
+        "--psm",
+        if line_count == 1 { "7" } else { "6" },
+        "--oem",
+        "1",
+        "--dpi",
+        "300",
+    ]);
+    if let Some(data) = &tools.pgs_tessdata {
+        arguments.extend(["--tessdata-dir".into(), data.to_string_lossy().into_owned()]);
+    }
+    let output = run_tool(&tools.tesseract, &arguments, cancelled);
+    let _ = std::fs::remove_file(&path);
+    Ok(String::from_utf8_lossy(&output?).trim().to_owned())
 }
 
 pub fn extract_clip(

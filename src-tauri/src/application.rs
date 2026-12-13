@@ -11,7 +11,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -440,13 +440,20 @@ impl Application {
         let import_guard = Arc::clone(&self.import_guard);
         let preparation_requested = Arc::clone(&self.preparation_requested);
         let hash = match &offline_directory {
-            Some(dir) => vocabulary::digest(&serde_json::to_vec(&(&paths, &options, dir, include_existing))?),
+            Some(dir) => vocabulary::digest(&serde_json::to_vec(&(
+                &paths,
+                &options,
+                dir,
+                include_existing,
+            ))?),
             None => vocabulary::digest(&serde_json::to_vec(&(
-                &paths, options.as_ref().unwrap_or(&media::ImportOptions::default()),
+                &paths,
+                options.as_ref().unwrap_or(&media::ImportOptions::default()),
             ))?),
         };
-        self.tasks.start("import",&operation_id,&hash,move|context|{
+        self.tasks.start("import", &operation_id, &hash, move |context| {
             context.subject(&paths.iter().map(|path| Path::new(path).file_name().unwrap_or_default().to_string_lossy()).collect::<Vec<_>>().join("、"));
+            context.progress("scan", 0, 0, "正在查找视频，包含子文件夹");
             let inputs = corpus::video_inputs(&paths)?;
             // Register before waiting: playback may be preparing one of these videos right now.
             let _pending = offline_directory.as_ref()
@@ -456,7 +463,7 @@ impl Application {
                 context.check_cancelled()?;
                 match import_guard.try_lock() {
                     Ok(guard)=>break guard,
-                    Err(std::sync::TryLockError::WouldBlock)=>{if !waiting{context.progress("waiting_import",0,0,"等待其他导入完成");waiting=true;}std::thread::sleep(std::time::Duration::from_millis(50));},
+                    Err(std::sync::TryLockError::WouldBlock)=>{if !waiting{context.progress("waiting_import",0,inputs.len(),"等待其他导入完成");waiting=true;}std::thread::sleep(std::time::Duration::from_millis(50));},
                     Err(_)=>return Err(AppError::new("internal_error","导入执行状态不可用。")),
                 }
             };
@@ -465,54 +472,91 @@ impl Application {
             let mut failures = Vec::new();
             let mut translation_files = Vec::new();
             let mut episodes = Vec::new();
-            let mut included = std::collections::HashSet::new();
-            let processing = inputs.iter().enumerate().try_for_each(|(index, path)| {
-                context.check_cancelled()?;
-                context.progress("file",index,total,&format!("正在准备 {}",path.file_name().unwrap_or_default().to_string_lossy()));
-                match import_one(&store, &tools, path, options.as_ref(), offline_directory.is_some(), &context) {
-                    Ok(source)=>{
-                        if let Err(error) = crate::online_subtitles::maybe_search_on_import(
-                            &store, &source.id, network_allowed && !source.offline_translation,
-                            &context.cancelled, &|current, total, message| context.progress("subtitle_search", current, total, message),
-                        ) {
-                            if error.code=="cancelled" {return Err(error);}
-                            context.progress("subtitle_search",0,0,&format!("本地导入已完成，在线字幕待补充：{}",error.message));
-                        }
-                        if offline_directory.is_some() && included.insert(source.id.clone()) {
-                            context.progress("translation_export", index, total, &format!("正在整理待翻译内容 · {}", source.title));
-                            match store.translation_episode(&source, include_existing) {
-                                Ok(episode) => episodes.push(episode),
-                                Err(error) => translation_files.push(json!({"title":source.title, "error":error.message})),
+            let mut included = HashSet::new();
+            let mut reused = 0;
+            let mut processing_ms = 0u64;
+            let mut batch = ImportBatch::new(&store)?;
+            let mut cached_paths = Vec::new();
+            let processing = std::thread::scope(|scope| {
+                let mut next: Option<std::thread::ScopedJoinHandle<Option<corpus::VideoDigest>>> = None;
+                for (index, path) in inputs.iter().enumerate() {
+                    context.check_cancelled()?;
+                    let started = std::time::Instant::now();
+                    context.progress("file", index, total, &format!("正在准备 {}", path.file_name().unwrap_or_default().to_string_lossy()));
+                    let prefetched = next.take().and_then(|job| job.join().ok().flatten());
+                    let cancelled = &context.cancelled;
+                    next = inputs.get(index + 1).and_then(|video| {
+                        std::thread::Builder::new().name("video-hash".into())
+                            .spawn_scoped(scope, move || corpus::VideoDigest::prefetch(video, cancelled)).ok()
+                    });
+                    let outcome = import_one(&store, &tools, path, options.as_ref(), offline_directory.is_some(),
+                        &context, &mut batch, prefetched);
+                    context.check_cancelled()?;
+                    match outcome {
+                        Ok((source, cached)) => {
+                            if cached {
+                                reused += 1;
+                                cached_paths.push((source.id.clone(), path));
                             }
-                        } else if !source.offline_translation {
-                            preparation_requested.store(true,Ordering::Relaxed);
-                        }
-                        completed.push(source);
-                    },
-                    Err(error) if error.code=="cancelled"=>return Err(error),
-                    Err(error)=>failures.push(json!({"file":path.file_name().unwrap_or_default().to_string_lossy(),"message":error.message})),
+                            if let Err(error) = crate::online_subtitles::maybe_search_on_import(
+                                &store, &source.id, network_allowed && !source.offline_translation,
+                                &context.cancelled, &|_, _, message| context.message("subtitle_search", message),
+                            ) {
+                                if error.code=="cancelled" {return Err(error);}
+                                context.message("subtitle_search",&format!("本地导入已完成，在线字幕待补充：{}",error.message));
+                            }
+                            if offline_directory.is_some() && included.insert(source.id.clone()) {
+                                context.message("translation_items", &format!("正在整理待翻译内容 · {}", source.title));
+                                match store.translation_episode(&source, include_existing) {
+                                    Ok(episode) => episodes.push(episode),
+                                    Err(error) => translation_files.push(json!({"title":source.title, "error":error.message})),
+                                }
+                            } else if !source.offline_translation {
+                                preparation_requested.store(true,Ordering::Relaxed);
+                            }
+                            if !cached {
+                                processing_ms += started.elapsed().as_millis() as u64;
+                            }
+                            completed.push(source);
+                        },
+                        Err(error) if error.code=="cancelled"=>return Err(error),
+                        Err(error)=>failures.push(json!({"file":path.file_name().unwrap_or_default().to_string_lossy(),"message":error.message})),
+                    }
+                    context.partial_result(json!({
+                        "sources": completed, "failures": failures, "translationFiles": translation_files,
+                        "reused": reused, "processingMs": processing_ms, "finishedAt": chrono::Utc::now().timestamp_millis()
+                    }));
+                    context.progress("file",index+1,total,&format!("已完成 {}，失败 {}",completed.len(),failures.len()));
                 }
-                context.partial_result(json!({"sources":completed,"failures":failures,"translationFiles":translation_files}));
-                context.progress("file",index+1,total,&format!("已完成 {}，失败 {}",completed.len(),failures.len()));
-                Ok(())
+                context.check_cancelled()
             });
-            // Publish once, including any completed episodes if the task was cancelled.
+            if context.cancelled.load(Ordering::Relaxed)
+                || processing.as_ref().is_err_and(|error| error.code == "cancelled")
+            {
+                return batch.rollback(&store, &context);
+            }
+            processing?;
             if let Some(directory) = &offline_directory && !episodes.is_empty() {
                 let count = episodes.len();
                 let title = format!("{count} 集");
-                context.progress("translation_export", completed.len(), total, "正在保存离线翻译文件");
-                let file = match Store::write_translation(episodes, directory) {
+                context.progress("translation_export", total, total, "正在保存离线翻译文件");
+                let file = match Store::write_translation(episodes, directory, || context.cancelled.load(Ordering::Relaxed)) {
                     Ok(export) => json!({"title":title, "episodes":count, "export":export}),
+                    Err(error) if error.code == "cancelled" => return batch.rollback(&store, &context),
                     Err(error) => json!({"title":title, "error":error.message}),
                 };
                 translation_files.push(file);
             }
-            if let Err(error) = processing {
-                context.partial_result(json!({"sources":completed,"failures":failures,"translationFiles":translation_files}));
-                return Err(error);
+            // Do not redirect existing sources or switch their translation mode
+            // while the user can still cancel this batch.
+            for (id, path) in cached_paths {
+                store.rebind_cached_video(&id, path)?;
+                if offline_directory.is_some() {
+                    crate::offline_translation::mark_offline(&*store.connection()?, &id)?;
+                }
             }
             if completed.is_empty(){return Err(AppError::new("import_failed",format!("没有素材完成导入：{}",failures.first().map(|v|v["message"].as_str().unwrap_or("")).unwrap_or("请检查输入"))));}
-            Ok(json!({"sources":completed,"failures":failures,"translationFiles":translation_files}))
+            Ok(json!({"sources":completed,"failures":failures,"translationFiles":translation_files,"reused":reused}))
         })
     }
 
@@ -832,6 +876,37 @@ fn provider_error(error: reqwest::Error) -> AppError {
     result
 }
 
+struct ImportBatch {
+    ocr: media::PgsOcr,
+    previous: HashMap<String, crate::episode_removal::PreviousVideo>,
+    added: HashSet<String>,
+}
+
+impl ImportBatch {
+    fn new(store: &Store) -> Result<Self, AppError> {
+        // A reimport can revive a removed source with an old ID. Compare
+        // against active episodes after acquiring the import lock.
+        let previous = store.videos_before_import()?;
+        Ok(Self {
+            ocr: Default::default(),
+            previous,
+            added: HashSet::new(),
+        })
+    }
+
+    fn rollback(self, store: &Store, context: &TaskContext) -> Result<Value, AppError> {
+        let count = self.added.len();
+        if count > 0 {
+            store.rollback_import(&self.added.into_iter().collect::<Vec<_>>(), &self.previous)?;
+        }
+        context.partial_result(Value::Null);
+        Err(AppError::new(
+            "cancelled",
+            format!("导入已取消，已撤销本次新增的 {count} 集。"),
+        ))
+    }
+}
+
 fn import_one(
     store: &Store,
     tools: &MediaTools,
@@ -839,17 +914,36 @@ fn import_one(
     options: Option<&media::ImportOptions>,
     offline: bool,
     context: &TaskContext,
-) -> Result<SourceSummary, AppError> {
+    batch: &mut ImportBatch,
+    prefetched: Option<corpus::VideoDigest>,
+) -> Result<(SourceSummary, bool), AppError> {
+    let cancelled = || context.cancelled.load(Ordering::Relaxed);
+    let video_digest = match prefetched.and_then(|hash| hash.current(path)) {
+        Some(hash) => hash,
+        None => corpus::file_hash_until(path, cancelled)?,
+    };
+    context.check_cancelled()?;
     // The player's folder prompt has no track overrides. Recheck after acquiring
     // the import lock so we can use the playing episode's just-finished import.
-    if offline && options.is_none()
+    if offline
+        && options.is_none()
         && let Some((id, _)) = store.video_source_at(path)?
         && store.watch_import_ready(Some(&id))?
     {
-        let target = store.watch_target(path.to_str(), Some(&id))?;
-        store.verify_watch_target(target, || context.cancelled.load(Ordering::Relaxed))?;
-        crate::offline_translation::mark_offline(&*store.connection()?, &id)?;
-        return store.source(&id);
+        if let Some(bundle) = store.subtitle_bundle(&id)? {
+            if bundle.media_sha256 != video_digest {
+                return Err(AppError::new(
+                    "conflict",
+                    "视频内容与导入资料不一致，请重新导入后再使用原句译文。",
+                ));
+            }
+        } else {
+            let target = store.watch_target(path.to_str(), Some(&id))?;
+            store.verify_watch_target(target, cancelled)?;
+        }
+        let mut source = store.source(&id)?;
+        source.offline_translation = true;
+        return Ok((source, true));
     }
     let default_options = media::ImportOptions::default();
     let options = options.unwrap_or(&default_options);
@@ -858,7 +952,16 @@ fn import_one(
         .as_deref()
         .filter(|_| matches!(options.subtitle_mode.as_str(), "external" | "auto"));
     let mut options = options.resolve(path)?;
-    let video_digest = corpus::file_hash(path)?;
+    let progress = |stage: &str, current: usize, total: usize| {
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let label = stage_name(stage);
+        let detail = if total > 1 {
+            format!(" {current} / {total}")
+        } else {
+            String::new()
+        };
+        context.message(stage, &format!("{file} · {label}{detail}"));
+    };
     let mut warning = None;
     // Read the selected bytes once so an automatically discovered sibling can move during import.
     let snapshot = if let Some(subtitle) = options.external_subtitle.as_ref() {
@@ -902,10 +1005,7 @@ fn import_one(
         ))?)
     };
     if let Some(mut source) = store.cached_source(&fingerprint)? {
-        if offline || store.pending_offline.contains(path) {
-            crate::offline_translation::mark_offline(&*store.connection()?, &source.id)?;
-            source.offline_translation = true;
-        }
+        source.offline_translation |= offline || store.pending_offline.contains(path);
         if store.subtitle_bundle(&source.id)?.is_none() {
             let bundle = crate::subtitles::prepare_local(
                 tools,
@@ -914,18 +1014,18 @@ fn import_one(
                 &video_digest,
                 explicit_external,
                 &context.cancelled,
-                &|stage, current, total| {
-                    context.progress(stage, current, total, "正在取得本地中英字幕")
-                },
+                &progress,
             )?;
             store.save_subtitle_bundle(&source.id, &bundle)?;
         }
-        store.rebind_cached_video(&source.id, path)?;
-        return Ok(source);
+        return Ok((source, true));
     }
-    let directory = context
-        .work_directory()?
-        .join(format!("video-{fingerprint}"));
+    // Release staged audio, the original subtitle stream and OCR scratch files
+    // at the end of this episode rather than accumulating an entire season.
+    let workspace = tempfile::Builder::new()
+        .prefix("video-")
+        .tempdir_in(context.work_directory()?)?;
+    let directory = workspace.path();
     let mut resolved = options.clone();
     resolved.external_subtitle = snapshot.as_ref().map(|(path, _)| path.to_path_buf());
     if explicit_external.is_some() {
@@ -934,21 +1034,11 @@ fn import_one(
     let mut imported = media::import_resolved_media(
         tools,
         path,
-        &directory,
+        directory,
         &resolved,
         &context.cancelled,
-        &|stage, current, total| {
-            context.progress(
-                stage,
-                current,
-                total,
-                &format!(
-                    "{} · {}",
-                    path.file_name().unwrap_or_default().to_string_lossy(),
-                    stage_name(stage)
-                ),
-            )
-        },
+        &progress,
+        &mut batch.ocr,
     )
     .map_err(|mut error| {
         if let Some(subtitle) = explicit_external
@@ -958,7 +1048,7 @@ fn import_one(
         }
         error
     })?;
-    if corpus::file_hash(path)? != video_digest
+    if corpus::file_hash_until(path, cancelled)? != video_digest
         || explicit_external
             .map(corpus::file_hash)
             .transpose()?
@@ -977,7 +1067,7 @@ fn import_one(
         &video_digest,
         explicit_external,
         &context.cancelled,
-        &|stage, current, total| context.progress(stage, current, total, "正在取得本地中英字幕"),
+        &progress,
     )?;
     bundle.warnings.extend(warning);
     for segment in &mut imported.segments {
@@ -1008,7 +1098,8 @@ fn import_one(
         directory.join("corpus.json"),
         serde_json::to_vec_pretty(&imported)?,
     )?;
-    context.check_cancelled()?;
+    // Once the subtitle assets are published, finish registering their owner
+    // before handling cancellation so rollback can reclaim them together.
     let source = store.install_corpus_with_translation(
         path,
         &fingerprint,
@@ -1016,13 +1107,21 @@ fn import_one(
         &directory.join("corpus.json"),
         offline,
     )?;
+    if !batch
+        .previous
+        .get(&source.id)
+        .is_some_and(|video| video.active)
+    {
+        batch.added.insert(source.id.clone());
+    }
     store.save_subtitle_bundle(&source.id, &bundle)?;
-    Ok(source)
+    Ok((source, false))
 }
 
 fn stage_name(stage: &str) -> &str {
     match stage {
         "probe" => "检查音轨与字幕",
+        "subtitles" => "正在取得本地中英字幕",
         "audio" => "提取原声音轨",
         "pgs_ocr" => "识别图片字幕",
         "pgs_repair" => "仅补识图片字幕缺失的片段",

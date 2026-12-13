@@ -1,3 +1,4 @@
+import { ImportProgress } from "./ImportProgress";
 import { RecordManager } from "./RecordManager";
 import { useEffect, useState } from "react";
 import { call, message, terminal } from "../api";
@@ -44,6 +45,7 @@ const states: Record<string, string> = {
 };
 
 type Result = {
+  reused?: number;
   text?: string;
   query?: string;
   meaning?: string;
@@ -377,29 +379,35 @@ function TaskCard({
       </dl>
       {!ended && (
         <>
-          <p>
-            {task.message}
-            {task.total <= 0 && task.current > 0
-              ? " · 已处理 " + task.current + " 项"
-              : ""}
-          </p>
-          {task.total > 0 && (
-            <div className="task-progress">
-              <progress
-                aria-label="任务进度"
-                value={task.current}
-                max={task.total}
-              />
-              <span>
-                {task.kind === "explanation_batch"
-                  ? value.preparation?.unit === "words_and_sentences"
-                    ? "已处理资料项 "
-                    : "已处理词语语境 "
+          {task.kind === "import" ? (
+            <ImportProgress task={task} />
+          ) : (
+            <>
+              <p>
+                {task.message}
+                {task.total <= 0 && task.current > 0
+                  ? " · 已处理 " + task.current + " 项"
                   : ""}
-                {task.current.toLocaleString("zh-CN")} /{" "}
-                {task.total.toLocaleString("zh-CN")}
-              </span>
-            </div>
+              </p>
+              {task.total > 0 && (
+                <div className="task-progress">
+                  <progress
+                    aria-label="任务进度"
+                    value={task.current}
+                    max={task.total}
+                  />
+                  <span>
+                    {task.kind === "explanation_batch"
+                      ? value.preparation?.unit === "words_and_sentences"
+                        ? "已处理资料项 "
+                        : "已处理词语语境 "
+                      : ""}
+                    {task.current.toLocaleString("zh-CN")} /{" "}
+                    {task.total.toLocaleString("zh-CN")}
+                  </span>
+                </div>
+              )}
+            </>
           )}
           <button
             className="secondary"
@@ -465,7 +473,7 @@ function TaskCard({
       {task.state === "succeeded" && task.kind === "prepared_episodes_sync" && (
         <EpisodeSyncReport report={task.result as unknown as EpisodeSyncResult} />
       )}
-      {task.error && <p className="error">{task.error.message}</p>}
+      {task.error && <p className={task.state === "cancelled" ? "muted" : "error"}>{task.error.message}</p>}
       {actions &&
         ended &&
         ["failed", "cancelled"].includes(task.state) &&
@@ -609,7 +617,7 @@ function ImportResult({
   return (
     <div className="task-result">
       <p>
-        成功 {sources.length} 个视频 · 失败 {failures.length} 个 ·{" "}
+        成功 {sources.length} 个视频{value.reused ? "（复用 " + value.reused + " 集）" : ""} · 失败 {failures.length} 个 ·{" "}
         {sources.reduce((sum, source) => sum + source.exampleCount, 0)} 条对白 ·{" "}
         {sources.reduce((sum, source) => sum + source.candidateCount, 0)} 个候选
       </p>

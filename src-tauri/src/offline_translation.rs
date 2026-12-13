@@ -196,7 +196,7 @@ impl Store {
         include_existing: bool,
     ) -> Result<TranslationExport, AppError> {
         let episode = self.translation_episode(&self.source(source)?, include_existing)?;
-        let export = Self::write_translation(vec![episode], directory)?;
+        let export = Self::write_translation(vec![episode], directory, || false)?;
         if export.path.is_some() {
             mark_offline(&*self.connection()?, source)?;
         }
@@ -214,6 +214,7 @@ impl Store {
     pub(crate) fn write_translation(
         mut episodes: Vec<Episode>,
         directory: &Path,
+        cancelled: impl Fn() -> bool,
     ) -> Result<TranslationExport, AppError> {
         if !directory.is_absolute() || !directory.is_dir() {
             return Err(AppError::new(
@@ -273,6 +274,9 @@ impl Store {
                 "invalid_data",
                 "待翻译文件超过 32 MiB，请分批选择剧集导出。",
             ));
+        }
+        if cancelled() {
+            return Err(AppError::new("cancelled", "导入已取消，未导出翻译文件。"));
         }
         file.persist_noclobber(&path).map_err(|e| e.error)?;
         Ok(TranslationExport {

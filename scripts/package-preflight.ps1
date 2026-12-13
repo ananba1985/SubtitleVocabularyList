@@ -8,7 +8,7 @@
 
     $svlProblems = [Collections.Generic.List[string]]::new()
     $svlCommands = @{}
-    $svlOfflineTools = @('ffmpeg/ffmpeg.exe', 'ffmpeg/ffprobe.exe', 'tesseract/tesseract.exe', 'tesseract/tessdata/eng.traineddata', 'whisper/whisper-cli.exe', 'whisper/ggml-base.en.bin')
+    $svlOfflineTools = @('ffmpeg/ffmpeg.exe', 'ffmpeg/ffprobe.exe', 'tesseract/tesseract.exe', 'tesseract/svl-pgs.dll', 'tesseract/tessdata/eng.traineddata', 'whisper/whisper-cli.exe', 'whisper/ggml-base.en.bin')
     $svlExpectedResources = [IO.Path]::GetFullPath((Join-Path $Workspace '.tools/release-resources'))
     if ($PreferCachedTools -and -not $SkipToolBuild) {
         $missing = $svlOfflineTools | Where-Object {

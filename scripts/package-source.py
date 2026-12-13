@@ -21,7 +21,7 @@ ROOT_FILES = {
 SOURCES = {
     "src": {".ts", ".tsx", ".js", ".jsx", ".css", ".json", ".svg", ".png", ".woff2"},
     "src-tauri": {".rs", ".toml", ".lock", ".sql", ".json", ".nsh", ".ico", ".png", ".kt", ".kts", ".xml"},
-    "scripts": {".py", ".mjs", ".ps1", ".cmake", ".json"},
+    "scripts": {".cpp", ".py", ".mjs", ".ps1", ".cmake", ".json"},
     "protocol": {".json"},
 }
 

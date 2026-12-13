@@ -197,6 +197,33 @@ pub(crate) fn file_hash_until(
     Ok(format!("{:x}", hash.finalize()))
 }
 
+// Only the next video is read ahead. Never use a speculative digest if the
+// file changed during hashing or while the previous episode was being imported.
+pub(crate) struct VideoDigest {
+    stamp: (u64, std::time::SystemTime),
+    digest: String,
+}
+
+impl VideoDigest {
+    fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.len(), meta.modified().ok()?))
+    }
+
+    pub(crate) fn prefetch(path: &Path, cancelled: &AtomicBool) -> Option<Self> {
+        let stamp = Self::stamp(path)?;
+        let digest = file_hash_until(path, || {
+            cancelled.load(std::sync::atomic::Ordering::Relaxed)
+        })
+        .ok()?;
+        Some(Self { stamp, digest })
+    }
+
+    pub(crate) fn current(self, path: &Path) -> Option<String> {
+        (Self::stamp(path)? == self.stamp).then_some(self.digest)
+    }
+}
+
 pub fn video_inputs(paths: &[String]) -> Result<Vec<PathBuf>, AppError> {
     let extensions = ["mkv", "mp4", "mov", "webm", "avi", "m4v"];
     let supported = |path: &Path| {
@@ -828,6 +855,34 @@ mod tests {
             ],
         }
     }
+    #[test]
+    fn cancelling_new_episode_keeps_the_original_manual_playlist() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        let video = folder.path().join("Example S01E01.mkv");
+        std::fs::write(&video, b"synthetic video").unwrap();
+        let playlist = vec![crate::playback::PlaylistItem {
+            source_id: None,
+            title: "Example".into(),
+            path: video.to_string_lossy().into_owned(),
+        }];
+        store.save_playback_state(&crate::playback::PlaybackState {
+            playlist: playlist.clone(),
+            ..Default::default()
+        }).unwrap();
+        let previous = store.videos_before_import().unwrap();
+        let mut data = corpus();
+        data.audio_path = store.root().join("jobs/episode.m4a");
+        let path = store.root().join("jobs/episode.json");
+        std::fs::write(&data.audio_path, b"synthetic audio").unwrap();
+        std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+        let source = store.install_corpus(&video, &file_hash(&video).unwrap(), &data, &path).unwrap();
+        store.rollback_import(&[source.id], &previous).unwrap();
+        assert!(store.sources().unwrap().is_empty());
+        assert_eq!(store.playback_state().unwrap().playlist, playlist);
+        assert!(store.video_source_at(&video).unwrap().is_none());
+    }
+
     #[test]
     fn offline_translation_round_trip_to_preview_and_playback() {
         use crate::episode_sharing::{PreparedDocument, PreparedEpisodeMeta, canonical_bytes};

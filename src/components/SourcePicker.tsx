@@ -249,7 +249,7 @@ function EpisodeManager({ series, filtered, sourceId, onClose, onRemoved, multip
         })}
       </div>
       {confirming && (
-        <p role="alert">将删除所选剧集在本机的预习资料和播放进度，并从播放列表移除。若正在播放选中剧集，播放将停止。原视频、外置字幕、已收录的词句、原声片段和学习记录会保留。</p>
+        <p role="alert">将删除所选剧集在本机的整集音轨、字幕副本、识别结果、预习资料和播放进度，并从播放列表移除。若正在播放选中剧集，播放将停止。原视频、外置字幕、已收录的词句、原声片段和学习记录会保留。</p>
       )}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="episode-manager-bar">

@@ -100,7 +100,7 @@ export function RelatedEpisodes({
       <label className="check-label">
         <input type="checkbox" checked={fileTranslation} disabled={busy}
           onChange={(event) => setFileTranslation(event.target.checked)} />
-        离线翻译 · 每集导出待翻译 JSON，跳过本地 AI
+        离线翻译 · 全部剧集合并为一个 JSON 文件，跳过本地 AI
       </label>
       {visibleError && (
         <p role="alert" className="error">

@@ -320,7 +320,7 @@ mod tests {
                 warnings: vec![],
                 segments: vec![Segment {
                     location_key: "0-1000".into(),
-                    text: "Keep the original line.".into(),
+                    text: format!("Keep the original line for episode {}.", index + 1),
                     start_ms: 0,
                     end_ms: 1000,
                 }],
@@ -362,12 +362,29 @@ mod tests {
         assert_eq!(done.state, "succeeded", "{:?}", done.error);
         let result = done.result.unwrap();
         let files = result["translationFiles"].as_array().unwrap();
-        assert_eq!(files.len(), source_ids.len());
-        for (file, id) in files.iter().zip(source_ids) {
-            let path = file["export"]["path"].as_str().unwrap();
-            let doc: serde_json::Value = serde_json::from_reader(std::fs::File::open(path).unwrap()).unwrap();
-            assert_eq!(doc["sourceId"], id);
-            assert!(store.source(&id).unwrap().offline_translation);
+        assert_eq!(files.len(), 1);
+        let path = files[0]["export"]["path"].as_str().unwrap();
+        let doc: serde_json::Value = serde_json::from_reader(std::fs::File::open(path).unwrap()).unwrap();
+        let episodes = doc["episodes"].as_array().unwrap();
+        assert_eq!(episodes.len(), source_ids.len());
+        let mut answers = Vec::new();
+        for (index, (episode, id)) in episodes.iter().zip(&source_ids).enumerate() {
+            assert_eq!(episode["sourceId"].as_str(), Some(id.as_str()));
+            assert!(store.source(id).unwrap().offline_translation);
+            answers.push(serde_json::json!({
+                "sourceId": id,
+                "items":[{"id":episode["items"][0]["id"], "zh":format!("第{}集原句。", index + 1)}]
+            }));
+        }
+        answers.reverse();
+        let reply = root.path().join("translated.json");
+        let result = serde_json::json!({"format":doc["format"], "episodes":answers});
+        std::fs::write(&reply, serde_json::to_vec(&result).unwrap()).unwrap();
+        assert_eq!(store.import_translation(&reply).unwrap().sentences, 3);
+        for (index, id) in source_ids.iter().enumerate() {
+            let media = store.watch_media(None, Some(id)).unwrap();
+            let line = store.watch_context(&media, 500, 0, 1).unwrap().unwrap();
+            assert_eq!(line.translation, format!("第{}集原句。", index + 1));
         }
     }
 }

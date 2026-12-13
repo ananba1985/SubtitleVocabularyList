@@ -55,7 +55,7 @@ type Result = {
     candidateCount: number;
   }[];
   failures?: { file: string; message: string }[];
-  translationFiles?: { title: string; export?: TranslationExport; error?: string }[];
+  translationFiles?: { title: string; episodes?: number; export?: TranslationExport; error?: string }[];
   pushed?: number;
   pulled?: number;
   conflicts?: number;
@@ -581,6 +581,8 @@ function ImportResult({
   const sources = value.sources ?? [],
     failures = value.failures ?? [],
     files = value.translationFiles ?? [];
+  const exported = files.filter((file) => file.export?.path);
+  const merged = exported.length === 1 && (exported[0].episodes ?? 0) > 1;
   return (
     <div className="task-result">
       <p>
@@ -590,7 +592,11 @@ function ImportResult({
       </p>
       {files.length > 0 && (
         <details className="task-result-details" open={files.length === 1 || files.some((file) => file.error)}>
-          <summary>离线翻译 · 已导出 {files.filter((file) => file.export?.path).length} 份文件</summary>
+          <summary>
+            离线翻译 · {merged
+              ? `已将 ${exported[0].episodes} 集合并为一个文件`
+              : `已导出 ${exported.length} 份文件`}
+          </summary>
           <div className="translation-notices">
             {files.map((file, index) => (
               <p key={index} className={file.error ? "error" : undefined}>
@@ -601,7 +607,9 @@ function ImportResult({
               </p>
             ))}
           </div>
-          <p>将文件交给 AI 翻译，再到「观看前预习 → 离线翻译」导入结果。</p>
+          {exported.length > 0 && (
+            <p>将文件交给 AI 翻译，再到「观看前预习 → 离线翻译」导入结果。{merged && "导入时会自动匹配各集。"}</p>
+          )}
         </details>
       )}
       {sources.length + failures.length > 0 && (

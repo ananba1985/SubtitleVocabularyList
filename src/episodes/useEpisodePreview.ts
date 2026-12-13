@@ -354,7 +354,7 @@ export function useEpisodePreview({
         operationId: uid(),
       });
       notify(offlineDirectory
-        ? "导入已开始。每集完成后自动导出待翻译文件，可在后台任务查看保存位置。"
+        ? "导入已开始。完成后将整批待翻译内容保存为一个 JSON 文件，可在后台任务查看保存位置。"
         : "导入已加入后台任务，可继续使用其他页面。");
     } catch (error) {
       report(error);

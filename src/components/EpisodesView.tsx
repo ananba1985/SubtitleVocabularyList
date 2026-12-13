@@ -217,7 +217,7 @@ export function EpisodesView({
           <h3>交给其他 AI 翻译</h3>
           <p className="muted">
             将导出的 JSON 文件交给 AI，让它按文件内的说明翻译并返回 JSON。
-            导入时自动匹配剧集，可多选、分批补齐，保留已有译文。
+            一个文件可包含多集，导入时自动匹配各集。也可分批补齐，已有译文会保留。
           </p>
           <div className="actions">
             <button
@@ -279,7 +279,7 @@ export function EpisodesView({
         </div>
         {fileTranslation && (
           <p className="translation-hint">
-            导入时选择保存文件夹，每集自动导出一份待翻译 JSON，跳过本地 AI。
+            选择保存文件夹后，跳过本地 AI。整批导入完成后，所有待翻译内容合并为一个 JSON 文件。
             拿到结果后，在「离线翻译」中导入译文。
           </p>
         )}

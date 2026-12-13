@@ -454,7 +454,9 @@ impl Application {
             let mut completed = Vec::new();
             let mut failures = Vec::new();
             let mut translation_files = Vec::new();
-            for (index,path) in inputs.iter().enumerate(){
+            let mut episodes = Vec::new();
+            let mut included = std::collections::HashSet::new();
+            let processing = inputs.iter().enumerate().try_for_each(|(index, path)| {
                 context.check_cancelled()?;
                 context.progress("file",index,total,&format!("正在准备 {}",path.file_name().unwrap_or_default().to_string_lossy()));
                 match import_one(&store, &tools, path, options.as_ref(), offline_directory.is_some(), &context) {
@@ -466,13 +468,12 @@ impl Application {
                             if error.code=="cancelled" {return Err(error);}
                             context.progress("subtitle_search",0,0,&format!("本地导入已完成，在线字幕待补充：{}",error.message));
                         }
-                        if let Some(directory) = &offline_directory {
-                            context.progress("translation_export", index, total, &format!("正在导出待翻译内容 · {}", source.title));
-                            let file = match store.export_translation(&source.id, directory) {
-                                Ok(export) => json!({"title":source.title, "export":export}),
-                                Err(error) => json!({"title":source.title, "error":error.message}),
-                            };
-                            translation_files.push(file);
+                        if offline_directory.is_some() && included.insert(source.id.clone()) {
+                            context.progress("translation_export", index, total, &format!("正在整理待翻译内容 · {}", source.title));
+                            match store.translation_episode(&source) {
+                                Ok(episode) => episodes.push(episode),
+                                Err(error) => translation_files.push(json!({"title":source.title, "error":error.message})),
+                            }
                         } else if !source.offline_translation {
                             preparation_requested.store(true,Ordering::Relaxed);
                         }
@@ -483,6 +484,22 @@ impl Application {
                 }
                 context.partial_result(json!({"sources":completed,"failures":failures,"translationFiles":translation_files}));
                 context.progress("file",index+1,total,&format!("已完成 {}，失败 {}",completed.len(),failures.len()));
+                Ok(())
+            });
+            // Publish once, including any completed episodes if the task was cancelled.
+            if let Some(directory) = &offline_directory && !episodes.is_empty() {
+                let count = episodes.len();
+                let title = format!("{count} 集");
+                context.progress("translation_export", completed.len(), total, "正在保存离线翻译文件");
+                let file = match Store::write_translation(episodes, directory) {
+                    Ok(export) => json!({"title":title, "episodes":count, "export":export}),
+                    Err(error) => json!({"title":title, "error":error.message}),
+                };
+                translation_files.push(file);
+            }
+            if let Err(error) = processing {
+                context.partial_result(json!({"sources":completed,"failures":failures,"translationFiles":translation_files}));
+                return Err(error);
             }
             if completed.is_empty(){return Err(AppError::new("import_failed",format!("没有素材完成导入：{}",failures.first().map(|v|v["message"].as_str().unwrap_or("")).unwrap_or("请检查输入"))));}
             Ok(json!({"sources":completed,"failures":failures,"translationFiles":translation_files}))

@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-IF-001 |
-| 文档版本 | 0.76 |
+| 文档版本 | 0.77 |
 | 更新日期 | 2026-12-12 |
 | 状态 | 主要命令已实现；同步边界与整体验证继续 |
 | 需求依据 | [PRD](../requirements/PRD.md) 的 FR-01 至 FR-24；FR-25 至 FR-29 核心接入、其余实施中；NFR-02 至 NFR-05 |
@@ -100,7 +100,8 @@ FR-13 的 `PracticeDocument` 包含 `id,title,kind,chapters:[{title,sentences:[{
 | 命令 | 当前请求与结果 |
 | --- | --- |
 | `app_info`、`sources_list` | app_info 返回 version（编译时应用版本字符串）、dataDirectory、schemaVersion、dictionaryWarnings（当前进程基础词库资源提示字符串数组）与词条/来源计数；应用版本独立于数据库版本。来源列表含文字来源、对白与候选数量 |
-| `import_start` | `{paths: string[], operationId, options?}` → TaskSnapshot；options 包含 audioStream、subtitleStream、subtitleMode（auto/embedded/external/speech）、externalSubtitle。目录递归扫描六个视频后缀、现有文件统一路径身份去重；显式坏文件独立报告，错误选择不静默改轨。具体样本见[媒体矩阵](../testing/media-support-matrix.md) |
+| `import_start` | `{paths: string[], operationId, options?, offlineDirectory?}` → TaskSnapshot。options 包含 audioStream、subtitleStream、subtitleMode（auto/embedded/external/speech）、externalSubtitle。目录递归扫描六个视频后缀，现有文件统一路径身份去重，显式坏文件独立报告，错误选择不静默改轨。指定 offlineDirectory 时将整批缺项合并导出，translationFiles 中的成功记录含集数、路径与条数。具体样本见[媒体矩阵](../testing/media-support-matrix.md) |
+| `translation_export`、`translation_import` | 桌面端按 `{sourceId,directory}` 单独导出本集，按 `{path}` 导入单集或合并文件，返回标题、已写入的句数与词义数、跳过及剩余条数。[文件格式与处理流程](application-flows.md) |
 | `media_inspect` | `{path}` → 音轨、字幕轨的索引/语言/名称/编码及同名外置字幕；为选择提供数据，不直接收录 |
 | `online_query_start` | CMD-20：`{text,provider?,operationId}` → 任务；provider 为 dictionary（Wiktionary）或 translation（MyMemory），无参默认前者。只发送 text，拒绝手动离线，自动降级后允许重试；返回 query、source、sourceUrl、definitions，建议需人工采用 |
 | `task_get`、`task_cancel`、`tasks_list` | 前两项使用 `{taskId}`，同时支持业务后台执行和在内存保存的临时操作；最后一项无参数，返回全部未结束业务后台任务和最近一条可展示终态。preview/speech/review_audio/explanation 只有 failed 进入任务列表；正常执行/成功/取消不进入列表或侧栏数量；仍按 updatedAt、id 降序 |
@@ -503,3 +504,4 @@ NFR-02／NFR-03／NFR-04，沿用 system 适配层、background 和同一生成�
 | 0.74 | 2026-12-11 | 说明 CMD-77 自动识别年份与可调整的搜索条件 |
 | 0.75 | 2026-12-12 | 标记旧水平测试命令退役，明确新测试无 IPC 依赖 |
 | 0.76 | 2026-12-12 | CMD-87 增加同目录离线翻译的完整文件列表 |
+| 0.77 | 2026-12-12 | FR-01、FR-08 补充批量导出和译文回填契约 |

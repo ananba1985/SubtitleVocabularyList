@@ -20,6 +20,7 @@ pub mod corpus;
 pub mod desktop_layout;
 pub mod error;
 pub mod explanations;
+pub mod offline_translation;
 mod episode_sharing;
 pub mod known_targets;
 #[cfg(any(feature = "app-host", test))]

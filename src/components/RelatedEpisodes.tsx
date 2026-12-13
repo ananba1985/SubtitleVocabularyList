@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { call, message, uid, waitTask } from "../api";
 import type { RelatedVideos } from "../generated/ipc";
+import { chooseTranslationDirectory } from "../episodes/offlineTranslation";
 
 export function RelatedEpisodes({
   path,
@@ -15,6 +16,7 @@ export function RelatedEpisodes({
     videos: RelatedVideos;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [fileTranslation, setFileTranslation] = useState(false);
   const [error, setError] = useState<{ path: string; message: string } | null>(
     null,
   );
@@ -22,6 +24,7 @@ export function RelatedEpisodes({
   useEffect(() => {
     let disposed = false;
     setPending(null);
+    setFileTranslation(false);
     setError(null);
     if (loaded && path) {
       call("watch_related_videos", { path })
@@ -44,8 +47,11 @@ export function RelatedEpisodes({
     setBusy(true);
     setError(null);
     try {
+      const offlineDirectory = fileTranslation ? await chooseTranslationDirectory() : null;
+      if (fileTranslation && !offlineDirectory) return;
       const task = await call("import_start", {
         paths: value.videos.paths,
+        offlineDirectory,
         operationId: uid(),
       });
       decided.current.add(value.videos.key);
@@ -86,6 +92,11 @@ export function RelatedEpisodes({
           ))}
         </ul>
       </details>
+      <label className="check-label">
+        <input type="checkbox" checked={fileTranslation} disabled={busy}
+          onChange={(event) => setFileTranslation(event.target.checked)} />
+        离线翻译 · 每集导出待翻译 JSON，跳过本地 AI
+      </label>
       {visibleError && (
         <p role="alert" className="error">
           {visibleError}

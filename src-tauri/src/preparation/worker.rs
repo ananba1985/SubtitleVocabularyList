@@ -41,7 +41,8 @@ impl Application {
             if self.preparation_shutdown.load(Ordering::Relaxed) {
                 return Err(AppError::new("cancelled", "应用正在退出。"));
             }
-            if input.kind != "sentence" && self.store.is_known_target(&input.kind, &input.text)? {
+            if self.store.offline_translation(&input.source_id)?
+                || (input.kind != "sentence" && self.store.is_known_target(&input.kind, &input.text)?) {
                 return Ok(None);
             }
             report("translations", format!("{} · {}", input.title, input.text));
@@ -115,6 +116,10 @@ impl Application {
             context.check_cancelled()?;
             if self.preparation_shutdown.load(Ordering::Relaxed) {
                 return Err(AppError::new("cancelled", "应用正在退出。"));
+            }
+            // A previously queued episode may have switched to file translation.
+            if self.store.offline_translation(&first.source_id)? {
+                return Ok(outcomes.into_iter().map(|v| v.unwrap_or(Ok(None))).collect());
             }
             let mut texts = Vec::new();
             let mut unique = HashSet::new();

@@ -28,6 +28,8 @@ pub struct SourceSummary {
     pub example_count: i64,
     pub candidate_count: i64,
     pub imported_at: i64,
+    #[serde(default)]
+    pub offline_translation: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -256,6 +258,17 @@ impl Store {
         imported: &ImportedMedia,
         corpus_path: &Path,
     ) -> Result<SourceSummary, AppError> {
+        self.install_corpus_with_translation(input_path, fingerprint, imported, corpus_path, false)
+    }
+
+    pub(crate) fn install_corpus_with_translation(
+        &self,
+        input_path: &Path,
+        fingerprint: &str,
+        imported: &ImportedMedia,
+        corpus_path: &Path,
+        offline: bool,
+    ) -> Result<SourceSummary, AppError> {
         let id = self.add_source(&SourceInput {
             kind: "video".into(),
             title: imported.title.clone(),
@@ -287,6 +300,10 @@ impl Store {
             }
         }
         transaction.execute("UPDATE sources SET corpus_path=?,audio_path=?,text_source=?,imported_at=?,duration_ms=? WHERE id=?",params![corpus_path.to_string_lossy(),imported.audio_path.to_string_lossy(),imported.text_source,now,imported.duration_ms,id])?;
+        // Publish the source and its preparation policy in the same transaction.
+        if offline {
+            crate::offline_translation::mark_offline(&transaction, &id)?;
+        }
         transaction.commit()?;
         drop(connection);
         self.source(&id)
@@ -294,7 +311,19 @@ impl Store {
 
     pub fn source(&self, id: &str) -> Result<SourceSummary, AppError> {
         let connection = self.connection()?;
-        connection.query_row("SELECT s.id,s.title,s.duration_ms,s.text_source,s.imported_at,(SELECT COUNT(*) FROM examples WHERE source_id=s.id AND archived=0),(SELECT COUNT(DISTINCT o.kind||':'||o.candidate_key) FROM occurrences o JOIN examples e ON e.id=o.example_id WHERE o.source_id=s.id AND e.archived=0) FROM sources s WHERE s.id=? AND s.corpus_path IS NOT NULL",[id],|row|Ok(SourceSummary{id:row.get(0)?,title:row.get(1)?,duration_ms:row.get(2)?,text_source:row.get(3)?,imported_at:row.get(4)?,example_count:row.get(5)?,candidate_count:row.get(6)?})).optional()?.ok_or_else(||AppError::new("not_found","剧集预习资料不存在。"))
+        connection.query_row(
+            "SELECT s.id,s.title,s.duration_ms,s.text_source,s.imported_at,
+             (SELECT COUNT(*) FROM examples WHERE source_id=s.id AND archived=0),
+             (SELECT COUNT(DISTINCT o.kind||':'||o.candidate_key) FROM occurrences o JOIN examples e ON e.id=o.example_id WHERE o.source_id=s.id AND e.archived=0),
+             EXISTS(SELECT 1 FROM settings WHERE key=?2 || s.id)
+             FROM sources s WHERE s.id=?1 AND s.corpus_path IS NOT NULL",
+            params![id, crate::offline_translation::PREFIX],
+            |row| Ok(SourceSummary {
+                id: row.get(0)?, title: row.get(1)?, duration_ms: row.get(2)?,
+                text_source: row.get(3)?, imported_at: row.get(4)?, example_count: row.get(5)?,
+                candidate_count: row.get(6)?, offline_translation: row.get(7)?,
+            }),
+        ).optional()?.ok_or_else(|| AppError::new("not_found","剧集预习资料不存在。"))
     }
 
     pub fn sources(&self) -> Result<Vec<SourceSummary>, AppError> {
@@ -781,6 +810,43 @@ mod tests {
             ],
         }
     }
+    #[test]
+    fn offline_translation_round_trip_to_preview_and_playback() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let video = directory.path().join("example.mkv");
+        std::fs::write(&video, b"Synthetic offline translation fixture").unwrap();
+        let mut data = corpus();
+        data.segments.truncate(1);
+        data.segments[0].text = "Orindle!".into();
+        let source = store.install_corpus_with_translation(
+            &video, &file_hash(&video).unwrap(), &data, Path::new("example.json"), true,
+        ).unwrap();
+        assert!(source.offline_translation);
+        assert!(store.explanation_work(None).unwrap().is_empty());
+        let export = store.export_translation(&source.id, directory.path()).unwrap();
+        let doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(export.path.unwrap()).unwrap()).unwrap();
+        let items = doc["items"].as_array().unwrap();
+        assert_eq!(items[0]["text"], "Orindle!");
+        assert_eq!(items[1]["text"], "orindle");
+        let response = serde_json::json!({
+            "format":doc["format"], "sourceId":doc["sourceId"],
+            "items":[{"id":items[1]["id"],"zh":"奥林德（人名）"},
+                     {"id":items[0]["id"],"zh":"奥林德！"}]
+        });
+        let path = directory.path().join("翻译结果.json");
+        std::fs::write(&path, serde_json::to_vec(&response).unwrap()).unwrap();
+        let result = store.import_translation(&path).unwrap();
+        assert_eq!((result.sentences, result.words, result.remaining), (1, 1, 0));
+        let preview = store.prepared_explanation("orindle", "Orindle!").unwrap().unwrap();
+        assert_eq!(preview.value.meaning, "奥林德（人名）");
+        let media = store.watch_media(None, Some(&source.id)).unwrap();
+        let paused = store.watch_context(&media, 500, 0, 1).unwrap().unwrap();
+        assert_eq!(paused.translation, "奥林德！");
+        assert_eq!(preview.value.translation, paused.translation);
+    }
+
     #[test]
     fn globally_known_targets_hide_across_existing_and_future_sources_without_losing_dialogue() {
         let directory = tempfile::tempdir().unwrap();

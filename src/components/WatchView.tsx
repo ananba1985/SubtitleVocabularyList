@@ -65,6 +65,7 @@ export function WatchView({
         exampleCount: 0,
         candidateCount: 0,
         importedAt: 0,
+        offlineTranslation: false,
       },
     ];
   }, [sources, state?.sourceId, state?.title, state?.duration]);

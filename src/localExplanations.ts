@@ -186,21 +186,26 @@ export function useLocalExplanation(
       if (document.hidden || timer) return;
       timer = setTimeout(() => { timer = undefined; void read(current, true); }, 1500);
     };
+    const reload = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      void read(current, true);
+    };
     const updated = (event: Event) => {
       const task = (event as CustomEvent<TaskSnapshot>).detail;
       if (task.kind === "explanation_batch" && terminal(task) && !document.hidden) {
-        clearTimeout(timer);
-        timer = undefined;
-        void read(current, true);
+        reload();
       } else if (["explanation", "explanation_batch", "import"].includes(task.kind)) refresh();
     };
     window.addEventListener("svl_task_updated", updated);
+    window.addEventListener("svl_translations_imported", reload);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     void read(current);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("svl_task_updated", updated);
+      window.removeEventListener("svl_translations_imported", reload);
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };

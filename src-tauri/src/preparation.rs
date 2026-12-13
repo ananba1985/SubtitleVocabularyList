@@ -162,6 +162,9 @@ impl Application {
             .as_deref()
             .map(|id| self.store.explanation_work(Some(id)))
             .transpose()?;
+        if explicit && let Some(id) = source_id.as_deref() {
+            self.store.use_local_translation(id)?;
+        }
         if scoped.as_ref().is_some_and(|inputs| inputs.is_empty()) {
             return Ok(PreparationReply { task: None });
         }

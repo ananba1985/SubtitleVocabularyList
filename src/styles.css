@@ -1166,6 +1166,28 @@ h3 {
 .preview-options[hidden] {
   display: none;
 }
+.file-translation {
+  display: grid;
+  gap: 10px;
+}
+.file-translation :is(h3, p, .actions) {
+  margin: 0;
+}
+.file-translation .actions {
+  flex-wrap: wrap;
+}
+.translation-hint {
+  flex-basis: 100%;
+}
+.translation-notices {
+  overflow-wrap: anywhere;
+  max-height: 12em;
+  overflow: auto;
+  user-select: text;
+}
+.translation-notices:empty {
+  display: none;
+}
 .preview-options > .source-picker {
   margin-bottom: 0;
 }

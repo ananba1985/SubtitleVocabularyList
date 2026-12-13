@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { call, message, terminal } from "../api";
 import type { SourceSummary, TaskHistoryPage, TaskSnapshot } from "../types";
-import type { PreparationProgress } from "../generated/ipc";
+import type { PreparationProgress, TranslationExport } from "../generated/ipc";
 
 const PAGE_SIZE = 10;
 const kinds: Record<string, string> = {
@@ -55,6 +55,7 @@ type Result = {
     candidateCount: number;
   }[];
   failures?: { file: string; message: string }[];
+  translationFiles?: { title: string; export?: TranslationExport; error?: string }[];
   pushed?: number;
   pulled?: number;
   conflicts?: number;
@@ -320,7 +321,10 @@ function TaskCard({
         <span className={`badge ${task.state}`}>
           {retryWaiting
             ? "等待自动重试"
-              : task.kind === "explanation_batch" &&
+            : task.kind === "import" && task.state === "succeeded" &&
+                value.translationFiles?.some((file) => file.error)
+              ? "译文文件未全部导出"
+            : task.kind === "explanation_batch" &&
                   task.state === "succeeded" &&
                   preparation &&
                   preparation.failed > 0
@@ -509,7 +513,7 @@ function TaskCard({
             {value.preparation.unit === "words_and_sentences"
               ? "项中文资料"
               : "条语境解释"}{" "}
-            · 复用 {value.preparation.reused} 条 · 跳过已掌握{" "}
+            · 复用 {value.preparation.reused} 条 · 已跳过{" "}
             {value.preparation.skipped} 条 · 未完成 {value.preparation.failed}{" "}
             条
           </p>
@@ -575,7 +579,8 @@ function ImportResult({
   actions?: TaskActions;
 }) {
   const sources = value.sources ?? [],
-    failures = value.failures ?? [];
+    failures = value.failures ?? [],
+    files = value.translationFiles ?? [];
   return (
     <div className="task-result">
       <p>
@@ -583,6 +588,22 @@ function ImportResult({
         {sources.reduce((sum, source) => sum + source.exampleCount, 0)} 条对白 ·{" "}
         {sources.reduce((sum, source) => sum + source.candidateCount, 0)} 个候选
       </p>
+      {files.length > 0 && (
+        <details className="task-result-details" open={files.length === 1 || files.some((file) => file.error)}>
+          <summary>离线翻译 · 已导出 {files.filter((file) => file.export?.path).length} 份文件</summary>
+          <div className="translation-notices">
+            {files.map((file, index) => (
+              <p key={index} className={file.error ? "error" : undefined}>
+                {file.error ? `${file.title} · 导出失败，${file.error}。可在本集预习中重新导出。`
+                  : file.export?.path
+                    ? `${file.export.sentences} 句对白、${file.export.words} 条词义 · ${file.export.path}`
+                    : `${file.title} · 已有完整资料，无需导出。`}
+              </p>
+            ))}
+          </div>
+          <p>将文件交给 AI 翻译，再到「观看前预习 → 离线翻译」导入结果。</p>
+        </details>
+      )}
       {sources.length + failures.length > 0 && (
         <details className="task-result-details" open={sources.length === 1}>
           <summary>

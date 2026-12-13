@@ -66,6 +66,7 @@ impl Store {
                 FROM occurrences o JOIN sources s ON s.id=o.source_id JOIN examples e ON e.id=o.example_id
                 LEFT JOIN settings k ON k.key=?3 || o.kind || ':' || o.candidate_key
                 WHERE (?1 IS NULL OR o.source_id=?2) AND s.corpus_path IS NOT NULL AND e.archived=0 AND k.key IS NULL
+                  AND (?1 IS NOT NULL OR NOT EXISTS(SELECT 1 FROM settings WHERE key=?4 || o.source_id))
              ), words AS (
                 SELECT *,ROW_NUMBER() OVER(PARTITION BY kind,candidate_key ORDER BY imported_at DESC,source_id) rank FROM material
              ), sentences AS (
@@ -81,7 +82,7 @@ impl Store {
              ORDER BY imported_at DESC,source_id,phase,length(target) DESC,target")?;
         let inputs = query
             .query_map(
-                params![source_id, source_id, crate::known_targets::PREFIX],
+                params![source_id, source_id, crate::known_targets::PREFIX, crate::offline_translation::PREFIX],
                 |row| {
                     Ok((
                         PreparationInput {

@@ -63,6 +63,10 @@ export function EpisodesView({
     options,
     trackLabel,
     chooseSubtitle,
+    fileTranslation,
+    setFileTranslation,
+    translationNotices,
+    exchangeTranslations,
     preparation,
     sourceId,
     selectSource,
@@ -114,6 +118,11 @@ export function EpisodesView({
     notify,
     position,
   });
+  const offline = currentSource?.offlineTranslation;
+  function importResults() {
+    onPanelChange("translation");
+    void exchangeTranslations("import");
+  }
   function missingMaterial(label: string) {
     if (explanation.state === "idle" || explanation.state === "loading")
       return "正在读取本地资料…";
@@ -125,6 +134,14 @@ export function EpisodesView({
         </>
       );
     if (mobile) return `尚未准备${label}，可按需查询或人工补充。`;
+    if (offline) return (
+      <>
+        暂无{label}。本集使用离线翻译。{" "}
+        <button className="text-button" disabled={busy} onClick={importResults}>
+          导入译文
+        </button>
+      </>
+    );
     if (preparation === "running") return `暂无${label}，后台正在准备中文资料。`;
     if (!preparation) return `暂无${label}。`;
     if (preparation === "unavailable")
@@ -152,7 +169,7 @@ export function EpisodesView({
       {sources.length > 0 && (
         <div className="preview-context">
           <div className="preview-source">
-            <span className="muted">当前剧集</span>
+            <span className="muted">当前剧集{!mobile && offline ? " · 离线翻译" : ""}</span>
             <strong title={currentSource?.title}>
               {currentSource?.title ?? "请选择剧集"}
             </strong>
@@ -178,8 +195,58 @@ export function EpisodesView({
             >
               搜索筛选{filterCount > 0 ? `（${filterCount}）` : ""}
             </button>
+            {!mobile && (
+              <button
+                className="secondary"
+                aria-expanded={panel === "translation"}
+                aria-controls="episode-translation"
+                onClick={() => onPanelChange(panel === "translation" ? null : "translation")}
+              >
+                离线翻译
+              </button>
+            )}
           </div>
         </div>
+      )}
+      {!mobile && sources.length > 0 && (
+        <section
+          id="episode-translation"
+          className="preview-options file-translation"
+          hidden={panel !== "translation"}
+        >
+          <h3>交给其他 AI 翻译</h3>
+          <p className="muted">
+            将导出的 JSON 文件交给 AI，让它按文件内的说明翻译并返回 JSON。
+            导入时自动匹配剧集，可多选、分批补齐，保留已有译文。
+          </p>
+          <div className="actions">
+            <button
+              className={offline ? "secondary" : "primary"}
+              disabled={busy || !sourceId}
+              onClick={() => void exchangeTranslations("export")}
+            >
+              导出本集待翻译内容
+            </button>
+            <button className={offline ? "primary" : "secondary"} disabled={busy} onClick={importResults}>
+              导入译文
+            </button>
+            {offline && (
+              <button className="text-button" disabled={busy} onClick={prepareCurrent}>
+                改用本地 AI
+              </button>
+            )}
+          </div>
+          <p className="muted">
+            {offline ? "本集已停止自动翻译。再次导出只包含缺失内容。" :
+              "导出后，本集将停止自动翻译。"}
+            文件包含剧名和英文文本，由你决定是否分享。
+          </p>
+          <div role="status" className="translation-notices">
+            {translationNotices.map((notice, index) => (
+              <p key={index} className={notice.error ? "error" : undefined}>{notice.text}</p>
+            ))}
+          </div>
+        </section>
       )}
       <div
         id="episode-import"
@@ -188,6 +255,11 @@ export function EpisodesView({
       >
         <div>
           <h3>导入视频或目录</h3>
+          <label className="check-label">
+            <input type="checkbox" checked={fileTranslation} disabled={busy}
+              onChange={(event) => setFileTranslation(event.target.checked)} />
+            离线翻译 · 导出给其他 AI
+          </label>
         </div>
         <div className="actions">
           <button
@@ -205,6 +277,12 @@ export function EpisodesView({
             选择目录
           </button>
         </div>
+        {fileTranslation && (
+          <p className="translation-hint">
+            导入时选择保存文件夹，每集自动导出一份待翻译 JSON，跳过本地 AI。
+            拿到结果后，在「离线翻译」中导入译文。
+          </p>
+        )}
         <div className="path-input">
           <input
             aria-label="视频或目录路径"
@@ -339,7 +417,7 @@ export function EpisodesView({
                   onClick={prepareCurrent}
                   title="优先准备当前集的词义和译文，进度在后台任务中查看"
                 >
-                  优先准备当前集
+                  {offline ? "改用本地 AI" : "优先准备当前集"}
                 </button>
               }
             />

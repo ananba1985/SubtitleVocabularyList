@@ -184,7 +184,7 @@ export type Settings = { modelUrl: string, modelName: string, modelConcurrency: 
 
 export type SourceProgress = { sourceId: string, title: string, current: number, total: number, };
 
-export type SourceSummary = { id: string, title: string, durationMs: number, textSource: string, exampleCount: number, candidateCount: number, importedAt: number, };
+export type SourceSummary = { id: string, title: string, durationMs: number, textSource: string, exampleCount: number, candidateCount: number, importedAt: number, offlineTranslation: boolean, };
 
 export type SpeechAudio = { path: string, kind: string, voice: SystemVoice, };
 
@@ -241,6 +241,10 @@ export type TaskHistoryPage = { items: Array<TaskSnapshot>, total: number, };
 export type TaskSnapshot = { id: string, operationId: string, requestHash: string, kind: string, subject: string | null, stage: string, state: string, current: number, total: number, message: string, result: JsonValue | null, error: AppError | null, createdAt: number, updatedAt: number, };
 
 export type TaskUpdate = { visibleInList: boolean, id: string, operationId: string, requestHash: string, kind: string, subject: string | null, stage: string, state: string, current: number, total: number, message: string, result: JsonValue | null, error: AppError | null, createdAt: number, updatedAt: number, };
+
+export type TranslationExport = { path: string | null, sentences: number, words: number, };
+
+export type TranslationImport = { title: string, sentences: number, words: number, skipped: number, remaining: number, };
 
 export type TrayNavigation = "library" | "collect" | "import" | "episodes" | "watch" | "practice" | "reviews" | "leech" | "sync" | "tasks" | "settings";
 
@@ -318,7 +322,7 @@ export interface CommandMap {
   explanation_import: { args: { text: string; context: string; value: Explanation; modelUrl: string; modelName: string }; result: Explanation };
   explanations_prepare: { args: { sourceId?: string | null }; result: PreparationReply };
   explanations_status: { args: undefined; result: PreparationStatus };
-  import_start: { args: { paths: Array<string>; operationId: string; options?: ImportOptions | null }; result: TaskSnapshot };
+  import_start: { args: { paths: Array<string>; operationId: string; options?: ImportOptions | null; offlineDirectory?: string | null }; result: TaskSnapshot };
   known_target_get: { args: { kind: string; text: string }; result: boolean };
   known_target_set: { args: { kind: string; text: string; known: boolean }; result: void };
   known_targets_list: { args: { search?: string | null; offset?: number | null; limit?: number | null }; result: KnownTargetPage };
@@ -405,6 +409,8 @@ export interface CommandMap {
   tasks_history: { args: { offset?: number | null; limit?: number | null }; result: TaskHistoryPage };
   tasks_list: { args: undefined; result: Array<TaskSnapshot> };
   translation_collect: { args: { sessionId: string; inputRevision: number; providerId: string }; result: void };
+  translation_export: { args: { sourceId: string; directory: string }; result: TranslationExport };
+  translation_import: { args: { path: string }; result: TranslationImport };
   translation_open: { args: undefined; result: void };
   translation_query_cancel: { args: { sessionId: string; queryId?: string | null }; result: void };
   translation_query_start: { args: { sessionId: string; expectedInputRevision: number; providerIds: Array<string>; automatic: boolean; persist: boolean }; result: QuerySession };

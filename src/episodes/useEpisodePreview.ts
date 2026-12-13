@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import { call, uid, waitTask } from "../api";
 import { useLocalExplanation } from "../localExplanations";
 import { useRuntimeFeatures } from "../runtimeFeatures";
+import { chooseTranslationDirectory, importTranslations, type TranslationNotice } from "./offlineTranslation";
 import type {
   AudioAsset,
   Candidate,
@@ -12,7 +13,7 @@ import type {
   SourceSummary,
 } from "../types";
 
-export type EpisodePanel = "import" | "sources" | "filters" | null;
+export type EpisodePanel = "import" | "sources" | "filters" | "translation" | null;
 export type EpisodePosition = {
   sourceId: string;
   search: string;
@@ -81,6 +82,8 @@ export function useEpisodePreview({
     [inputPath, setInputPath] = useState(""),
     [busy, setBusy] = useState(false);
   const [playbackKey, setPlaybackKey] = useState(0);
+  const [fileTranslation, setFileTranslation] = useState(false);
+  const [translationNotices, setTranslationNotices] = useState<TranslationNotice[]>([]);
   const defaultOptions: ImportOptions = {
     audioStream: null,
     subtitleStream: null,
@@ -124,7 +127,7 @@ export function useEpisodePreview({
   );
   const { mobile } = useRuntimeFeatures();
   const [preparation, setPreparation] = useState("");
-  const needsStatus = !mobile && !!example && !explanation.complete &&
+  const needsStatus = !mobile && !currentSource?.offlineTranslation && !!example && !explanation.complete &&
     explanation.state === "loaded" && !preparing;
   useEffect(() => {
     if (!needsStatus) {
@@ -188,11 +191,37 @@ export function useEpisodePreview({
     setAudioPath("");
     setOffset(0);
   }
+  function setOfflineMode(id: string, enabled: boolean) {
+    setSources((values) => values.map((item) =>
+      item.id === id ? { ...item, offlineTranslation: enabled } : item));
+  }
+  async function exchangeTranslations(action: "export" | "import") {
+    setBusy(true);
+    setTranslationNotices([]);
+    try {
+      if (action === "import") {
+        setTranslationNotices(await importTranslations());
+        return;
+      }
+      const directory = await chooseTranslationDirectory();
+      if (!directory) return;
+      const result = await call("translation_export", { sourceId, directory });
+      if (result.path) setOfflineMode(sourceId, true);
+      setTranslationNotices([{ text: result.path
+        ? `已导出 ${result.sentences} 句对白、${result.words} 个词或短语。文件保存在 ${result.path}`
+        : "本集的对白和词义已齐全，无需导出。" }]);
+    } catch (error) {
+      report(error);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function prepareCurrent() {
     const version = selectionVersion.current;
     setBusy(true);
     try {
       const value = await call("explanations_prepare", { sourceId });
+      setOfflineMode(sourceId, false);
       if (version === selectionVersion.current) {
         if (example) explanation.reload();
         notify(
@@ -316,12 +345,17 @@ export function useEpisodePreview({
   async function importPaths(paths: string[], choice = options) {
     setBusy(true);
     try {
+      const offlineDirectory = fileTranslation ? await chooseTranslationDirectory() : null;
+      if (fileTranslation && !offlineDirectory) return;
       await call("import_start", {
         paths,
         options: choice,
+        offlineDirectory,
         operationId: uid(),
       });
-      notify("导入已加入后台任务，可继续使用其他页面。");
+      notify(offlineDirectory
+        ? "导入已开始。每集完成后自动导出待翻译文件，可在后台任务查看保存位置。"
+        : "导入已加入后台任务，可继续使用其他页面。");
     } catch (error) {
       report(error);
     } finally {
@@ -505,6 +539,10 @@ export function useEpisodePreview({
     options,
     trackLabel,
     chooseSubtitle,
+    fileTranslation,
+    setFileTranslation,
+    translationNotices,
+    exchangeTranslations,
     preparation: preparing ? "running" : preparation,
     sourceId,
     selectSource,

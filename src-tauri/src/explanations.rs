@@ -233,6 +233,18 @@ impl Store {
         model_url: &str,
         model_name: &str,
     ) -> Result<(), AppError> {
+        let db = self.connection()?;
+        Self::insert_sentence_translation(&db, sentence, translation, model_url, model_name)?;
+        Ok(())
+    }
+
+    pub(crate) fn insert_sentence_translation(
+        db: &rusqlite::Connection,
+        sentence: &str,
+        translation: &str,
+        model_url: &str,
+        model_name: &str,
+    ) -> Result<bool, AppError> {
         validate_input(sentence, "")?;
         if !translation
             .chars()
@@ -241,8 +253,7 @@ impl Store {
         {
             return Err(AppError::new("invalid_data", "未获得有效中文句子译文。"));
         }
-        self.connection()?.execute("INSERT INTO sentence_translations(sentence,translation,model_url,model_name,created_at) VALUES (?,?,?,?,?) ON CONFLICT(sentence) DO NOTHING", params![sentence.trim(),translation,model_url,model_name,Utc::now().timestamp_millis()])?;
-        Ok(())
+        Ok(db.execute("INSERT INTO sentence_translations(sentence,translation,model_url,model_name,created_at) VALUES (?,?,?,?,?) ON CONFLICT(sentence) DO NOTHING", params![sentence.trim(),translation,model_url,model_name,Utc::now().timestamp_millis()])? > 0)
     }
 
     // Keep the first valid durable result when requests or legacy imports race.
@@ -255,6 +266,21 @@ impl Store {
         model_url: &str,
         model_name: &str,
     ) -> Result<Explanation, AppError> {
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction()?;
+        let (saved, _) = Self::insert_explanation(&transaction, text, context, value, model_url, model_name)?;
+        transaction.commit()?;
+        Ok(saved)
+    }
+
+    pub(crate) fn insert_explanation(
+        transaction: &rusqlite::Transaction<'_>,
+        text: &str,
+        context: &str,
+        value: &Explanation,
+        model_url: &str,
+        model_name: &str,
+    ) -> Result<(Explanation, bool), AppError> {
         validate_input(text, context)?;
         value.validate(context)?;
         let text = if context.trim().is_empty() {
@@ -265,13 +291,11 @@ impl Store {
         if model_url.len() > 4000 || model_name.len() > 1000 {
             return Err(AppError::new("invalid_input", "模型来源标识过长。"));
         }
-        let mut connection = self.connection()?;
-        let transaction = connection.transaction()?;
-        transaction.execute(
+        let mut changed = transaction.execute(
             "INSERT INTO explanations(target,context,meaning,translation,notes,model_url,model_name,created_at)
              VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(target,context) DO NOTHING",
             params![text.trim(), context, value.meaning, value.translation, value.notes, model_url, model_name, Utc::now().timestamp_millis()],
-        )?;
+        )? > 0;
         let mut saved = transaction.query_row(
             "SELECT meaning,translation,notes FROM explanations WHERE target=? AND context=?",
             params![text.trim(), context],
@@ -288,12 +312,12 @@ impl Store {
         if saved.validate(context).is_err() {
             transaction.execute("UPDATE explanations SET meaning=?,translation=?,notes=?,model_url=?,model_name=?,created_at=? WHERE target=? AND context=?", params![value.meaning,value.translation,value.notes,model_url,model_name,Utc::now().timestamp_millis(),text.trim(),context])?;
             saved = value.clone();
+            changed = true;
         }
         if !context.trim().is_empty() {
             transaction.execute("INSERT INTO sentence_translations(sentence,translation,model_url,model_name,created_at) VALUES (?,?,?,?,?) ON CONFLICT(sentence) DO NOTHING", params![context.trim(),value.translation,model_url,model_name,Utc::now().timestamp_millis()])?;
         }
-        transaction.commit()?;
-        Ok(saved)
+        Ok((saved, changed))
     }
 }
 

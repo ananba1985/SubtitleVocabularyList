@@ -410,16 +410,29 @@ impl Application {
         operation_id: String,
         options: media::ImportOptions,
     ) -> Result<TaskSnapshot, AppError> {
+        self.import_with_translation(paths, operation_id, options, None)
+    }
+
+    pub fn import_with_translation(
+        &self,
+        paths: Vec<String>,
+        operation_id: String,
+        options: media::ImportOptions,
+        offline_directory: Option<PathBuf>,
+    ) -> Result<TaskSnapshot, AppError> {
         if paths.is_empty() {
             return Err(AppError::new("invalid_input", "请先选择视频或目录。"));
         }
         let settings = self.settings()?;
         let tools = settings.tools;
-        let network_allowed = !settings.offline_mode;
+        let network_allowed = !settings.offline_mode && offline_directory.is_none();
         let store = Arc::clone(&self.store);
         let import_guard = Arc::clone(&self.import_guard);
         let preparation_requested = Arc::clone(&self.preparation_requested);
-        let hash = vocabulary::digest(&serde_json::to_vec(&(&paths, &options))?);
+        let hash = match &offline_directory {
+            Some(dir) => vocabulary::digest(&serde_json::to_vec(&(&paths, &options, dir))?),
+            None => vocabulary::digest(&serde_json::to_vec(&(&paths, &options))?),
+        };
         self.tasks.start("import",&operation_id,&hash,move|context|{
             context.subject(&paths.iter().map(|path| Path::new(path).file_name().unwrap_or_default().to_string_lossy()).collect::<Vec<_>>().join("、"));
             let mut waiting=false;
@@ -432,25 +445,36 @@ impl Application {
                 }
             };
             let inputs=corpus::video_inputs(&paths)?;let total=inputs.len();let mut completed=Vec::new();let mut failures=Vec::new();
+            let mut translation_files = Vec::new();
             for (index,path) in inputs.iter().enumerate(){
                 context.check_cancelled()?;
                 context.progress("file",index,total,&format!("正在准备 {}",path.file_name().unwrap_or_default().to_string_lossy()));
-                match import_one(&store,&tools,path,&options,&context){
+                match import_one(&store,&tools,path,&options,offline_directory.is_some(),&context){
                     Ok(source)=>{
                         if let Err(error)=crate::online_subtitles::maybe_search_on_import(&store,&source.id,network_allowed,&context.cancelled,&|current,total,message|context.progress("subtitle_search",current,total,message)) {
                             if error.code=="cancelled" {return Err(error);}
                             context.progress("subtitle_search",0,0,&format!("本地导入已完成，在线字幕待补充：{}",error.message));
                         }
-                        completed.push(source);preparation_requested.store(true,Ordering::Relaxed);
+                        if let Some(directory) = &offline_directory {
+                            context.progress("translation_export", index, total, &format!("正在导出待翻译内容 · {}", source.title));
+                            let file = match store.export_translation(&source.id, directory) {
+                                Ok(export) => json!({"title":source.title, "export":export}),
+                                Err(error) => json!({"title":source.title, "error":error.message}),
+                            };
+                            translation_files.push(file);
+                        } else if !source.offline_translation {
+                            preparation_requested.store(true,Ordering::Relaxed);
+                        }
+                        completed.push(source);
                     },
                     Err(error) if error.code=="cancelled"=>return Err(error),
                     Err(error)=>failures.push(json!({"file":path.file_name().unwrap_or_default().to_string_lossy(),"message":error.message})),
                 }
-                context.partial_result(json!({"sources":completed,"failures":failures}));
+                context.partial_result(json!({"sources":completed,"failures":failures,"translationFiles":translation_files}));
                 context.progress("file",index+1,total,&format!("已完成 {}，失败 {}",completed.len(),failures.len()));
             }
             if completed.is_empty(){return Err(AppError::new("import_failed",format!("没有素材完成导入：{}",failures.first().map(|v|v["message"].as_str().unwrap_or("")).unwrap_or("请检查输入"))));}
-            Ok(json!({"sources":completed,"failures":failures}))
+            Ok(json!({"sources":completed,"failures":failures,"translationFiles":translation_files}))
         })
     }
 
@@ -775,6 +799,7 @@ fn import_one(
     tools: &MediaTools,
     path: &Path,
     options: &media::ImportOptions,
+    offline: bool,
     context: &TaskContext,
 ) -> Result<SourceSummary, AppError> {
     let explicit_external = options
@@ -825,7 +850,11 @@ fn import_one(
             &external_digest,
         ))?)
     };
-    if let Some(source) = store.cached_source(&fingerprint)? {
+    if let Some(mut source) = store.cached_source(&fingerprint)? {
+        if offline {
+            crate::offline_translation::mark_offline(&*store.connection()?, &source.id)?;
+            source.offline_translation = true;
+        }
         if store.subtitle_bundle(&source.id)?.is_none() {
             let bundle = crate::subtitles::prepare_local(
                 tools,
@@ -929,11 +958,12 @@ fn import_one(
         serde_json::to_vec_pretty(&imported)?,
     )?;
     context.check_cancelled()?;
-    let source = store.install_corpus(
+    let source = store.install_corpus_with_translation(
         path,
         &fingerprint,
         &imported,
         &directory.join("corpus.json"),
+        offline,
     )?;
     store.save_subtitle_bundle(&source.id, &bundle)?;
     Ok(source)

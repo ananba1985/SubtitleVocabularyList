@@ -18,10 +18,33 @@ pub(crate) async fn import_start(
     paths: Vec<String>,
     operation_id: String,
     options: Option<crate::media::ImportOptions>,
+    offline_directory: Option<String>,
 ) -> Result<TaskSnapshot, AppError> {
     let app = Arc::clone(app.inner());
-    background(move || app.import_with_options(paths, operation_id, options.unwrap_or_default()))
-        .await
+    background(move || app.import_with_translation(
+        paths, operation_id, options.unwrap_or_default(), offline_directory.map(Into::into),
+    )).await
+}
+
+#[cfg(all(windows, feature = "desktop"))]
+#[svl_ipc_macros::command]
+pub(crate) async fn translation_export(
+    app: AppState<'_>,
+    source_id: String,
+    directory: String,
+) -> Result<crate::offline_translation::TranslationExport, AppError> {
+    let app = app.inner().clone();
+    background(move || app.store.export_translation(&source_id, std::path::Path::new(&directory))).await
+}
+
+#[cfg(all(windows, feature = "desktop"))]
+#[svl_ipc_macros::command]
+pub(crate) async fn translation_import(
+    app: AppState<'_>,
+    path: String,
+) -> Result<crate::offline_translation::TranslationImport, AppError> {
+    let app = app.inner().clone();
+    background(move || app.store.import_translation(std::path::Path::new(&path))).await
 }
 
 #[svl_ipc_macros::command]

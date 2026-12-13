@@ -137,6 +137,10 @@ svl_ipc_macros::catalog! {
         #[cfg(all(windows, feature = "desktop"))]
         corpus::import_start,
         #[cfg(all(windows, feature = "desktop"))]
+        corpus::translation_export,
+        #[cfg(all(windows, feature = "desktop"))]
+        corpus::translation_import,
+        #[cfg(all(windows, feature = "desktop"))]
         corpus::media_inspect,
         corpus::candidates_list,
         #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]

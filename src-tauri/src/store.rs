@@ -14,6 +14,7 @@ pub struct Store {
     #[cfg(test)]
     pub(crate) assessment_packet: Mutex<Option<std::sync::Arc<crate::assessment_sync::PreparedPacket>>>,
     pub(crate) subtitle_guard: Mutex<()>,
+    pub(crate) pending_offline: crate::offline_translation::PendingBatches,
 }
 
 pub struct ConnectionGuard<'a> {
@@ -118,6 +119,7 @@ impl Store {
             #[cfg(test)]
             assessment_packet: Mutex::new(None),
             subtitle_guard: Mutex::new(()),
+            pending_offline: Default::default(),
             dictionary: RwLock::new(crate::base_dictionary::BaseDictionary::load(&root)),
             root,
             connection: Mutex::new(connection),
@@ -207,6 +209,7 @@ mod tests {
             #[cfg(test)]
             assessment_packet: Mutex::new(None),
             subtitle_guard: Mutex::new(()),
+            pending_offline: Default::default(),
             root: directory.path().into(),
             connection: Mutex::new(connection),
             dictionary: RwLock::new(crate::base_dictionary::BaseDictionary::load(directory.path())),

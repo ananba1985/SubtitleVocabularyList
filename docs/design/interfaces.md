@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-IF-001 |
-| 文档版本 | 0.75 |
+| 文档版本 | 0.76 |
 | 更新日期 | 2026-12-12 |
 | 状态 | 主要命令已实现；同步边界与整体验证继续 |
 | 需求依据 | [PRD](../requirements/PRD.md) 的 FR-01 至 FR-24；FR-25 至 FR-29 核心接入、其余实施中；NFR-02 至 NFR-05 |
@@ -312,9 +312,9 @@ subtitle_dialog 发送 `watch_subtitle_file_requested` 到主窗口，payload �
 
 ### CMD-87 同目录剧集发现（0.16.9）
 
-`watch_related_videos(path: string) -> RelatedVideos | null`。后台只读扫描视频父目录的同剧文件，返回 `{key,series,directory,total,paths}`。`total` 为识别到的同剧视频文件数。`paths` 按自然顺序排列，排除当前文件与已有完整语料和原声音轨的来源。旧版完整资料同样计入已导入来源。无可识别剧名或无其余待导入项返回 `null`。`key` 供本次页面会话避免重复提示。
+`watch_related_videos(path: string) -> RelatedVideos | null`。后台只读扫描视频父目录的同剧文件，返回 `{key,series,directory,total,allPaths,paths}`。`allPaths` 按自然顺序列出本目录识别到的同剧视频，`total` 为其数量。`paths` 从中排除当前文件与已有完整语料和原声音轨的来源。旧版完整资料同样计入已导入来源。无可识别剧名或无其余待导入项返回 `null`。`key` 供本次页面会话避免重复提示。
 
-确认由既有 `import_start({paths,operationId})` 创建多文件任务；当前集继续由原自动导入处理，未确认不提交其他视频。该只读命令不控制播放器，不写来源或任务。
+普通确认调用 `import_start({paths,operationId})`，当前集继续由播放器自动导入。勾选离线翻译后调用 `import_start({paths: allPaths,operationId,offlineDirectory})`，省略选轨参数以复用播放资料。未确认不提交其他视频。发现命令不控制播放器，不写来源或任务。
 
 ## 4 任务与事件
 
@@ -502,3 +502,4 @@ NFR-02／NFR-03／NFR-04，沿用 system 适配层、background 和同一生成�
 | 0.73 | 2026-12-11 | 登记 CMD-65 音量浮层的可选锚点 |
 | 0.74 | 2026-12-11 | 说明 CMD-77 自动识别年份与可调整的搜索条件 |
 | 0.75 | 2026-12-12 | 标记旧水平测试命令退役，明确新测试无 IPC 依赖 |
+| 0.76 | 2026-12-12 | CMD-87 增加同目录离线翻译的完整文件列表 |

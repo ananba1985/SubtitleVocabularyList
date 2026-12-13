@@ -17,6 +17,9 @@ pub struct RelatedVideos {
     pub series: String,
     pub directory: String,
     pub total: usize,
+    // The complete same-show selection for offline translation, including the playing file.
+    pub all_paths: Vec<String>,
+    // Only the other episodes that still need media preparation.
     pub paths: Vec<String>,
 }
 
@@ -207,11 +210,11 @@ impl Store {
         files.sort_by(|a, b| playback::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
         let total = files.len();
         let mut paths = Vec::new();
-        for file in files {
-            if file == current {
+        for file in &files {
+            if file == &current {
                 continue;
             }
-            let source = self.video_source_at(&file)?;
+            let source = self.video_source_at(file)?;
             if !self.watch_import_ready(source.as_ref().map(|s| s.0.as_str()))? {
                 paths.push(file.to_string_lossy().into_owned());
             }
@@ -226,6 +229,7 @@ impl Store {
             series,
             directory: directory.to_string_lossy().into_owned(),
             total,
+            all_paths: files.iter().map(|p| p.to_string_lossy().into_owned()).collect(),
             paths,
         }))
     }
@@ -280,14 +284,19 @@ mod tests {
 
     #[test]
     fn reuses_legacy_episode_imports() {
+        use crate::{application::Application, tasks::TaskManager};
+        use std::{sync::{Arc, mpsc}, time::Duration};
+
         let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path().join("Data")).unwrap();
+        let store = Arc::new(Store::open(root.path().join("Data")).unwrap());
         let current = root.path().join("Synthetic Series S01E01.mkv");
         let sibling = root.path().join("Synthetic Series S01E02.mkv");
         let new_episode = root.path().join("Synthetic Series S01E03.mkv");
         let audio = store.root().join("jobs/legacy-audio.m4a");
         let corpus = store.root().join("jobs/legacy-corpus.json");
         std::fs::write(&audio, b"synthetic original audio").unwrap();
+        let mut offline_paths = Vec::new();
+        let mut source_ids = Vec::new();
         for (index, path) in [&current, &sibling, &new_episode].into_iter().enumerate() {
             let title = path.file_stem().unwrap().to_string_lossy().into_owned();
             std::fs::write(path, title.as_bytes()).unwrap();
@@ -299,6 +308,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(related.total, 3);
                 assert_eq!(related.paths, [path.to_string_lossy().into_owned()]);
+                offline_paths = related.all_paths;
             }
             let imported = ImportedMedia {
                 title,
@@ -325,6 +335,7 @@ mod tests {
             assert_eq!(media.source_id.as_deref(), Some(source.id.as_str()));
             assert_eq!(media.examples[0].text, imported.segments[0].text);
             assert_eq!(media.audio_stream, Some(imported.audio_stream));
+            source_ids.push(source.id);
         }
 
         assert!(
@@ -334,5 +345,29 @@ mod tests {
                 .is_none()
         );
         assert_eq!(store.sources().unwrap().len(), 3);
+
+        // The pending episode finished after discovery. Export all three from the
+        // selected snapshot, including the playing file, without running media tools.
+        let (tx, rx) = mpsc::channel();
+        let tasks = TaskManager::new(store.clone(), Arc::new(move |task| {
+            if task.terminal() {
+                tx.send(task.clone()).unwrap();
+            }
+        }));
+        let app = Application::new(store.clone(), tasks, Default::default());
+        app.import_with_translation(
+            offline_paths, uuid::Uuid::new_v4().to_string(), None, Some(root.path().into()),
+        ).unwrap();
+        let done = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(done.state, "succeeded", "{:?}", done.error);
+        let result = done.result.unwrap();
+        let files = result["translationFiles"].as_array().unwrap();
+        assert_eq!(files.len(), source_ids.len());
+        for (file, id) in files.iter().zip(source_ids) {
+            let path = file["export"]["path"].as_str().unwrap();
+            let doc: serde_json::Value = serde_json::from_reader(std::fs::File::open(path).unwrap()).unwrap();
+            assert_eq!(doc["sourceId"], id);
+            assert!(store.source(&id).unwrap().offline_translation);
+        }
     }
 }

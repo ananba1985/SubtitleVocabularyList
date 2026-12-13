@@ -164,7 +164,7 @@ export type Question = { id: string, unitId: string, dimension: string, prompt: 
 
 export type QuestionSnapshot = { entryId: string, target: string, dimension: string, expected: Array<string>, context: string, assetId: string | null, audioKind: string, };
 
-export type RelatedVideos = { key: string, series: string, directory: string, total: number, paths: Array<string>, };
+export type RelatedVideos = { key: string, series: string, directory: string, total: number, allPaths: Array<string>, paths: Array<string>, };
 
 export type ReplacementStatus = { operationId: string, state: string, originalText: string, translation: string, providerId: string, error: string | null, clipboardPending: boolean, };
 

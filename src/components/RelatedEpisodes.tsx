@@ -43,14 +43,14 @@ export function RelatedEpisodes({
     };
   }, [path, loaded]);
 
-  async function confirm(value: NonNullable<typeof pending>) {
+  async function confirm(value: NonNullable<typeof pending>, paths: string[]) {
     setBusy(true);
     setError(null);
     try {
       const offlineDirectory = fileTranslation ? await chooseTranslationDirectory() : null;
       if (fileTranslation && !offlineDirectory) return;
       const task = await call("import_start", {
-        paths: value.videos.paths,
+        paths,
         offlineDirectory,
         operationId: uid(),
       });
@@ -76,18 +76,23 @@ export function RelatedEpisodes({
         {visibleError}
       </p>
     ) : null;
+  const paths = fileTranslation ? value.videos.allPaths : value.videos.paths;
   return (
     <section className="watch-related" aria-label="发现同目录剧集">
       <strong>是否导入同目录完整剧集？</strong>
       <p>
-        发现《{value.videos.series}》共 {value.videos.total} 个视频，另有{" "}
-        {value.videos.paths.length} 集待导入。当前视频继续播放。
+        此文件夹中有《{value.videos.series}》{value.videos.total} 集。
+        {fileTranslation
+          ? "包含当前播放和已导入的剧集，已有资料直接复用，只导出待翻译内容。"
+          : `另有 ${paths.length} 集待导入。当前视频继续播放。`}
       </p>
       <details>
-        <summary>查看待导入文件（{value.videos.paths.length}）</summary>
+        <summary>
+          {fileTranslation ? "查看离线翻译范围" : "查看待导入文件"}（{paths.length}）
+        </summary>
         <small>{value.videos.directory}</small>
         <ul>
-          {value.videos.paths.map((file) => (
+          {paths.map((file) => (
             <li key={file}>{file.split(/[\\/]/).pop()}</li>
           ))}
         </ul>
@@ -106,9 +111,11 @@ export function RelatedEpisodes({
         <button
           className="primary"
           disabled={busy}
-          onClick={() => void confirm(value)}
+          onClick={() => void confirm(value, paths)}
         >
-          {busy ? "正在安排…" : `导入其余 ${value.videos.paths.length} 集`}
+          {busy ? "正在安排…" : fileTranslation
+            ? `准备全部 ${paths.length} 集的离线翻译`
+            : `导入其余 ${paths.length} 集`}
         </button>
         <button
           disabled={busy}
@@ -117,7 +124,7 @@ export function RelatedEpisodes({
             setPending(null);
           }}
         >
-          仅导入当前集
+          {fileTranslation ? "取消" : "仅导入当前集"}
         </button>
       </div>
     </section>

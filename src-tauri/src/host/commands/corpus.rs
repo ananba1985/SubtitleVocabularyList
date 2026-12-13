@@ -22,7 +22,7 @@ pub(crate) async fn import_start(
 ) -> Result<TaskSnapshot, AppError> {
     let app = Arc::clone(app.inner());
     background(move || app.import_with_translation(
-        paths, operation_id, options.unwrap_or_default(), offline_directory.map(Into::into),
+        paths, operation_id, options, offline_directory.map(Into::into),
     )).await
 }
 

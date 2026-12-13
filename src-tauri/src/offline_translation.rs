@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 pub(crate) const PREFIX: &str = "offline_translation:";
@@ -71,6 +72,37 @@ impl Item {
     }
 }
 
+// A video opened in the player may still be importing when the user selects
+// offline translation. Its import must publish the offline flag with the corpus.
+#[derive(Default)]
+pub(crate) struct PendingBatches {
+    paths: Mutex<HashMap<String, HashSet<PathBuf>>>,
+}
+
+pub(crate) struct PendingBatch<'a> {
+    batches: &'a PendingBatches,
+    task: &'a str,
+}
+
+impl PendingBatches {
+    pub(crate) fn register<'a>(&'a self, task: &'a str, paths: &[PathBuf]) -> PendingBatch<'a> {
+        let paths = paths.iter().map(|p| dunce::simplified(p).to_owned()).collect();
+        self.paths.lock().unwrap_or_else(|e| e.into_inner()).insert(task.to_owned(), paths);
+        PendingBatch { batches: self, task }
+    }
+
+    pub(crate) fn contains(&self, path: &Path) -> bool {
+        self.paths.lock().unwrap_or_else(|e| e.into_inner())
+            .values().any(|batch| batch.contains(dunce::simplified(path)))
+    }
+}
+
+impl Drop for PendingBatch<'_> {
+    fn drop(&mut self) {
+        self.batches.paths.lock().unwrap_or_else(|e| e.into_inner()).remove(self.task);
+    }
+}
+
 pub(crate) fn mark_offline(db: &Connection, id: &str) -> Result<(), AppError> {
     db.execute(
         "INSERT OR IGNORE INTO settings(key,value_json) VALUES (?,'true')",
@@ -81,11 +113,14 @@ pub(crate) fn mark_offline(db: &Connection, id: &str) -> Result<(), AppError> {
 
 impl Store {
     pub(crate) fn offline_translation(&self, id: &str) -> Result<bool, AppError> {
-        Ok(self.connection()?.query_row(
-            "SELECT EXISTS(SELECT 1 FROM settings WHERE key=?)",
-            [format!("{PREFIX}{id}")],
-            |row| row.get(0),
-        )?)
+        // An existing episode may already be in the model queue when the batch is selected.
+        let (offline, path): (bool, Option<String>) = self.connection()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM settings WHERE key=?1),
+                    (SELECT path_hint FROM sources WHERE id=?2 AND kind='video')",
+            rusqlite::params![format!("{PREFIX}{id}"), id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(offline || path.is_some_and(|p| self.pending_offline.contains(Path::new(&p))))
     }
 
     pub(crate) fn use_local_translation(&self, id: &str) -> Result<(), AppError> {

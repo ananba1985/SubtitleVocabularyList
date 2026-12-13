@@ -301,7 +301,7 @@ impl Store {
         }
         transaction.execute("UPDATE sources SET corpus_path=?,audio_path=?,text_source=?,imported_at=?,duration_ms=? WHERE id=?",params![corpus_path.to_string_lossy(),imported.audio_path.to_string_lossy(),imported.text_source,now,imported.duration_ms,id])?;
         // Publish the source and its preparation policy in the same transaction.
-        if offline {
+        if offline || self.pending_offline.contains(input_path) {
             crate::offline_translation::mark_offline(&transaction, &id)?;
         }
         transaction.commit()?;

@@ -410,14 +410,14 @@ impl Application {
         operation_id: String,
         options: media::ImportOptions,
     ) -> Result<TaskSnapshot, AppError> {
-        self.import_with_translation(paths, operation_id, options, None)
+        self.import_with_translation(paths, operation_id, Some(options), None)
     }
 
     pub fn import_with_translation(
         &self,
         paths: Vec<String>,
         operation_id: String,
-        options: media::ImportOptions,
+        options: Option<media::ImportOptions>,
         offline_directory: Option<PathBuf>,
     ) -> Result<TaskSnapshot, AppError> {
         if paths.is_empty() {
@@ -431,10 +431,16 @@ impl Application {
         let preparation_requested = Arc::clone(&self.preparation_requested);
         let hash = match &offline_directory {
             Some(dir) => vocabulary::digest(&serde_json::to_vec(&(&paths, &options, dir))?),
-            None => vocabulary::digest(&serde_json::to_vec(&(&paths, &options))?),
+            None => vocabulary::digest(&serde_json::to_vec(&(
+                &paths, options.as_ref().unwrap_or(&media::ImportOptions::default()),
+            ))?),
         };
         self.tasks.start("import",&operation_id,&hash,move|context|{
             context.subject(&paths.iter().map(|path| Path::new(path).file_name().unwrap_or_default().to_string_lossy()).collect::<Vec<_>>().join("、"));
+            let inputs = corpus::video_inputs(&paths)?;
+            // Register before waiting: playback may be preparing one of these videos right now.
+            let _pending = offline_directory.as_ref()
+                .map(|_| store.pending_offline.register(&context.task_id, &inputs));
             let mut waiting=false;
             let _guard=loop {
                 context.check_cancelled()?;
@@ -444,14 +450,19 @@ impl Application {
                     Err(_)=>return Err(AppError::new("internal_error","导入执行状态不可用。")),
                 }
             };
-            let inputs=corpus::video_inputs(&paths)?;let total=inputs.len();let mut completed=Vec::new();let mut failures=Vec::new();
+            let total = inputs.len();
+            let mut completed = Vec::new();
+            let mut failures = Vec::new();
             let mut translation_files = Vec::new();
             for (index,path) in inputs.iter().enumerate(){
                 context.check_cancelled()?;
                 context.progress("file",index,total,&format!("正在准备 {}",path.file_name().unwrap_or_default().to_string_lossy()));
-                match import_one(&store,&tools,path,&options,offline_directory.is_some(),&context){
+                match import_one(&store, &tools, path, options.as_ref(), offline_directory.is_some(), &context) {
                     Ok(source)=>{
-                        if let Err(error)=crate::online_subtitles::maybe_search_on_import(&store,&source.id,network_allowed,&context.cancelled,&|current,total,message|context.progress("subtitle_search",current,total,message)) {
+                        if let Err(error) = crate::online_subtitles::maybe_search_on_import(
+                            &store, &source.id, network_allowed && !source.offline_translation,
+                            &context.cancelled, &|current, total, message| context.progress("subtitle_search", current, total, message),
+                        ) {
                             if error.code=="cancelled" {return Err(error);}
                             context.progress("subtitle_search",0,0,&format!("本地导入已完成，在线字幕待补充：{}",error.message));
                         }
@@ -798,10 +809,23 @@ fn import_one(
     store: &Store,
     tools: &MediaTools,
     path: &Path,
-    options: &media::ImportOptions,
+    options: Option<&media::ImportOptions>,
     offline: bool,
     context: &TaskContext,
 ) -> Result<SourceSummary, AppError> {
+    // The player's folder prompt has no track overrides. Recheck after acquiring
+    // the import lock so we can use the playing episode's just-finished import.
+    if offline && options.is_none()
+        && let Some((id, _)) = store.video_source_at(path)?
+        && store.watch_import_ready(Some(&id))?
+    {
+        let target = store.watch_target(path.to_str(), Some(&id))?;
+        store.verify_watch_target(target, || context.cancelled.load(Ordering::Relaxed))?;
+        crate::offline_translation::mark_offline(&*store.connection()?, &id)?;
+        return store.source(&id);
+    }
+    let default_options = media::ImportOptions::default();
+    let options = options.unwrap_or(&default_options);
     let explicit_external = options
         .external_subtitle
         .as_deref()
@@ -851,7 +875,7 @@ fn import_one(
         ))?)
     };
     if let Some(mut source) = store.cached_source(&fingerprint)? {
-        if offline {
+        if offline || store.pending_offline.contains(path) {
             crate::offline_translation::mark_offline(&*store.connection()?, &source.id)?;
             source.offline_translation = true;
         }

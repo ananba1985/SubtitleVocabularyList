@@ -42,7 +42,7 @@ export type DeviceNetwork = { connected: boolean, metered: boolean, foreground: 
 
 export type DeviceSyncPreferences = { deviceName: string, autoSync: boolean, };
 
-export type DeviceSyncState = { preferences: DeviceSyncPreferences, boundAccount: string | null, currentAccount: string | null, bindingRequired: boolean, network: DeviceNetwork, lastCompletedAt: number | null, readyAudio: number, missingAudio: number, readyAudioBytes: number, meteredAudioLimitBytes: number, };
+export type DeviceSyncState = { preferences: DeviceSyncPreferences, autoConnect: boolean, boundAccount: string | null, currentAccount: string | null, bindingRequired: boolean, network: DeviceNetwork, lastCompletedAt: number | null, readyAudio: number, missingAudio: number, readyAudioBytes: number, meteredAudioLimitBytes: number, };
 
 export type Entry = { id: string, kind: string, text: string, matchKey: string, revision: number, createdAt: number, updatedAt: number, collectionCount: number, occurrenceCount: number, meanings: Array<Meaning>, examples: Array<Example>, };
 

@@ -34,7 +34,7 @@ export function MobileAccount({ settings, refreshKey, changed, requestSync, auto
       {error && <p role="alert" className="error">{error}</p>}
       {!state && !error && <p role="status">正在读取同步状态…</p>}
       {state && <>
-        <p>{state.currentAccount ? `当前账号：${state.currentAccount}` : "尚未连接账号"}</p>
+        <p>{state.currentAccount ? "已连接 English Practice" : "尚未连接账号"}</p>
         {state.network.connected && state.network.metered && <p className="notice">当前网络计费，原声等待不计费网络，可选择仅授权本次同步。</p>}
         {!state.network.connected && <p className="notice">当前无可用网络，本地学习照常保存。</p>}
         <p>上次完整交换：{state.lastCompletedAt ? new Date(state.lastCompletedAt).toLocaleString() : "尚未完成"}</p>
@@ -52,9 +52,9 @@ export function MobileAccount({ settings, refreshKey, changed, requestSync, auto
           })}>确认资料归属</button>
         </div>}
       </>}
-      {autoNotice && <p role="status" className="notice">{autoNotice}</p>}
+      {autoNotice && !settings.offlineMode && <p role="status" className="notice">{autoNotice}</p>}
     </section>
-    <SyncView refreshKey={refreshKey} onChanged={changed} meteredAudio={state?.network.connected&&state.network.metered?{localBytes:state.readyAudioBytes,limitBytes:state.meteredAudioLimitBytes}:undefined} />
+    <SyncView refreshKey={refreshKey} onChanged={changed} autoConnect={state?.autoConnect} meteredAudio={state?.network.connected&&state.network.metered?{localBytes:state.readyAudioBytes,limitBytes:state.meteredAudioLimitBytes}:undefined} />
     <details className="mobile-card mobile-account-options">
       <summary>连接与同步设置</summary>
       <label>站点地址<input type="url" value={site} onChange={(e) => setSite(e.target.value)} /></label>

@@ -20,6 +20,8 @@ use std::{
 };
 use uuid::Uuid;
 
+pub(crate) const DEFAULT_SITE: &str = "https://english-copy-practice.hxwjb.chatgpt.site";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(default, rename_all = "camelCase")]
@@ -60,7 +62,7 @@ impl Default for Settings {
             close_to_tray: false,
             watch_auto_collect: true,
             watch_collect_delay_seconds: 5,
-            site_url: "https://english-copy-practice.hxwjb.chatgpt.site".into(),
+            site_url: DEFAULT_SITE.into(),
             tools: MediaTools::development(runtime),
         }
     }

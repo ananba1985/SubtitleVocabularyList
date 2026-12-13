@@ -93,7 +93,7 @@ mod connected_host {
     pub(crate) fn read_response(response: reqwest::blocking::Response) -> Result<Value, AppError> {
         let status = response.status();
         if status == reqwest::StatusCode::FORBIDDEN {
-            return Err(AppError::new("site_access_denied", "站点拒绝访问（HTTP 403），尚未建立连接。请确认当前网络能正常打开站点，本机资料和待重试请求保留。"));
+            return Err(AppError::new("site_access_denied", "当前网络访问站点被拒绝（HTTP 403）。请切换网络后重试，本地资料已保留。"));
         }
         let mut bytes = vec![];
         response
@@ -127,6 +127,12 @@ mod connected_host {
         }
         serde_json::from_slice(&bytes)
             .map_err(|_| AppError::new("invalid_data", "站点没有返回有效数据，本地内容保留。"))
+    }
+    fn account_scope(value: &Value) -> Result<String, AppError> {
+        value["accountScope"].as_str()
+            .filter(|scope| !scope.is_empty() && scope.len() <= 200)
+            .map(str::to_owned)
+            .ok_or_else(|| AppError::new("invalid_data", "站点未返回已认证账号范围。"))
     }
     fn require_online(app: &Application) -> Result<String, AppError> {
         let settings = app.settings()?;
@@ -172,10 +178,18 @@ mod connected_host {
                     "已有连接。可以检查连接，或明确选择重新连接账号。",
                 ));
             }
+            let registration = crate::device_sync::registration(&self.store, &site)?;
+            if replace && registration.is_some() {
+                crate::device_sync::use_manual_connection(&self.store)?;
+            }
+            let ticket = registration.filter(|_| !replace);
             let credential = previous
-                .filter(|c| c.expires_at > Utc::now().timestamp_millis())
+                .filter(|c| match ticket {
+                    Some((id, _)) => c.request_id == id,
+                    None => c.expires_at > Utc::now().timestamp_millis(),
+                })
                 .map(Ok).unwrap_or_else(|| Ok::<_, AppError>(SiteCredential {
-                    request_id: Uuid::new_v4().to_string(),
+                    request_id: ticket.map(|(id, _)| id.to_owned()).unwrap_or_else(|| Uuid::new_v4().to_string()),
                     token: format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
                     device_name: crate::device_sync::device_name(self)?,
                     account_scope: None,
@@ -187,17 +201,47 @@ mod connected_host {
             let hash = digest(format!("{site}:{}", credential.request_id).as_bytes());
             let store = Arc::clone(&self.store);
             let guard = Arc::clone(&self.connection_guard);
-            self.start_network_task_typed("site_connection",&operation_id,&hash,move|context| {
-                context.check_cancelled()?;context.progress("connection",0,1,"正在准备真实站点账号连接");
-                let response=client()?.post(format!("{site}/api/desktop/requests")).json(&json!({"requestId":credential.request_id,"tokenHash":digest(credential.token.as_bytes()),"deviceName":credential.device_name})).send().map_err(|_|AppError::new("network_unavailable","无法连接站点，请稍后重试；连接请求与本地内容已保留。"))?;
-                let value=read_response(response)?;context.check_cancelled()?;
-                let mut credential=credential;
-                credential.display_code=Some(value["displayCode"].as_str().filter(|code|code.len()==8 && code.is_ascii()).ok_or_else(||AppError::new("invalid_data","站点连接码无效。"))?.into());
-                credential.expires_at=value["expiresAt"].as_i64().ok_or_else(||AppError::new("invalid_data","站点连接日期无效。"))?;
-                let _guard=guard.lock().map_err(|_|AppError::new("internal_error","站点连接状态不可用。"))?;
-                if credentials::load(store.root(),&site)?.is_none_or(|current|current.request_id!=credential.request_id){return Err(AppError::new("conflict","连接请求已变化，请检查当前请求。"));}
-                credentials::save(store.root(),&site,&credential)?;
-                Ok(status(&site,false,Some(&credential)))
+            self.start_network_task_typed("site_connection", &operation_id, &hash, move |context| {
+                context.check_cancelled()?;
+                context.progress("connection", 0, 1, "正在连接站点账号");
+                let mut body = json!({
+                    "requestId": credential.request_id,
+                    "tokenHash": digest(credential.token.as_bytes()),
+                    "deviceName": credential.device_name,
+                });
+                if let Some((_, proof)) = ticket {
+                    body["deviceProof"] = proof.into();
+                }
+                let response = client()?.post(format!("{site}/api/desktop/requests"))
+                    .json(&body).send().map_err(|_| AppError::new("network_unavailable", "无法连接站点，连接请求与本地内容已保留。"))?;
+                let used = ticket.is_some() && response.status() == reqwest::StatusCode::CONFLICT;
+                let value = read_response(response);
+                context.check_cancelled()?;
+                let _guard = guard.lock().map_err(|_| AppError::new("internal_error", "站点连接状态不可用。"))?;
+                if credentials::load(store.root(), &site)?.is_none_or(|current| current.request_id != credential.request_id) {
+                    return Err(AppError::new("conflict", "连接请求已变化，请检查当前请求。"));
+                }
+                if used {
+                    crate::device_sync::use_manual_connection(&store)?;
+                    credentials::remove(store.root(), &site)?;
+                    return Err(AppError::new("conflict", "此安装包的自动注册已使用或已撤销。可点“连接账号”手动连接。"));
+                }
+                let value = value?;
+                let mut credential = credential;
+                credential.expires_at = value["expiresAt"].as_i64()
+                    .ok_or_else(|| AppError::new("invalid_data", "站点连接日期无效。"))?;
+                if ticket.is_some() && value["status"] == "approved" {
+                    let scope = account_scope(&value)?;
+                    crate::device_sync::bind_personal_account(&store, &site, &scope)?;
+                    credential.account_scope = Some(scope);
+                    credential.display_code = None;
+                } else {
+                    credential.display_code = Some(value["displayCode"].as_str()
+                        .filter(|code| code.len() == 8 && code.is_ascii())
+                        .ok_or_else(|| AppError::new("invalid_data", "站点连接码无效。"))?.into());
+                }
+                credentials::save(store.root(), &site, &credential)?;
+                Ok(status(&site, false, Some(&credential)))
             })
         }
         pub fn connection_check(&self, operation_id: String) -> Result<TaskHandle<ConnectionStatus>, AppError> {
@@ -232,15 +276,7 @@ mod connected_host {
                         .as_str()
                         .ok_or_else(|| AppError::new("invalid_data", "站点连接状态无效。"))?;
                     if server_state == "approved" {
-                        credential.account_scope = Some(
-                            value["accountScope"]
-                                .as_str()
-                                .filter(|scope| !scope.is_empty() && scope.len() <= 200)
-                                .ok_or_else(|| {
-                                    AppError::new("invalid_data", "站点未返回已认证账号范围。")
-                                })?
-                                .into(),
-                        );
+                        credential.account_scope = Some(account_scope(&value)?);
                         credential.expires_at = value["expiresAt"]
                             .as_i64()
                             .ok_or_else(|| AppError::new("invalid_data", "站点连接日期无效。"))?;

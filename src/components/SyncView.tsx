@@ -23,10 +23,12 @@ const conflictFields: Record<string, string> = {
 export function SyncView({
   onChanged,
   refreshKey = 0,
+  autoConnect = false,
   meteredAudio,
 }: {
   onChanged: () => void;
   refreshKey?: number;
+  autoConnect?: boolean;
   meteredAudio?: { localBytes: number; limitBytes: number };
 }) {
   const { mobile } = useRuntimeFeatures();
@@ -54,6 +56,9 @@ export function SyncView({
   useEffect(() => {
     refresh().catch((e) => setError(message(e)));
   }, [refresh, refreshKey]);
+  useEffect(() => {
+    if (connection?.state === "connected") setError("");
+  }, [connection?.state]);
   async function run(
     command: "connection_start" | "connection_check",
     replace = false,
@@ -164,7 +169,7 @@ export function SyncView({
   const stateNames: Record<string, string> = {
     disconnected: "尚未连接",
     pending: "等待浏览器批准",
-    request_unconfirmed: "站点尚未确认连接请求，请检查任务结果后重试",
+    request_unconfirmed: autoConnect ? "联网后或返回应用时会自动重试" : "站点尚未确认连接请求，请重试",
     connected: "已保存账号连接",
     expired: "连接已过期",
     rejected: "请求已拒绝",

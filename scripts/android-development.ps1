@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $svlAndroid = Get-SvlAndroidEnvironment -ConfigPath $ConfigPath
 Show-SvlAndroidEnvironment $svlAndroid
 if ($Mode -eq 'Check') { exit 0 }
-$svlNames = @('JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'NDK_HOME', 'RUSTUP_TOOLCHAIN', 'PATH')
+$svlNames = @('JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'NDK_HOME', 'RUSTUP_TOOLCHAIN', 'PATH', 'SVL_ANDROID_TICKET')
 $svlPrevious = @{}
 foreach ($svlName in $svlNames) { $svlPrevious[$svlName] = [Environment]::GetEnvironmentVariable($svlName, 'Process') }
 Push-Location $svlAndroid.Workspace
@@ -45,6 +45,9 @@ try {
         if (Test-Path -LiteralPath (Join-Path $svlAndroid.GeneratedProject 'settings.gradle')) { throw 'Android project already exists; initialization does not overwrite maintained sources.' }
         $svlArgs = @('android', 'init', '--skip-targets-install', '--ci')
     } elseif ($Mode -in @('Build', 'Apk')) {
+        . (Join-Path $PSScriptRoot 'android-registration.ps1')
+        $env:SVL_ANDROID_TICKET = New-SvlAndroidRegistration
+        if ($env:SVL_ANDROID_TICKET) { Write-Host 'Personal APK: automatic device registration enabled.' }
         $svlArgs = @('android', 'build', '--debug', '--target', 'aarch64', '--apk', '--features', 'mobile')
     } else {
         # USB reverse is a development transport only. The installed app is independent.

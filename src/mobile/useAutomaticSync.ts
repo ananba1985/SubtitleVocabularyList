@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { call, message, terminal, uid, waitTask } from "../api";
 import type { TaskUpdate } from "../taskUpdates";
 
-/** Foreground only, opt in, coalesced saves. The Rust engine owns all exchanges. */
+/** Personal builds connect in the foreground. Data exchange remains opt-in. */
 export function useAutomaticSync(ready: boolean, changed: () => void) {
   const trigger = useRef(() => {});
   const onChanged = useRef(changed);
@@ -29,9 +29,26 @@ export function useAutomaticSync(ready: boolean, changed: () => void) {
       running = true;
       let waiting = true;
       try {
-        const [device, settings, tasks] = await Promise.all([
+        const [initial, settings, tasks] = await Promise.all([
           call("device_sync_get"), call("settings_get"), call("tasks_list"),
         ]);
+        let device = initial;
+        if (!disposed && device.autoConnect && !settings.offlineMode && !document.hidden &&
+            device.network.foreground && device.network.connected &&
+            !tasks.some((task) => task.kind === "site_connection" && !terminal(task))) {
+          setNotice("正在自动连接电脑使用的账号…");
+          try {
+            const task = await call("connection_start", { operationId: uid(), replace: false });
+            await waitTask(task);
+            device = await call("device_sync_get");
+            if (!disposed) setNotice("");
+          } catch (error) {
+            if (!disposed) setNotice(message(error));
+            return;
+          } finally {
+            if (!disposed) onChanged.current();
+          }
+        }
         if (disposed || !device.preferences.autoSync || !device.currentAccount || device.bindingRequired) {
           requested = false;
           episodes.clear();
@@ -74,7 +91,8 @@ export function useAutomaticSync(ready: boolean, changed: () => void) {
     };
     subscribe("mobile_resumed", request);
     subscribe<TaskUpdate>("task_updated", (task) => {
-      if (task.kind === "collection" && task.state === "succeeded") request();
+      if (task.kind === "site_connection" && task.state === "succeeded") setNotice("");
+      else if (task.kind === "collection" && task.state === "succeeded") request();
       else if (["video_index", "video_batch"].includes(task.kind) && task.state === "succeeded") {
         const studies = Array.isArray(task.result) ? task.result : [task.result];
         for (const study of studies) {

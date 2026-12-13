@@ -3,8 +3,8 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-DEV-ANDROID-001 |
-| 文档版本 | 0.9 |
-| 更新日期 | 2026-12-12 |
+| 文档版本 | 0.10 |
+| 更新日期 | 2026-12-13 |
 | 状态 | 本机 APK 导出入口已接入，待评审。P0 与 0.26.0 P1 已接入，必要 Windows／Android 构建与真机正常流程通过；外部服务和发布边界另记 |
 | 依据 | [Android PRD](../requirements/android-PRD.md)、[架构与开发设计](../design/android-architecture.md)、[开发计划](../planning/android-development-plan.md) |
 
@@ -122,7 +122,9 @@ Windows 和 Android 从同一仓库构建。收录、合并、复习和同步等
 
 每次开发启动／debug 构建先由 `scripts/prepare-android-assets.mjs` 从共用 `.tools/release-dictionaries` 清单校验并暂存通用词库及许可，不读取个人 Data。Gradle 将 `.local/android-assets` 编入 APK；Android 在后台线程校验并原子安装资源到私有 files 目录，准备后再提供离线查询。实际设备结果以 [Android 验证记录](../testing/android-results.md) 为准。
 
-0.18.0 的手机账号页复用 `SyncView`，HTTP、分片、差量和完整学习历史均走原 Rust 实现；只在 `MobilePlatformPlugin` 适配 Keystore、浏览器及网络状态。开发时在“我的”保存站点／设备名，发起请求、打开系统浏览器核对连接码，批准后返回检查连接，再确认本机资料归属。自动同步默认关闭；原声默认等待不计费网络，0.24.0 的单次授权和字节额度见 Android 设计第 7 节。断开连接保留本地资料，测试资料和真实账号批准结果分别记录；未连接真机时不能以本地合成凭据代替实际授权证据。
+AND-FR-15 自用版直接运行 `生成APK.cmd`。当前 Windows 用户有 `SubtitleVocabularyList.Android.Personal` 密钥时，脚本为本次 APK 生成一次注册签名。首次联网自动连接，覆盖安装保留有效连接。自用包仅供本人安装，同一包清除数据重装后如已用过注册名额，可使用普通连接流程。其他机器没有此密钥时照常生成普通包。
+
+普通包在“我的”发起请求，打开浏览器核对连接码，批准后返回检查连接，再确认本机资料归属。两种方式均复用 `SyncView`、Keystore 和 Rust 传输。资料自动同步默认关闭，原声默认等待不计费网络。断开连接保留本地资料。
 
 ## 7 OCR 构建与当前手机使用
 
@@ -164,3 +166,4 @@ Windows 和 Android 从同一仓库构建。收录、合并、复习和同步等
 | 0.7 | 2026-10-23 | 补 P1 共享页面／命令及原生适配维护入口、统一音频 IPC 与具名证据边界 |
 | 0.8 | 2026-12-12 | 增加单文件 APK 生成入口、签名与更新条件，说明共享代码的维护边界 |
 | 0.9 | 2026-12-12 | 说明独立英语水平测试的共享前端边界 |
+| 0.10 | 2026-12-13 | 补充自用版打包与首次连接行为，待评审 |

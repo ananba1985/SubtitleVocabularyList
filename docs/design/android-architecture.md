@@ -3,8 +3,8 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | DOC-ARC-ANDROID-001 |
-| 文档版本 | 0.16 |
-| 更新日期 | 2026-12-12 |
+| 文档版本 | 0.17 |
+| 更新日期 | 2026-12-13 |
 | 状态 | 独立运行与共享核心架构已确认；P0 与 0.26.0 P1 已接入，正常结果见专项记录；服务及未测条件另列 |
 | 依据 | [Android PRD](../requirements/android-PRD.md)、[Windows 架构](architecture.md)、[数据模型](data-model.md)、[同步设计](synchronization.md) |
 | 配套 | [开发指南](../development/android-development.md)、[开发计划](../planning/android-development-plan.md) |
@@ -235,7 +235,7 @@ React 学习面板在完整译文布局经过两次绘制帧后报告可见性�
 
 AND-FR-22 沿用独立 `svl-prepared-1` 契约、账号隔离的 D1 元数据与 R2 完整版本。手机按视频 SHA-256 匹配，用本机私有 VTT 和 Media3 显示字幕。0.35.0 将打开视频和目录索引完成事件接入已授权的前台自动同步。接收端写入逐句译文及词义，允许更新先前同步的缓存，保留个人收录快照。详见[准备资料设计](prepared-episodes.md)和[验证记录](../testing/prepared-episode-results.md)。原词库同步协议不变。
 
-设备请求、真实浏览器批准、轮询、账号范围与过期继续使用现有连接协议；手机设备名可区分。浏览器返回优先用用户回到应用后的状态检查，不为方便另造密码登录或要求服务器重写 OAuth。必要服务改动另记录，当前不假设要新部署。[现有连接和传输](synchronization.md)
+AND-FR-15 自用版复用[站点设备请求](synchronization.md)。打包时用当前 Windows 用户的本机密钥签署一次注册请求，APK 只携带请求编号和签名。Android 仅在默认站点使用它，手机自己生成设备令牌。首次启动、恢复联网、取消手动离线或返回前台时，`useAutomaticSync` 在检查自动同步开关之前按 `autoConnect` 发起连接。请求未确认时复用本机令牌，服务端直接返回账号后绑定尚无归属的本机资料。已有有效连接优先。主动断开、手动换账号或注册已被占用时转入原浏览器批准流程。
 
 连接编排取得凭据后，Rust reqwest 完成原完整同步、分片、差量、原声及回执；Keystore 仅保护凭据持久化。HTTP 在工作线程执行，不跨网络占用数据库锁。原生凭据接口只向 Rust 注册，前端能力权限排除其直接调用；Kotlin 不实现第二份 /api/svl 客户端。[Android 密码学建议](https://developer.android.com/privacy-and-security/cryptography)
 
@@ -311,3 +311,4 @@ Android 在首次连接和换账号后都须明确确认当前手机全部资料
 | 0.14 | 2026-12-11 | 对齐 AND-FR-14、AND-FR-16 的任务和设置布局 |
 | 0.15 | 2026-12-12 | 更新 Android 播放队列、全屏原生字幕操作及计时边界，对应 AND-FR-09 至 11 |
 | 0.16 | 2026-12-12 | AND-FR-22 增加自动匹配剧集和共享缓存更新 |
+| 0.17 | 2026-12-13 | AND-FR-15 自用版自动注册和首次账号绑定，待评审 |

@@ -29,6 +29,7 @@ pub struct DeviceNetwork {
 #[serde(rename_all = "camelCase")]
 pub struct DeviceSyncState {
     pub preferences: DeviceSyncPreferences,
+    pub auto_connect: bool,
     pub bound_account: Option<String>,
     pub current_account: Option<String>,
     pub binding_required: bool,
@@ -55,6 +56,24 @@ fn write<T: Serialize>(store: &Store, key: &str, value: &T) -> Result<(), AppErr
 }
 pub(crate) fn preferences(store: &Store) -> Result<DeviceSyncPreferences, AppError> {
     Ok(read(store, "android.syncPreferences")?.unwrap_or_default())
+}
+pub(crate) fn registration(store: &Store, site: &str) -> Result<Option<(&'static str, &'static str)>, AppError> {
+    if !cfg!(target_os = "android") || site != crate::application::DEFAULT_SITE
+        || read::<bool>(store, "android.manualConnection")?.unwrap_or(false) {
+        return Ok(None);
+    }
+    Ok(option_env!("SVL_ANDROID_TICKET").and_then(|value| value.split_once('.')))
+}
+
+pub(crate) fn use_manual_connection(store: &Store) -> Result<(), AppError> {
+    write(store, "android.manualConnection", &true)
+}
+
+pub(crate) fn bind_personal_account(store: &Store, site: &str, scope: &str) -> Result<(), AppError> {
+    if read::<String>(store, "android.libraryAccount")?.is_none() {
+        write(store, "android.libraryAccount", &format!("{site}|{scope}"))?;
+    }
+    Ok(())
 }
 pub(crate) fn device_name(app: &Application) -> Result<String, AppError> {
     #[cfg(target_os = "android")]
@@ -107,6 +126,7 @@ impl Application {
         let ready_audio_bytes=paths.iter().filter_map(|path|std::fs::metadata(self.store.root().join(path)).ok()).map(|m|m.len()).sum();
         Ok(DeviceSyncState {
             preferences: preferences(&self.store)?,
+            auto_connect: current_account.is_none() && registration(&self.store, &site)?.is_some(),
             binding_required: current_account.is_some() && current_account != bound_account,
             bound_account, current_account, network: network()?, last_completed_at, ready_audio, missing_audio,
             ready_audio_bytes, metered_audio_limit_bytes:crate::sync_limits::MAX_AUDIO_BYTES as u64,
@@ -134,6 +154,9 @@ impl Application {
         let _guard = self.sync_guard.try_lock().map_err(|_| AppError::new("sync_busy", "请先结束当前同步，再断开账号。"))?;
         let _connection = self.connection_guard.lock().map_err(|_| AppError::new("internal_error", "账号状态不可用。"))?;
         let site = site_origin(&self.settings()?.site_url)?;
+        if registration(&self.store, &site)?.is_some() {
+            use_manual_connection(&self.store)?;
+        }
         credentials::remove(self.store.root(), &site)
     }
 }

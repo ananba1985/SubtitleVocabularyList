@@ -204,6 +204,14 @@ fn text_codec(codec: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+pub(crate) fn track_output(codec: &str) -> Option<(&'static str, &'static str, bool)> {
+    match codec {
+        "hdmv_pgs_subtitle" => Some(("sup", "copy", true)),
+        "dvd_subtitle" | "dvb_subtitle" => Some(("mks", "copy", true)),
+        _ => text_codec(codec).map(|(ext, encoder)| (ext, encoder, false)),
+    }
+}
+
 fn staged_track(directory: &Path, extension: &str) -> Result<tempfile::TempPath, AppError> {
     Ok(tempfile::Builder::new()
         .prefix("extract-")
@@ -249,10 +257,38 @@ pub fn prepare_local(
     flag: &AtomicBool,
     progress: &dyn Fn(&str, usize, usize),
 ) -> Result<SubtitleBundle, AppError> {
+    prepare_imported(
+        tools,
+        input,
+        root,
+        media_hash,
+        selected_external,
+        flag,
+        progress,
+        None,
+    )
+}
+
+pub(crate) fn prepare_imported(
+    tools: &MediaTools,
+    input: &Path,
+    root: &Path,
+    media_hash: &str,
+    selected_external: Option<&Path>,
+    flag: &AtomicBool,
+    progress: &dyn Fn(&str, usize, usize),
+    prepared: Option<&media::PreparedMedia>,
+) -> Result<SubtitleBundle, AppError> {
     let hash = media_hash.to_owned();
     let directory = root.join("subtitles").join(&hash);
     std::fs::create_dir_all(&directory)?;
-    let probe = media::probe(tools, input, flag)?;
+    let fresh;
+    let probe = if let Some(batch) = prepared {
+        &batch.probe
+    } else {
+        fresh = media::probe(tools, input, flag)?;
+        &fresh
+    };
     let tracks: Vec<_> = probe
         .streams
         .iter()
@@ -276,39 +312,36 @@ pub fn prepare_local(
         .trim()
         .to_owned();
         let lang = language(&title);
-        let (extension, codec, image_track) = match text_codec(&track.codec_name) {
-            Some((extension, codec)) => (extension, codec, false),
-            None => match track.codec_name.as_str() {
-                "hdmv_pgs_subtitle" => ("sup", "copy", true),
-                "dvd_subtitle" | "dvb_subtitle" => ("mks", "copy", true),
-                _ => {
-                    bundle.warnings.push(format!(
-                        "字幕轨 {}（{}）保留在原视频中，尚未取得可对齐文字。",
-                        track.index, track.codec_name
-                    ));
-                    continue;
-                }
-            },
+        let Some((extension, codec, image_track)) = track_output(&track.codec_name) else {
+            bundle.warnings.push(format!(
+                "字幕轨 {}（{}）保留在原视频中，尚未取得可对齐文字。",
+                track.index, track.codec_name
+            ));
+            continue;
         };
         let result = (|| {
             let path = staged_track(&directory, extension)?;
-            media::run_tool(
-                &tools.ffmpeg,
-                &[
-                    "-nostdin".into(),
-                    "-y".into(),
-                    "-v".into(),
-                    "error".into(),
-                    "-i".into(),
-                    input.to_string_lossy().into_owned(),
-                    "-map".into(),
-                    format!("0:{}", track.index),
-                    "-c:s".into(),
-                    codec.into(),
-                    path.to_string_lossy().into_owned(),
-                ],
-                flag,
-            )?;
+            if let Some(raw) = prepared.and_then(|p| p.tracks.get(&track.index)) {
+                std::fs::copy(raw, &path)?;
+            } else {
+                media::run_tool(
+                    &tools.ffmpeg,
+                    &[
+                        "-nostdin".into(),
+                        "-y".into(),
+                        "-v".into(),
+                        "error".into(),
+                        "-i".into(),
+                        input.to_string_lossy().into_owned(),
+                        "-map".into(),
+                        format!("0:{}", track.index),
+                        "-c:s".into(),
+                        codec.into(),
+                        path.to_string_lossy().into_owned(),
+                    ],
+                    flag,
+                )?;
+            }
             let track_asset = if image_track {
                 if std::fs::metadata(&path)?.len() == 0 {
                     return Err(AppError::new("invalid_data", "未取得图片字幕数据。"));
@@ -327,6 +360,20 @@ pub fn prepare_local(
                     time_offset_ms: 0,
                     provenance: None,
                 }
+            } else if let Some(batch) = prepared.filter(|p| {
+                p.media.text_source == "embedded_text"
+                    && p.media.subtitle_stream == Some(track.index)
+            }) {
+                asset_from_cues(
+                    root,
+                    &path,
+                    lang,
+                    &title,
+                    "embedded",
+                    Some(track.index),
+                    &track.codec_name,
+                    batch.media.segments.clone(),
+                )?
             } else {
                 asset(
                     tools,
@@ -488,7 +535,19 @@ pub(crate) fn asset(
     let _ = std::fs::remove_file(work.join(format!("external-input.{extension}")));
     let _ = std::fs::remove_file(work.join("original-subtitles.srt"));
     let _ = std::fs::remove_dir(&work);
-    let mut cues = result?;
+    asset_from_cues(root, path, lang, title, origin, index, format, result?)
+}
+
+fn asset_from_cues(
+    root: &Path,
+    path: &Path,
+    lang: &str,
+    title: &str,
+    origin: &str,
+    index: Option<usize>,
+    format: &str,
+    mut cues: Vec<Segment>,
+) -> Result<SubtitleAsset, AppError> {
     cues.sort_by_key(|c| (c.start_ms, c.end_ms));
     let zh = cues.iter().any(|c| c.text.chars().any(han));
     let en = cues.iter().any(|c| english_text(&c.text).is_some());

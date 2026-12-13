@@ -20,15 +20,21 @@ struct Engine {
 }
 
 impl Engine {
-    fn open(path: &Path, data: &Path) -> Option<Self> {
+    fn open(path: &Path, data: &Path, batch: bool) -> Option<Self> {
         let data = CString::new(data.to_str()?).ok()?;
         // SAFETY: the absolute path belongs to the packaged runtime. Signatures
         // match scripts/pgs-ocr/worker.cpp. The library outlives the handle.
         unsafe {
             let library = Library::new(path).ok()?;
-            let create = *library
-                .get::<unsafe extern "C" fn(*const c_char) -> *mut c_void>(b"pgs_create")
-                .ok()?;
+            type Create = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+            let create = if batch {
+                library
+                    .get::<Create>(b"pgs_create_batch")
+                    .or_else(|_| library.get(b"pgs_create"))
+            } else {
+                library.get::<Create>(b"pgs_create")
+            }
+            .ok()?;
             let read = *library.get::<Read>(b"pgs_read").ok()?;
             let destroy = *library.get::<Destroy>(b"pgs_destroy").ok()?;
             let handle = create(data.as_ptr());
@@ -82,7 +88,7 @@ pub(super) struct Pool {
 }
 
 impl Pool {
-    pub(super) fn start(tools: &MediaTools) -> Option<Self> {
+    pub(super) fn start(tools: &MediaTools, batch: bool) -> Option<Self> {
         let data = tools.pgs_tessdata.as_deref()?;
         let mut dll = tools.tesseract.with_file_name("svl-pgs.dll");
         if cfg!(debug_assertions) && !dll.is_absolute() {
@@ -93,7 +99,8 @@ impl Pool {
         if !dll.is_absolute() || !dll.is_file() || !data.join("eng.traineddata").is_file() {
             return None;
         }
-        let count = thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2).min(12));
+        let batch = batch && data.join("eng_fast.traineddata").is_file();
+        let count = thread::available_parallelism().map_or(1, |n| n.get());
         let (jobs, incoming) = mpsc::sync_channel::<Job>(count);
         let incoming = Arc::new(Mutex::new(incoming));
         let mut workers = Vec::new();
@@ -102,13 +109,13 @@ impl Pool {
             let worker = thread::Builder::new()
                 .name("pgs-ocr".into())
                 .spawn(move || {
-                    let mut engine = Engine::open(&dll, &data);
+                    let mut engine = Engine::open(&dll, &data, batch);
                     loop {
                         // Release the queue lock before resizing or recognizing.
                         let Ok(job) = incoming.lock().unwrap().recv() else {
                             break;
                         };
-                        let (image, lines) = prepare_pgs_image(job.image);
+                        let (image, lines) = prepare_pgs_image(job.image, batch);
                         let result = engine.as_mut().and_then(|e| e.recognize(&image, lines));
                         let _ = job.reply.send(result.ok_or((image, lines)));
                     }
@@ -127,7 +134,7 @@ impl Pool {
     }
 
     pub(super) fn capacity(&self) -> usize {
-        self.workers.len() * 2
+        self.workers.len()
     }
 
     pub(super) fn submit(&self, image: GrayImage) -> Result<mpsc::Receiver<Reply>, GrayImage> {

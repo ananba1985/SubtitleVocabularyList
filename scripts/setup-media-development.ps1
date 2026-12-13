@@ -35,5 +35,7 @@ $taskPgsData = Join-Path $taskRuntime 'pgs-tessdata'
 New-Item -ItemType Directory -Path $taskPgsData -Force | Out-Null
 $taskBestData = Get-MediaDownload 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/4.1.0/eng.traineddata' 'eng-best-4.1.0.traineddata' '8280AED0782FE27257A68EA10FE7EF324CA0F8D85BD2FD145D1C2B560BCB66BA'
 Copy-Item -LiteralPath $taskBestData -Destination (Join-Path $taskPgsData 'eng.traineddata')
+$taskFastData = Get-MediaDownload 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata' 'eng-fast-4.1.0.traineddata' '7D4322BD2A7749724879683FC3912CB542F19906C83BCC1A52132556427170B2'
+Copy-Item -LiteralPath $taskFastData -Destination (Join-Path $taskPgsData 'eng_fast.traineddata')
 Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/4.1.0/LICENSE -OutFile (Join-Path $taskPgsData 'LICENSE') -TimeoutSec 30
 Write-Output "Media runtime: $taskRuntime"

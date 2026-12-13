@@ -150,39 +150,62 @@ impl Store {
         Ok(())
     }
 
-    fn translation_items(&self, source: &str, include_existing: bool) -> Result<Vec<Item>, AppError> {
-        // Use the same dictionary, OCR and known-word filters as local preparation.
-        let mut missing: HashSet<_> = self
-            .explanation_work(Some(source))?
-            .into_iter()
-            .filter(|v| v.kind != "sentence")
-            .map(|v| (v.kind, v.text))
-            .collect();
-        let db = self.connection()?;
-        let mut query = db.prepare(
-            "SELECT e.text, t.sentence IS NULL, o.kind, o.candidate_key, x.target IS NOT NULL
-             FROM examples e JOIN occurrences o ON o.example_id=e.id AND o.source_id=e.source_id
-             LEFT JOIN sentence_translations t ON t.sentence=trim(e.text)
-             LEFT JOIN explanations x ON x.target=o.candidate_key AND x.context=''
-             WHERE e.source_id=? AND e.archived=0 ORDER BY e.start_ms,e.id,o.token_start",
-        )?;
-        let mut rows = query.query([source])?;
+    fn translation_items(
+        &self,
+        source: &str,
+        include_existing: bool,
+    ) -> Result<Vec<Item>, AppError> {
+        // One indexed pass over this episode. The general preparation queue
+        // ranks occurrences across the library, which is unnecessary here.
         let mut items = Vec::new();
-        let mut words = Vec::new();
+        let mut candidates = Vec::new();
         let mut seen = HashSet::new();
         let mut seen_words = HashSet::new();
-        while let Some(row) = rows.next()? {
-            let original: String = row.get(0)?;
-            let sentence = original.trim();
-            // Known words can still be part of a missing subtitle for playback.
-            let untranslated: bool = row.get(1)?;
-            if (untranslated || include_existing) && !sentence.is_empty() && seen.insert(sentence.to_owned()) {
-                items.push(Item::new(source, "sentence", sentence, "", untranslated));
+        {
+            let db = self.connection()?;
+            if !db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sources WHERE id=? AND corpus_path IS NOT NULL)",
+                [source],
+                |row| row.get::<_, bool>(0),
+            )? {
+                return Err(AppError::new("not_found", "剧集预习资料不存在。"));
             }
-            let key: (String, String) = (row.get(2)?, row.get(3)?);
-            let missing_word = missing.remove(&key);
-            if (missing_word || (include_existing && row.get::<_, bool>(4)?)) && seen_words.insert(key.clone()) {
-                words.push(Item::new(source, &key.0, &key.1, sentence, missing_word));
+            let mut query = db.prepare_cached(
+                "SELECT e.text, t.sentence IS NULL, o.kind, o.candidate_key, x.meaning, k.key IS NULL
+                 FROM occurrences o JOIN examples e ON e.id=o.example_id AND e.source_id=o.source_id
+                 LEFT JOIN sentence_translations t ON t.sentence=trim(e.text)
+                 LEFT JOIN explanations x ON x.target=o.candidate_key AND x.context=''
+                 LEFT JOIN settings k ON k.key=?2 || o.kind || ':' || o.candidate_key
+                 WHERE o.source_id=?1 AND e.archived=0 ORDER BY e.start_ms,e.id,o.token_start",
+            )?;
+            let mut rows = query.query([source, crate::known_targets::PREFIX])?;
+            while let Some(row) = rows.next()? {
+                let original: String = row.get(0)?;
+                let sentence = original.trim();
+                let untranslated: bool = row.get(1)?;
+                if (untranslated || include_existing)
+                    && !sentence.is_empty()
+                    && seen.insert(sentence.to_owned())
+                {
+                    items.push(Item::new(source, "sentence", sentence, "", untranslated));
+                }
+                let key: (String, String) = (row.get(2)?, row.get(3)?);
+                if seen_words.insert(key.clone()) {
+                    let meaning = row.get::<_, Option<String>>(4)?;
+                    let unknown = row.get::<_, bool>(5)?;
+                    candidates.push((key, sentence.to_owned(), meaning, unknown));
+                }
+            }
+        }
+        // Dictionary lookups may themselves read the store. Release the query first.
+        let mut words = Vec::new();
+        for ((kind, text), sentence, meaning, unknown) in candidates {
+            let missing = unknown
+                && !meaning.as_deref().is_some_and(Explanation::valid_meaning)
+                && self.dictionary_explanation(&text)?.is_none()
+                && self.ocr_dictionary_explanation(&text)?.is_none();
+            if missing || (include_existing && meaning.is_some()) {
+                words.push(Item::new(source, &kind, &text, &sentence, missing));
             }
         }
         items.extend(words);

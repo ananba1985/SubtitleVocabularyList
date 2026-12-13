@@ -197,31 +197,9 @@ pub(crate) fn file_hash_until(
     Ok(format!("{:x}", hash.finalize()))
 }
 
-// Only the next video is read ahead. Never use a speculative digest if the
-// file changed during hashing or while the previous episode was being imported.
-pub(crate) struct VideoDigest {
-    stamp: (u64, std::time::SystemTime),
-    digest: String,
-}
-
-impl VideoDigest {
-    fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
-        let meta = std::fs::metadata(path).ok()?;
-        Some((meta.len(), meta.modified().ok()?))
-    }
-
-    pub(crate) fn prefetch(path: &Path, cancelled: &AtomicBool) -> Option<Self> {
-        let stamp = Self::stamp(path)?;
-        let digest = file_hash_until(path, || {
-            cancelled.load(std::sync::atomic::Ordering::Relaxed)
-        })
-        .ok()?;
-        Some(Self { stamp, digest })
-    }
-
-    pub(crate) fn current(self, path: &Path) -> Option<String> {
-        (Self::stamp(path)? == self.stamp).then_some(self.digest)
-    }
+pub(crate) fn video_stamp(path: &Path) -> Result<(u64, std::time::SystemTime), AppError> {
+    let meta = std::fs::metadata(path)?;
+    Ok((meta.len(), meta.modified()?))
 }
 
 pub fn video_inputs(paths: &[String]) -> Result<Vec<PathBuf>, AppError> {
@@ -307,6 +285,10 @@ impl Store {
         let now = Utc::now().timestamp_millis();
         let mut connection = self.connection()?;
         let transaction = connection.transaction()?;
+        let mut insert = transaction.prepare_cached(
+            "INSERT OR IGNORE INTO occurrences(id,source_id,example_id,candidate_key,raw_text,token_start,token_end,kind) VALUES (?,?,?,?,?,?,?,?)",
+        )?;
+        let mut text = transaction.prepare_cached("SELECT text FROM examples WHERE id=?")?;
         for segment in &imported.segments {
             let example = ExampleInput {
                 text: segment.text.replace("\r\n", "\n").replace('\r', "\n"),
@@ -317,15 +299,13 @@ impl Store {
                 ..Default::default()
             };
             let example_id = vocabulary::insert_example(&transaction, &example, now)?;
-            let saved_text: String = transaction.query_row(
-                "SELECT text FROM examples WHERE id=?",
-                [&example_id],
-                |row| row.get(0),
-            )?;
+            let saved_text: String = text.query_row([&example_id], |row| row.get(0))?;
             for token in tokens(&saved_text, &*self.base_dictionary()?)? {
-                transaction.execute("INSERT OR IGNORE INTO occurrences(id,source_id,example_id,candidate_key,raw_text,token_start,token_end,kind) VALUES (?,?,?,?,?,?,?,?)",params![Uuid::new_v4().to_string(),id,example_id,token.key,token.raw,token.start as i64,token.end as i64,token.kind])?;
+                insert.execute(params![Uuid::new_v4().to_string(),id,example_id,token.key,token.raw,token.start as i64,token.end as i64,token.kind])?;
             }
         }
+        drop(insert);
+        drop(text);
         transaction.execute("UPDATE sources SET corpus_path=?,audio_path=?,text_source=?,imported_at=?,duration_ms=? WHERE id=?",params![corpus_path.to_string_lossy(),imported.audio_path.to_string_lossy(),imported.text_source,now,imported.duration_ms,id])?;
         // Publish the source and its preparation policy in the same transaction.
         if offline || self.pending_offline.contains(input_path) {

@@ -474,23 +474,58 @@ impl Application {
             let mut episodes = Vec::new();
             let mut included = HashSet::new();
             let mut reused = 0;
-            let mut processing_ms = 0u64;
             let mut batch = ImportBatch::new(&store)?;
             let mut cached_paths = Vec::new();
+            let offline = offline_directory.is_some();
+            let workers = std::thread::available_parallelism()
+                .map_or(1, |n| n.get().div_ceil(4)).min(6).min(total);
+            let focus = AtomicUsize::new(usize::MAX);
+            let started = std::time::Instant::now();
+            context.progress("probe", 0, total, "正在检查音轨和字幕，安排并行任务");
+            let (runtime, early) = media::ImportRuntime::plan(
+                &tools, &inputs, workers, options.as_ref(), &context.cancelled,
+            );
             let processing = std::thread::scope(|scope| {
-                let mut next: Option<std::thread::ScopedJoinHandle<Option<corpus::VideoDigest>>> = None;
+                // Only the coordinator publishes assets, changes the library and
+                // advances progress. Workers own disposable per-video directories.
+                let prepare = |index: usize| {
+                    let path = &inputs[index];
+                    let progress = |stage: &str, current: usize, count: usize| {
+                        if focus.load(Ordering::Relaxed) == index {
+                            report_import(&context, path, stage, current, count);
+                        }
+                    };
+                    let stamp = corpus::video_stamp(path)?;
+                    let prepared = prepare_import(&store, &tools, path, options.as_ref(), offline,
+                        &context, &runtime, &progress)?;
+                    Ok::<_, AppError>((stamp, prepared))
+                };
+                let mut pending = HashMap::new();
+                let launch = |index: usize| std::thread::Builder::new()
+                    .name("video-import".into())
+                    .spawn_scoped(scope, move || prepare(index));
+                for index in early {
+                    context.check_cancelled()?;
+                    pending.insert(index, launch(index));
+                }
                 for (index, path) in inputs.iter().enumerate() {
                     context.check_cancelled()?;
-                    let started = std::time::Instant::now();
-                    context.progress("file", index, total, &format!("正在准备 {}", path.file_name().unwrap_or_default().to_string_lossy()));
-                    let prefetched = next.take().and_then(|job| job.join().ok().flatten());
-                    let cancelled = &context.cancelled;
-                    next = inputs.get(index + 1).and_then(|video| {
-                        std::thread::Builder::new().name("video-hash".into())
-                            .spawn_scoped(scope, move || corpus::VideoDigest::prefetch(video, cancelled)).ok()
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    context.progress("file", index, total, &format!("正在准备 {name}"));
+                    focus.store(index, Ordering::Relaxed);
+                    for i in index..(index + workers).min(total) {
+                        pending.entry(i).or_insert_with(|| launch(i));
+                    }
+                    let outcome = match pending.remove(&index).unwrap() {
+                        Ok(job) => job.join().unwrap_or_else(|_| Err(AppError::new("internal_error", "视频准备线程已退出。"))),
+                        Err(_) => prepare(index),
+                    }.and_then(|(stamp, prepared)| {
+                        context.check_cancelled()?;
+                        if corpus::video_stamp(path)? != stamp {
+                            return Err(changed_video());
+                        }
+                        finish_import(&store, &tools, path, offline, &context, &mut batch, prepared)
                     });
-                    let outcome = import_one(&store, &tools, path, options.as_ref(), offline_directory.is_some(),
-                        &context, &mut batch, prefetched);
                     context.check_cancelled()?;
                     match outcome {
                         Ok((source, cached)) => {
@@ -514,9 +549,6 @@ impl Application {
                             } else if !source.offline_translation {
                                 preparation_requested.store(true,Ordering::Relaxed);
                             }
-                            if !cached {
-                                processing_ms += started.elapsed().as_millis() as u64;
-                            }
                             completed.push(source);
                         },
                         Err(error) if error.code=="cancelled"=>return Err(error),
@@ -524,7 +556,7 @@ impl Application {
                     }
                     context.partial_result(json!({
                         "sources": completed, "failures": failures, "translationFiles": translation_files,
-                        "reused": reused, "processingMs": processing_ms, "finishedAt": chrono::Utc::now().timestamp_millis()
+                        "reused": reused, "batchMs": started.elapsed().as_millis() as u64, "finishedAt": chrono::Utc::now().timestamp_millis()
                     }));
                     context.progress("file",index+1,total,&format!("已完成 {}，失败 {}",completed.len(),failures.len()));
                 }
@@ -877,7 +909,6 @@ fn provider_error(error: reqwest::Error) -> AppError {
 }
 
 struct ImportBatch {
-    ocr: media::PgsOcr,
     previous: HashMap<String, crate::episode_removal::PreviousVideo>,
     added: HashSet<String>,
 }
@@ -888,7 +919,6 @@ impl ImportBatch {
         // against active episodes after acquiring the import lock.
         let previous = store.videos_before_import()?;
         Ok(Self {
-            ocr: Default::default(),
             previous,
             added: HashSet::new(),
         })
@@ -907,21 +937,57 @@ impl ImportBatch {
     }
 }
 
-fn import_one(
+struct PendingVideo {
+    workspace: tempfile::TempDir,
+    prepared: media::PreparedMedia,
+    fingerprint: String,
+    warning: Option<String>,
+}
+
+enum VideoState {
+    Cached(SourceSummary),
+    New(Box<PendingVideo>),
+}
+
+enum PreparedImport {
+    Player(SourceSummary),
+    Video {
+        digest: String,
+        external: Option<PathBuf>,
+        state: VideoState,
+    },
+}
+
+fn changed_video() -> AppError {
+    AppError::new(
+        "resource_changed",
+        "导入期间视频或字幕文件已变化，请等待文件准备完成后重新导入。已有资料保留。",
+    )
+}
+
+fn report_import(context: &TaskContext, path: &Path, stage: &str, current: usize, total: usize) {
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    let label = stage_name(stage);
+    let detail = if total > 1 {
+        format!(" {current} / {total}")
+    } else {
+        String::new()
+    };
+    context.message(stage, &format!("{file} · {label}{detail}"));
+}
+
+fn prepare_import(
     store: &Store,
     tools: &MediaTools,
     path: &Path,
     options: Option<&media::ImportOptions>,
     offline: bool,
     context: &TaskContext,
-    batch: &mut ImportBatch,
-    prefetched: Option<corpus::VideoDigest>,
-) -> Result<(SourceSummary, bool), AppError> {
+    runtime: &media::ImportRuntime,
+    progress: &dyn Fn(&str, usize, usize),
+) -> Result<PreparedImport, AppError> {
     let cancelled = || context.cancelled.load(Ordering::Relaxed);
-    let video_digest = match prefetched.and_then(|hash| hash.current(path)) {
-        Some(hash) => hash,
-        None => corpus::file_hash_until(path, cancelled)?,
-    };
+    let video_digest = corpus::file_hash_until(path, cancelled)?;
     context.check_cancelled()?;
     // The player's folder prompt has no track overrides. Recheck after acquiring
     // the import lock so we can use the playing episode's just-finished import.
@@ -943,7 +1009,7 @@ fn import_one(
         }
         let mut source = store.source(&id)?;
         source.offline_translation = true;
-        return Ok((source, true));
+        return Ok(PreparedImport::Player(source));
     }
     let default_options = media::ImportOptions::default();
     let options = options.unwrap_or(&default_options);
@@ -952,16 +1018,6 @@ fn import_one(
         .as_deref()
         .filter(|_| matches!(options.subtitle_mode.as_str(), "external" | "auto"));
     let mut options = options.resolve(path)?;
-    let progress = |stage: &str, current: usize, total: usize| {
-        let file = path.file_name().unwrap_or_default().to_string_lossy();
-        let label = stage_name(stage);
-        let detail = if total > 1 {
-            format!(" {current} / {total}")
-        } else {
-            String::new()
-        };
-        context.message(stage, &format!("{file} · {label}{detail}"));
-    };
     let mut warning = None;
     // Read the selected bytes once so an automatically discovered sibling can move during import.
     let snapshot = if let Some(subtitle) = options.external_subtitle.as_ref() {
@@ -1006,19 +1062,11 @@ fn import_one(
     };
     if let Some(mut source) = store.cached_source(&fingerprint)? {
         source.offline_translation |= offline || store.pending_offline.contains(path);
-        if store.subtitle_bundle(&source.id)?.is_none() {
-            let bundle = crate::subtitles::prepare_local(
-                tools,
-                path,
-                store.root(),
-                &video_digest,
-                explicit_external,
-                &context.cancelled,
-                &progress,
-            )?;
-            store.save_subtitle_bundle(&source.id, &bundle)?;
-        }
-        return Ok((source, true));
+        return Ok(PreparedImport::Video {
+            digest: video_digest,
+            external: explicit_external.map(Path::to_owned),
+            state: VideoState::Cached(source),
+        });
     }
     // Release staged audio, the original subtitle stream and OCR scratch files
     // at the end of this episode rather than accumulating an entire season.
@@ -1031,14 +1079,14 @@ fn import_one(
     if explicit_external.is_some() {
         resolved.subtitle_mode = "external".into();
     }
-    let mut imported = media::import_resolved_media(
+    let mut prepared = media::import_resolved_media(
         tools,
         path,
         directory,
         &resolved,
         &context.cancelled,
-        &progress,
-        &mut batch.ocr,
+        progress,
+        runtime,
     )
     .map_err(|mut error| {
         if let Some(subtitle) = explicit_external
@@ -1055,26 +1103,9 @@ fn import_one(
             .as_ref()
             .is_some_and(|hash| Some(hash) != external_digest)
     {
-        return Err(AppError::new(
-            "resource_changed",
-            "导入期间视频或字幕文件已变化，请等待文件准备完成后重新导入；已有资料保留。",
-        ));
+        return Err(changed_video());
     }
-    let mut bundle = crate::subtitles::prepare_local(
-        tools,
-        path,
-        store.root(),
-        &video_digest,
-        explicit_external,
-        &context.cancelled,
-        &progress,
-    )?;
-    bundle.warnings.extend(warning);
-    for segment in &mut imported.segments {
-        if let Some(english) = crate::subtitles::english_text(&segment.text) {
-            segment.text = english;
-        }
-    }
+    let imported = &mut prepared.media;
     if options != media::ImportOptions::default() {
         let subtitle = match imported.text_source.as_str() {
             "external_text" => format!(
@@ -1094,6 +1125,84 @@ fn import_one(
             imported.title, imported.audio_stream, subtitle
         );
     }
+    Ok(PreparedImport::Video {
+        digest: video_digest,
+        external: explicit_external.map(Path::to_owned),
+        state: VideoState::New(Box::new(PendingVideo {
+            workspace,
+            prepared,
+            fingerprint,
+            warning,
+        })),
+    })
+}
+
+fn finish_import(
+    store: &Store,
+    tools: &MediaTools,
+    path: &Path,
+    offline: bool,
+    context: &TaskContext,
+    batch: &mut ImportBatch,
+    item: PreparedImport,
+) -> Result<(SourceSummary, bool), AppError> {
+    let (video_digest, external, state) = match item {
+        PreparedImport::Player(source) => return Ok((source, true)),
+        PreparedImport::Video {
+            digest,
+            external,
+            state,
+        } => (digest, external, state),
+    };
+    let progress =
+        |stage: &str, current, total| report_import(context, path, stage, current, total);
+    let pending = match state {
+        VideoState::Cached(source) => {
+            if store.subtitle_bundle(&source.id)?.is_none() {
+                let bundle = crate::subtitles::prepare_local(
+                    tools,
+                    path,
+                    store.root(),
+                    &video_digest,
+                    external.as_deref(),
+                    &context.cancelled,
+                    &progress,
+                )?;
+                store.save_subtitle_bundle(&source.id, &bundle)?;
+            }
+            return Ok((source, true));
+        }
+        VideoState::New(pending) => pending,
+    };
+    let PendingVideo {
+        workspace,
+        prepared,
+        fingerprint,
+        warning,
+    } = *pending;
+    // A different path in the current window may have just installed these bytes.
+    if let Some(mut source) = store.cached_source(&fingerprint)? {
+        source.offline_translation |= offline || store.pending_offline.contains(path);
+        return Ok((source, true));
+    }
+    let mut bundle = crate::subtitles::prepare_imported(
+        tools,
+        path,
+        store.root(),
+        &video_digest,
+        external.as_deref(),
+        &context.cancelled,
+        &progress,
+        Some(&prepared),
+    )?;
+    bundle.warnings.extend(warning);
+    let mut imported = prepared.media;
+    for segment in &mut imported.segments {
+        if let Some(english) = crate::subtitles::english_text(&segment.text) {
+            segment.text = english;
+        }
+    }
+    let directory = workspace.path();
     std::fs::write(
         directory.join("corpus.json"),
         serde_json::to_vec_pretty(&imported)?,
@@ -1123,6 +1232,7 @@ fn stage_name(stage: &str) -> &str {
         "probe" => "检查音轨与字幕",
         "subtitles" => "正在取得本地中英字幕",
         "audio" => "提取原声音轨",
+        "demux" => "提取原声与字幕",
         "pgs_ocr" => "识别图片字幕",
         "pgs_repair" => "仅补识图片字幕缺失的片段",
         "speech_fallback" => "未取得可用英文字幕，正在转写整集语音",

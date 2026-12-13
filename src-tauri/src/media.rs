@@ -174,6 +174,9 @@ pub fn inspect(tools: &MediaTools, input: &Path) -> Result<MediaInspection, AppE
 pub struct Stream {
     pub index: usize,
     pub codec_type: String,
+    #[serde(default, skip_serializing)]
+    #[cfg_attr(feature = "ipc-types", ts(skip))]
+    start_time: Option<String>,
     #[serde(default)]
     pub codec_name: String,
     #[serde(default)]
@@ -189,6 +192,8 @@ pub struct Probe {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProbeFormat {
     pub duration: String,
+    #[serde(default)]
+    start_time: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -366,8 +371,74 @@ pub fn import_media_with_options(
         &resolved,
         cancelled,
         progress,
-        &mut PgsOcr::default(),
+        &ImportRuntime::default(),
     )
+    .map(|result| result.media)
+}
+
+pub(crate) struct PreparedMedia {
+    pub media: ImportedMedia,
+    pub probe: Probe,
+    pub tracks: HashMap<usize, PathBuf>,
+}
+
+// Demux the original AAC and subtitle assets in one pass. The per-track
+// fallback is still needed for unsupported muxers and damaged tracks.
+fn demux_batch(
+    tools: &MediaTools,
+    input: &Path,
+    audio: &Path,
+    audio_stream: &Stream,
+    probe: &Probe,
+    primary: Option<usize>,
+    cancelled: &AtomicBool,
+) -> Result<HashMap<usize, PathBuf>, AppError> {
+    let mut args = strings(&[
+        "-nostdin",
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        &input.to_string_lossy(),
+        "-map",
+        &format!("0:{}", audio_stream.index),
+        "-c:a",
+        "copy",
+        "-use_editlist",
+        "1",
+        &audio.to_string_lossy(),
+    ]);
+    let mut tracks = HashMap::new();
+    for stream in probe.streams.iter().filter(|s| s.codec_type == "subtitle") {
+        let Some((extension, codec, _)) = crate::subtitles::track_output(&stream.codec_name) else {
+            continue;
+        };
+        let path = audio.with_file_name(format!("track-{}.{extension}", stream.index));
+        let map = format!("0:{}", stream.index);
+        args.extend(strings(&[
+            "-map",
+            &map,
+            "-c:s",
+            codec,
+            &path.to_string_lossy(),
+        ]));
+        if primary == Some(stream.index) && extension != "srt" {
+            let normalized = path.with_extension("srt");
+            args.extend(strings(&[
+                "-map",
+                &map,
+                "-f",
+                "srt",
+                &normalized.to_string_lossy(),
+            ]));
+        }
+        tracks.insert(stream.index, path);
+    }
+    run_tool(&tools.ffmpeg, &args, cancelled)?;
+    if audio.metadata()?.len() == 0 {
+        return Err(AppError::new("invalid_data", "未取得音轨数据。"));
+    }
+    Ok(tracks)
 }
 
 pub(crate) fn import_resolved_media(
@@ -377,11 +448,14 @@ pub(crate) fn import_resolved_media(
     options: &ImportOptions,
     cancelled: &AtomicBool,
     progress: &dyn Fn(&str, usize, usize),
-    ocr: &mut PgsOcr,
-) -> Result<ImportedMedia, AppError> {
+    runtime: &ImportRuntime,
+) -> Result<PreparedMedia, AppError> {
     std::fs::create_dir_all(directory)?;
     progress("probe", 0, 1);
-    let probe = probe(tools, input, cancelled)?;
+    let probe = match runtime.probes.get(input) {
+        Some((stamp, cached)) if crate::corpus::video_stamp(input)? == *stamp => cached.clone(),
+        _ => probe(tools, input, cancelled)?,
+    };
     let duration = probe
         .format
         .duration
@@ -421,7 +495,48 @@ pub(crate) fn import_resolved_media(
         ));
     }
     let audio = directory.join("audio.m4a");
+    // Preserve small encoder delays in the M4A edit list. For substantial
+    // offsets or unknown timelines keep sample-based alignment.
+    let time = |value: &Option<String>| value.as_deref()?.parse::<f64>().ok();
+    let can_copy = runtime.batch
+        && audio_stream.codec_name == "aac"
+        && time(&audio_stream.start_time)
+            .zip(time(&probe.format.start_time))
+            .is_some_and(|(start, origin)| (0.0..=0.05).contains(&(start - origin)));
+    let text_streams: Vec<_> = subtitles
+        .iter()
+        .filter(|s| {
+            matches!(
+                s.codec_name.as_str(),
+                "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text"
+            )
+        })
+        .collect();
+    let primary = text_streams.first().map(|s| s.index);
+    let extracted = if can_copy {
+        progress("demux", 0, 1);
+        match demux_batch(
+            tools,
+            input,
+            &audio,
+            audio_stream,
+            &probe,
+            primary,
+            cancelled,
+        ) {
+            Ok(tracks) => Some(tracks),
+            Err(error) if error.code == "cancelled" => return Err(error),
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    let copied = extracted.is_some();
+    let tracks = extracted.unwrap_or_default();
     let encode_audio = || {
+        if copied {
+            return Ok(Vec::new());
+        }
         run_tool(
             &tools.ffmpeg,
             &strings(&[
@@ -467,15 +582,18 @@ pub(crate) fn import_resolved_media(
     let mut selected = external.map(|segments| (segments, "external_text", None));
     if options.subtitle_mode != "speech" && selected.is_none() {
         // Try every eligible text stream before resorting to bitmap OCR.
-        for stream in subtitles.iter().filter(|s| {
-            matches!(
-                s.codec_name.as_str(),
-                "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text"
-            )
-        }) {
+        for stream in text_streams {
             let result = (|| {
-                let path = directory.join("original-subtitles.srt");
-                extract_stream(tools, input, stream.index, &path, false, cancelled)?;
+                let path = if let Some(raw) = tracks
+                    .get(&stream.index)
+                    .filter(|_| Some(stream.index) == primary)
+                {
+                    raw.with_extension("srt")
+                } else {
+                    let path = directory.join("original-subtitles.srt");
+                    extract_stream(tools, input, stream.index, &path, false, cancelled)?;
+                    path
+                };
                 let segments = parse_srt(&std::fs::read_to_string(path)?)?;
                 if segments.is_empty() {
                     return Err(AppError::new("invalid_data", "文本字幕没有有效对白。"));
@@ -510,19 +628,24 @@ pub(crate) fn import_resolved_media(
                 .iter()
                 .filter(|s| s.codec_name == "hdmv_pgs_subtitle")
             {
-                let path = directory.join("original-subtitles.sup");
-                let result = extract_stream(tools, input, stream.index, &path, true, cancelled)
-                    .and_then(|()| {
-                        scan_pgs(
-                            tools,
-                            &path,
-                            directory,
-                            duration_ms,
-                            cancelled,
-                            progress,
-                            ocr,
-                        )
-                    });
+                let result = (|| {
+                    let path = if let Some(path) = tracks.get(&stream.index) {
+                        path.clone()
+                    } else {
+                        let path = directory.join("original-subtitles.sup");
+                        extract_stream(tools, input, stream.index, &path, true, cancelled)?;
+                        path
+                    };
+                    scan_pgs(
+                        tools,
+                        &path,
+                        directory,
+                        duration_ms,
+                        cancelled,
+                        progress,
+                        runtime,
+                    )
+                })();
                 match result {
                     Ok(track) => {
                         bitmap = Some((track, stream.index));
@@ -550,7 +673,14 @@ pub(crate) fn import_resolved_media(
     if let Some((mut track, index)) = bitmap {
         let repaired = if automatic && !track.gaps.is_empty() {
             track.repair(&mut warnings, progress, |start, end| {
-                recognize_speech(tools, &audio, directory, Some((start, end)), cancelled)
+                recognize_speech(
+                    tools,
+                    &audio,
+                    directory,
+                    Some((start, end)),
+                    cancelled,
+                    false,
+                )
             })?
         } else {
             0
@@ -584,10 +714,22 @@ pub(crate) fn import_resolved_media(
             } else {
                 "transcribe"
             };
-            let segments =
-                transcribe(tools, &audio, directory, cancelled, &|_, current, total| {
-                    progress(stage, current, total)
-                })?;
+            progress(stage, 0, 1);
+            let mut segments = recognize_speech(
+                tools,
+                &audio,
+                directory,
+                None,
+                cancelled,
+                automatic && runtime.batch,
+            )?;
+            // The recognizer pads its final window. Keep the part backed by
+            // actual audio so a padded end timestamp cannot discard an episode.
+            segments.retain_mut(|segment| {
+                segment.end_ms = segment.end_ms.min(duration_ms);
+                segment.start_ms < segment.end_ms
+            });
+            progress(stage, 1, 1);
             (segments, "local_speech", None)
         }
     };
@@ -627,7 +769,11 @@ pub(crate) fn import_resolved_media(
         serde_json::to_vec_pretty(&result)?,
     )?;
     progress("ready", 1, 1);
-    Ok(result)
+    Ok(PreparedMedia {
+        media: result,
+        probe,
+        tracks,
+    })
 }
 
 fn extract_stream(
@@ -774,10 +920,11 @@ pub fn parse_srt(text: &str) -> Result<Vec<Segment>, AppError> {
         .expect("fixed subtitle markup pattern");
     let overrides = regex::Regex::new(r"\{\\[^}]*\}").expect("fixed ASS override pattern");
     let mut result = Vec::new();
-    for block in normalized
+    let mut blocks = normalized
         .split("\n\n")
-        .filter(|block| !block.trim().is_empty())
-    {
+        .filter(|s| !s.trim().is_empty())
+        .peekable();
+    while let Some(block) = blocks.next() {
         let lines: Vec<_> = block.lines().collect();
         let position = lines.iter().position(|line| line.contains("-->"));
         let Some(position) = position else {
@@ -789,7 +936,13 @@ pub fn parse_srt(text: &str) -> Result<Vec<Segment>, AppError> {
         if end <= start {
             return Err(AppError::new("invalid_data", "字幕结束时间早于开始时间。"));
         }
-        let raw = lines[position + 1..].join("\n");
+        let mut raw = lines[position + 1..].join("\n");
+        // A Matroska SubRip packet can contain an empty line between speakers.
+        // Keep both lines in the same cue, up to the next timestamped block.
+        while let Some(part) = blocks.next_if(|s| !s.contains("-->")) {
+            raw.push('\n');
+            raw.push_str(part.trim());
+        }
         let plain = overrides.replace_all(&raw, "");
         let content = tags.replace_all(&plain, "").trim().to_owned();
         if !content.is_empty() {
@@ -812,7 +965,7 @@ pub fn transcribe(
     progress: &dyn Fn(&str, usize, usize),
 ) -> Result<Vec<Segment>, AppError> {
     progress("transcribe", 0, 1);
-    let segments = recognize_speech(tools, audio, directory, None, cancelled)?;
+    let segments = recognize_speech(tools, audio, directory, None, cancelled, false)?;
     progress("transcribe", 1, 1);
     Ok(segments)
 }
@@ -823,6 +976,7 @@ fn recognize_speech(
     directory: &Path,
     window: Option<(i64, i64)>,
     cancelled: &AtomicBool,
+    batch_fallback: bool,
 ) -> Result<Vec<Segment>, AppError> {
     if !tools.whisper.is_file() || !tools.whisper_model.is_file() {
         return Err(AppError::new(
@@ -850,25 +1004,34 @@ fn recognize_speech(
     ]));
     run_tool(&tools.ffmpeg, &args, cancelled)?;
     let base = scratch.path().join("transcribed");
-    run_tool(
-        &tools.whisper,
-        &strings(&[
-            "-m",
-            &tools.whisper_model.to_string_lossy(),
-            "-f",
-            &wav.to_string_lossy(),
-            "-l",
-            "en",
+    let mut args = strings(&[
+        "-m",
+        &tools.whisper_model.to_string_lossy(),
+        "-f",
+        &wav.to_string_lossy(),
+        "-l",
+        "en",
+        // Full JSON includes token fragments which can split a UTF-8 character.
+        "-oj",
+        "-of",
+        &base.to_string_lossy(),
+    ]);
+    if batch_fallback {
+        // Decode a single best path for automatic whole-episode transcriptions.
+        // Leave explicit transcription and short gap repair at their original settings.
+        let threads = thread::available_parallelism().map_or(1, |n| n.get().min(4));
+        args.extend(strings(&[
             "-t",
-            "2",
-            // Full JSON includes token fragments which can split a UTF-8 character (e.g. ♪).
-            // Segment JSON supplies the complete text and all offsets used below.
-            "-oj",
-            "-of",
-            &base.to_string_lossy(),
-        ]),
-        cancelled,
-    )?;
+            &threads.to_string(),
+            "-bs",
+            "1",
+            "-bo",
+            "1",
+        ]));
+    } else {
+        args.extend(strings(&["-t", "2"]));
+    }
+    run_tool(&tools.whisper, &args, cancelled)?;
     let json: serde_json::Value =
         serde_json::from_slice(&std::fs::read(base.with_extension("json"))?)?;
     let entries = json["transcription"]
@@ -983,7 +1146,7 @@ pub fn ocr_pgs(
         duration_ms,
         cancelled,
         progress,
-        &mut PgsOcr::default(),
+        &ImportRuntime::default(),
     )?
     .segments)
 }
@@ -992,7 +1155,9 @@ pub fn ocr_pgs(
 mod pgs_worker;
 
 #[derive(Default)]
-pub(crate) struct PgsOcr {
+pub(crate) struct ImportRuntime {
+    batch: bool,
+    probes: HashMap<PathBuf, ((u64, std::time::SystemTime), Probe)>,
     #[cfg(all(windows, feature = "desktop"))]
     pool: std::sync::OnceLock<Option<pgs_worker::Pool>>,
 }
@@ -1004,10 +1169,72 @@ enum CueText {
     Ready(String),
 }
 
-impl PgsOcr {
+impl ImportRuntime {
+    // Detect long speech jobs before they reach the front of the commit
+    // queue. The result is a scheduling hint only. The normal source and
+    // subtitle selection rules still run, including cache and sidecar checks.
+    pub(crate) fn plan(
+        tools: &MediaTools,
+        inputs: &[PathBuf],
+        workers: usize,
+        options: Option<&ImportOptions>,
+        cancelled: &AtomicBool,
+    ) -> (Self, Vec<usize>) {
+        let mut runtime = Self {
+            batch: inputs.len() > 1,
+            ..Self::default()
+        };
+        if workers < 2
+            || inputs.len() <= workers
+            || options.is_some_and(|o| o.subtitle_mode != "auto" || o.external_subtitle.is_some())
+        {
+            return (runtime, Vec::new());
+        }
+        let mut early = Vec::new();
+        thread::scope(|scope| {
+            let jobs = (0..workers)
+                .map(|offset| {
+                    scope.spawn(move || {
+                        let mut inspected = Vec::new();
+                        for index in (offset..inputs.len()).step_by(workers) {
+                            if cancelled.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let path = &inputs[index];
+                            if let Ok(stamp) = crate::corpus::video_stamp(path)
+                                && let Ok(info) = probe(tools, path, cancelled)
+                            {
+                                inspected.push((index, stamp, info));
+                            }
+                        }
+                        inspected
+                    })
+                })
+                .collect::<Vec<_>>();
+            for job in jobs {
+                for (index, stamp, info) in job.join().unwrap_or_default() {
+                    let path = &inputs[index];
+                    if index >= workers
+                        && !info.streams.iter().any(|s| s.codec_type == "subtitle")
+                        && find_external_subtitle(path).is_none()
+                    {
+                        early.push(index);
+                    }
+                    runtime.probes.insert(path.clone(), (stamp, info));
+                }
+            }
+        });
+        early.sort_unstable();
+        early.truncate(workers / 2);
+        (runtime, early)
+    }
+
     fn capacity(&self, _tools: &MediaTools) -> usize {
         #[cfg(all(windows, feature = "desktop"))]
-        if let Some(pool) = self.pool.get_or_init(|| pgs_worker::Pool::start(_tools)) {
+        if let Some(pool) = self
+            .pool
+            .get_or_init(|| pgs_worker::Pool::start(_tools, self.batch))
+        {
             return pool.capacity();
         }
         1
@@ -1032,7 +1259,7 @@ fn scan_pgs(
     duration_ms: i64,
     cancelled: &AtomicBool,
     progress: &dyn Fn(&str, usize, usize),
-    ocr: &mut PgsOcr,
+    runtime: &ImportRuntime,
 ) -> Result<PgsTrack, AppError> {
     let bytes = std::fs::read(sup)?;
     let mut parser = PgsParser::new();
@@ -1044,7 +1271,7 @@ fn scan_pgs(
         ));
     }
     let mut track = PgsTrack::default();
-    let capacity = ocr.capacity(tools);
+    let capacity = runtime.capacity(tools);
     let mut recognized = HashMap::new();
     let mut pending = std::collections::VecDeque::with_capacity(capacity);
     let mut first_error = None;
@@ -1077,7 +1304,7 @@ fn scan_pgs(
                     );
                     recognized
                         .entry(key.clone())
-                        .or_insert_with(|| ocr.submit(image));
+                        .or_insert_with(|| runtime.submit(image));
                     Ok(key)
                 }
                 Err(error) => Err(error),
@@ -1101,7 +1328,7 @@ fn scan_pgs(
                         return Err(AppError::new("internal_error", "图片字幕识别线程已退出。"));
                     }
                 },
-                Some(CueText::Local(image)) => Err(prepare_pgs_image(image)),
+                Some(CueText::Local(image)) => Err(prepare_pgs_image(image, false)),
                 None => return Err(AppError::new("invalid_data", "重复的字幕图像未能识别。")),
             };
             let text = match result {
@@ -1230,19 +1457,23 @@ fn render_pgs_cue(parser: &mut PgsParser, index: usize) -> Result<Option<GrayIma
     Ok(Some(image))
 }
 
-fn prepare_pgs_image(image: GrayImage) -> (GrayImage, i32) {
+fn prepare_pgs_image(image: GrayImage, batch: bool) -> (GrayImage, i32) {
     // PGS contains small italic glyphs. Keep spacing at a useful OCR
     // resolution, and treat a single printed line as a line, not a block.
     let mut line_count = 0;
     let mut in_line = false;
+    let mut ink_rows = 0;
     for row in image.rows() {
         let ink = row.into_iter().any(|pixel| pixel[0] < 128);
         if ink && !in_line {
             line_count += 1;
         }
+        ink_rows += i32::from(ink);
         in_line = ink;
     }
-    let image = if image.height() <= 300 && image.width() <= 4096 {
+    // Large HD subtitles already have enough pixels for the recognizer.
+    let large = batch && line_count > 0 && ink_rows >= 36 * line_count;
+    let image = if !large && image.height() <= 300 && image.width() <= 4096 {
         image::imageops::resize(
             &image,
             image.width() * 2,

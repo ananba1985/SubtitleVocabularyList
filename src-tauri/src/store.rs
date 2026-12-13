@@ -44,6 +44,9 @@ impl Store {
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
+        // Keep the active pages of the corpus indexes in memory during desktop imports.
+        #[cfg(all(windows, feature = "desktop"))]
+        connection.pragma_update(None, "cache_size", -65536)?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if version > 10 {
             return Err(AppError::new(

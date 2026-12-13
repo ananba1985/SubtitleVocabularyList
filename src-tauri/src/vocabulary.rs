@@ -257,7 +257,7 @@ impl Store {
         let transaction = connection.transaction()?;
         let version: Option<i64> = transaction
             .query_row(
-                "SELECT revision FROM entries WHERE id=?",
+                "SELECT revision FROM entries WHERE id=? AND archived=0",
                 [&input.id],
                 |row| row.get(0),
             )
@@ -389,7 +389,7 @@ fn collect_with_trigger_on(
     let entry_id = if let Some(entry_id) = &input.target_entry_id {
         let current: Option<(i64, String)> = transaction
             .query_row(
-                "SELECT revision,kind FROM entries WHERE id=?",
+                "SELECT revision,kind FROM entries WHERE id=? AND archived=0",
                 [entry_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -533,7 +533,7 @@ pub(crate) fn get_entry_on(connection: &Connection, id: &str) -> Result<Entry, A
           ELSE
             (SELECT COUNT(*) FROM occurrences o JOIN examples active ON active.id=o.example_id AND active.archived=0 WHERE o.entry_id=entries.id OR (o.candidate_key=entries.match_key AND o.source_id IN (SELECT e.source_id FROM entry_examples ee JOIN examples e ON e.id=ee.example_id WHERE ee.entry_id=entries.id)))
             +(SELECT COUNT(DISTINCT e.source_id||':'||CASE WHEN instr(e.location_key,':quote:')>0 THEN substr(e.location_key,1,instr(e.location_key,':quote:')-1) ELSE e.location_key END) FROM entry_examples ee JOIN examples e ON e.id=ee.example_id JOIN sources s ON s.id=e.source_id WHERE ee.entry_id=entries.id AND s.kind IN ('selection','ocr'))
-          END FROM entries WHERE id=?",
+          END FROM entries WHERE id=? AND archived=0",
         [id], |row| Ok(Entry { id: row.get(0)?, kind: row.get(1)?, text: row.get(2)?, match_key: row.get(3)?, revision: row.get(4)?, created_at: row.get(5)?, updated_at: row.get(6)?, collection_count: row.get(7)?, occurrence_count: row.get(8)?, meanings: Vec::new(), examples: Vec::new() }),
     ).optional()?.ok_or_else(|| AppError::new("not_found", "词条不存在。"))?;
     entry.meanings = connection

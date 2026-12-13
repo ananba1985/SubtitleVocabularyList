@@ -64,7 +64,7 @@ pub struct TaskHistoryPage {
 }
 
 type Observer = Arc<dyn Fn(&TaskSnapshot) + Send + Sync>;
-const FOREGROUND_KINDS: &str =
+pub(crate) const FOREGROUND_KINDS: &str =
     "'preview','speech','review_audio','explanation','selection','screen_capture','ocr'";
 const FOREGROUND_RECEIPTS: usize = 64;
 
@@ -465,6 +465,7 @@ impl TaskManager {
                (state NOT IN ('succeeded','failed','cancelled')
                 OR id IN (SELECT id FROM tasks WHERE state IN ('succeeded','failed','cancelled')
                           AND (kind NOT IN ({FOREGROUND_KINDS}) OR state='failed')
+                          AND NOT EXISTS (SELECT 1 FROM settings WHERE key='removed:tasks:'||tasks.id)
                           ORDER BY updated_at DESC,id DESC LIMIT 1))
              ORDER BY updated_at DESC,id DESC",
         ))?;
@@ -484,7 +485,8 @@ impl TaskManager {
         let total = transaction.query_row(
             &format!(
                 "SELECT COUNT(*) FROM tasks WHERE state IN ('succeeded','failed','cancelled')
-                AND (kind NOT IN ({FOREGROUND_KINDS}) OR state='failed')"
+                AND (kind NOT IN ({FOREGROUND_KINDS}) OR state='failed')
+                 AND NOT EXISTS (SELECT 1 FROM settings WHERE key='removed:tasks:'||tasks.id)"
             ),
             [],
             |row| row.get(0),
@@ -493,6 +495,7 @@ impl TaskManager {
             let mut query = transaction.prepare(&format!(
                 "SELECT snapshot_json FROM tasks WHERE state IN ('succeeded','failed','cancelled')
                  AND (kind NOT IN ({FOREGROUND_KINDS}) OR state='failed')
+                 AND NOT EXISTS (SELECT 1 FROM settings WHERE key='removed:tasks:'||tasks.id)
                  ORDER BY updated_at DESC,id DESC LIMIT ? OFFSET ?",
             ))?;
             query

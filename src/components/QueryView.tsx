@@ -49,6 +49,8 @@ export function QueryView() {
   const [windowVisible, setWindowVisible] = useState(true);
   const [history, setHistory] = useState<QuerySession[]>([]);
   const [past, setPast] = useState<QuerySession>();
+  const [clearingHistory, setClearingHistory] = useState(false);
+  useEffect(() => setClearingHistory(false), [past]);
   const [known, setKnown] = useState<import("../generated/ipc").LibraryRow>();
   useEffect(() => {
     setPast(undefined);
@@ -524,6 +526,26 @@ export function QueryView() {
           >
             放入查询框
           </button>
+          {clearingHistory ? (
+            <div className="actions">
+              <span>清空本次查词记录？当前输入和单词本会保留。</span>
+              <button onClick={() => setClearingHistory(false)}>取消</button>
+              <button className="text-button record-remove" onClick={() => {
+                setHistory([]);
+                setPast(undefined);
+              }}>确认清空</button>
+            </div>
+          ) : (
+            <>
+              <button className="text-button record-remove" onClick={() => {
+                setHistory((items) => items.filter((item) => item.input.target !== past.input.target));
+                setPast(previous.find((item) => item.input.target !== past.input.target));
+              }}>移除此条</button>
+              <button className="text-button" onClick={() => setClearingHistory(true)}>
+                清空记录
+              </button>
+            </>
+          )}
         </section>
       )}
       {known && !dirty && !past && (

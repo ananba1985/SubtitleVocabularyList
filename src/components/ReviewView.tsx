@@ -1,3 +1,4 @@
+import { pruneRounds, RecordManager } from "./RecordManager";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call, message, uid, waitTask } from "../api";
 import type {
@@ -167,6 +168,23 @@ export function ReviewView({
     } catch {
       /* Navigation within this session still works. */
     }
+  }
+  const scope = mode === "history" && !special
+    ? { area: "history" as const, entry: "" }
+    : { area: "review" as const, mode: special ? "leech" : mode, dimension, entry: entryId ?? "" };
+  const range = scope.area === "history" ? "全部作答记录" :
+    (special ? "易忘词专项" : entryId ? "当前词条" : mode === "due" ? "到期复习" : "全部复习题") +
+    " · " + (dimension ? dimensionName(dimension) : "词义与听力");
+  function updateRecords(ids: string[], restored: boolean) {
+    if (!restored && scope.area === "review") {
+      pruneRounds(workspace, ids, special ? "leech" : "review");
+      const removed = new Set(ids);
+      const pending = round.pending.filter((step) => !removed.has(step.id));
+      remember(pending.length ? { ...round, pending } : emptyRound);
+    }
+    setOffset(0);
+    setReason("");
+    onChanged?.();
   }
   const ready = units.filter((u) => u.available);
   const limit = Number(localStorage.getItem("svl:roundSize")) || 30;
@@ -645,6 +663,9 @@ export function ReviewView({
             >
               刷新
             </button>
+            <RecordManager scope={scope} range={range} disabled={busy || listLoading}
+              label={scope.area === "history" ? "管理作答记录" : special ? "管理专项" : "管理练习"}
+              onChanged={updateRecords} />
             {mode !== "history" && (
               <details className="review-rules muted">
                 <summary>{special ? "专项规则" : "复习规则"}</summary>
@@ -738,6 +759,9 @@ export function ReviewView({
                     >
                       改为错误
                     </button>
+                    <RecordManager scope={scope} label="移除记录" disabled={busy}
+                      single={{ id: a.id, title: a.question.target, detail: date(a.createdAt) }}
+                      onChanged={updateRecords} />
                   </div>
                 </article>
               ))}
@@ -760,12 +784,17 @@ export function ReviewView({
                   {unit.reasons.map((r) => (
                     <p key={r}>{r}</p>
                   ))}
-                  <button
-                    disabled={busy || !unit.available || !!round.pending.length}
-                    onClick={() => begin(unit)}
-                  >
-                    从这里开始
-                  </button>
+                  <div className="actions">
+                    <button
+                      disabled={busy || !unit.available || !!round.pending.length}
+                      onClick={() => begin(unit)}
+                    >
+                      从这里开始
+                    </button>
+                    <RecordManager scope={scope} label={special ? "移出专项" : "移出复习"} disabled={busy}
+                      single={{ id: unit.id, title: unit.text, detail: dimensionName(unit.dimension) }}
+                      onChanged={updateRecords} />
+                  </div>
                   {!unit.available && (
                     <p className="muted">请在单词本补充释义。</p>
                   )}
@@ -782,7 +811,7 @@ export function ReviewView({
                           ? "当前没有到期的学习单元。"
                           : dimension
                             ? "这个能力维度暂无学习单元。"
-                            : "还没有学习单元。收录词条并补充释义后即可练习。"}
+                            : "当前没有复习题。可在“管理练习”中恢复已移除的题目。"}
                   </p>
                   {!special &&
                     !offset &&

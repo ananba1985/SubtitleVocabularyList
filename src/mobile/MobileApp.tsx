@@ -15,6 +15,7 @@ import type { AppInfo, CollectionSeed, Settings, TaskSnapshot } from "../types";
 import { collectionQueue } from "../collectionQueue";
 import { CollectionModal } from "../components/CollectionModal";
 import { LibraryView } from "../components/LibraryView";
+import { KnownTargetsManager } from "../components/KnownTargetsManager";
 import { TasksView } from "../components/TasksView";
 import { RuntimeFeatures } from "../runtimeFeatures";
 import { MobileAccount } from "./MobileAccount";
@@ -317,6 +318,8 @@ export default function MobileApp() {
               refreshKey={refreshKey}
               collect={collect}
               onChanged={() => {
+                setTargetId(undefined);
+                setSavedId("");
                 changed();
                 automaticSync.request();
               }}
@@ -441,6 +444,7 @@ export default function MobileApp() {
                   </summary>
                   {accountTasksOpen && (
                     <TasksView
+                      onChanged={changed}
                       tasks={tasks}
                       refreshKey={refreshKey}
                       sourceCount={info?.sourceCount ?? 0}
@@ -475,6 +479,7 @@ export default function MobileApp() {
                 <summary>外观设置</summary>
                 <Appearance mobile />
               </details>
+              <KnownTargetsManager refreshKey={refreshKey} onChanged={changed} />
               <details className="mobile-card mobile-account-options">
                 <summary>本机资源</summary>
                 <p>

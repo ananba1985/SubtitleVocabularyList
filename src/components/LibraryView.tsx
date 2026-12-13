@@ -1,3 +1,4 @@
+import { pruneRounds, RecordManager } from "./RecordManager";
 import { UiIcon } from "./UiIcon";
 import {
   useEffect,
@@ -277,6 +278,22 @@ export function LibraryView({
     setSearch(nextSearch);
     setOffset(nextOffset);
   }
+  const scope = {
+    area: "library", search, kind: filters.kind, filter: filters.filter,
+    source: filters.sourceId, order: filters.order,
+  } as const;
+  function updateLibrary(ids: string[], restored: boolean) {
+    if (!restored) pruneRounds(info?.dataDirectory ?? "", ids, "library");
+    activeEntryId.current = undefined;
+    returnTo.current = null;
+    setEntry(null);
+    setEditing(false);
+    setOpening("");
+    setAudioPath("");
+    navigateList(search, 0);
+    setRetry((n) => n + 1);
+    onChanged?.();
+  }
   async function play(asset: AudioAsset, rate = 1) {
     const selectedEntryId = activeEntryId.current;
     try {
@@ -312,6 +329,9 @@ export function LibraryView({
               ? " · 已应用"
               : ""}
           </button>
+          <RecordManager label="管理词条" scope={scope}
+            range={search || filters.kind || filters.filter || filters.sourceId ? "当前筛选的词条" : "整个单词本"}
+            onChanged={updateLibrary} />
           {actions}
         </div>
       )}
@@ -376,6 +396,8 @@ export function LibraryView({
             <UiIcon name="back" /> 返回列表
           </button>
           <button onClick={() => setEditing(true)}>修改词条</button>
+          <RecordManager label="删除词条" scope={scope} onChanged={updateLibrary}
+            single={{ id: entry.id, title: entry.text, detail: entry.meanings.map((m) => m.text).join("、") }} />
           {onPractice && (
             <button className="primary" onClick={() => onPractice(entry.id)}>
               练习这个词条

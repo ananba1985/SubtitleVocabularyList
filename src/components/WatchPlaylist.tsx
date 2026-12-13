@@ -1,5 +1,5 @@
 import { UiIcon } from "./UiIcon";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { PlayerSnapshot } from "../generated/ipc";
 
 export function WatchPlaylist({
@@ -22,6 +22,7 @@ export function WatchPlaylist({
   add: (directory: boolean) => Promise<void>;
 }) {
   const items = state.playback.playlist;
+  const [clearing, setClearing] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     panel.current?.scrollIntoView({ block: "nearest" });
@@ -70,12 +71,20 @@ export function WatchPlaylist({
         <button disabled={busy} onClick={() => void add(true)}>
           添加目录
         </button>
-        <button
-          disabled={busy || !items.length}
-          onClick={() => void change("clear")}
-        >
-          清空列表
-        </button>
+        {clearing && items.length > 0 ? (
+          <>
+            <span>将停止播放并清空 {items.length} 项，保留原文件和观看进度。</span>
+            <button disabled={busy} onClick={() => setClearing(false)}>取消</button>
+            <button className="record-remove" disabled={busy} onClick={() => {
+              setClearing(false);
+              void change("clear");
+            }}>确认清空</button>
+          </>
+        ) : (
+          <button disabled={busy || !items.length} onClick={() => setClearing(true)}>
+            清空列表
+          </button>
+        )}
         <button
           className="icon-button"
           aria-label="收起播放列表"

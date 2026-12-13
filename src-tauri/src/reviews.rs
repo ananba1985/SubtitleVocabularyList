@@ -687,11 +687,16 @@ fn attempt_on(connection: &Connection, id: &str) -> Result<Attempt, AppError> {
             .unwrap_or(original_outcome),
         hinted,
     );
-    let state: String = connection.query_row(
-        "SELECT state_json FROM review_states WHERE unit_id=?",
+    let (state, excluded): (String, bool) = connection.query_row(
+        "SELECT state_json, EXISTS(SELECT 1 FROM settings WHERE key='removed:leech:'||?1)
+         FROM review_states WHERE unit_id=?1",
         [&unit_id],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
+    let mut state: ReviewState = serde_json::from_str(&state)?;
+    if excluded {
+        state.leech_active = false;
+    }
     Ok(Attempt {
         id: id.into(),
         unit_id,
@@ -703,7 +708,7 @@ fn attempt_on(connection: &Connection, id: &str) -> Result<Attempt, AppError> {
         grader,
         revision,
         created_at,
-        state: serde_json::from_str(&state)?,
+        state,
         corrections,
     })
 }
@@ -756,6 +761,13 @@ fn grade(answer: &str, expected: &[String]) -> Outcome {
     }
 }
 
+pub(crate) const REVIEW_SELECTION: &str = "FROM learning_units u JOIN entries e ON e.id=u.entry_id JOIN review_states r ON r.unit_id=u.id
+            WHERE e.archived=0
+            AND EXISTS(SELECT 1 FROM settings WHERE key='removed:review:'||u.id)=:review_removed
+            AND (:mode<>'leech' OR EXISTS(SELECT 1 FROM settings WHERE key='removed:leech:'||u.id)=:leech_removed) AND (:entry='' OR e.id=:entry) AND (:dimension='' OR u.dimension=:dimension) AND (u.scope_key<>'entry' OR NOT EXISTS(SELECT 1 FROM meanings m WHERE m.entry_id=u.entry_id))
+            AND (:mode<>'due' OR r.due_at<=:now) AND (:mode<>'leech' OR COALESCE(json_extract(r.state_json,'$.leechActive'),0)=1 OR
+            ((SELECT COUNT(*) FROM collection_actions c WHERE c.entry_id=u.entry_id AND COALESCE(json_extract(c.result_json,'$.trigger'),'manual')<>'watch_pause' AND c.created_at>COALESCE(json_extract(r.state_json,'$.leechClearedAt'),0))>=3 AND COALESCE(json_extract(r.state_json,'$.streak'),0)<3))";
+
 impl Store {
     pub fn review_units(
         &self,
@@ -782,26 +794,17 @@ impl Store {
         }
         let connection = self.connection()?;
         let now = Utc::now().timestamp_millis();
-        let mut query=connection.prepare("SELECT u.id,u.entry_id,e.text,e.kind,u.scope_key,u.dimension,r.state_json,r.revision,
+        let sql = format!("SELECT u.id,u.entry_id,e.text,e.kind,u.scope_key,u.dimension,r.state_json,r.revision,
             (SELECT COUNT(*) FROM collection_actions c WHERE c.entry_id=u.entry_id AND COALESCE(json_extract(c.result_json,'$.trigger'),'manual')<>'watch_pause' AND c.created_at>COALESCE(json_extract(r.state_json,'$.leechClearedAt'),0))
-            FROM learning_units u JOIN entries e ON e.id=u.entry_id JOIN review_states r ON r.unit_id=u.id
-            WHERE e.archived=0 AND (?='' OR e.id=?) AND (?='' OR u.dimension=?) AND (u.scope_key<>'entry' OR NOT EXISTS(SELECT 1 FROM meanings m WHERE m.entry_id=u.entry_id))
-            AND (?<>'due' OR r.due_at<=?) AND (?<>'leech' OR COALESCE(json_extract(r.state_json,'$.leechActive'),0)=1 OR
-            ((SELECT COUNT(*) FROM collection_actions c WHERE c.entry_id=u.entry_id AND COALESCE(json_extract(c.result_json,'$.trigger'),'manual')<>'watch_pause' AND c.created_at>COALESCE(json_extract(r.state_json,'$.leechClearedAt'),0))>=3 AND COALESCE(json_extract(r.state_json,'$.streak'),0)<3))
-            ORDER BY r.due_at,u.id LIMIT ? OFFSET ?")?;
+            {REVIEW_SELECTION}
+            ORDER BY r.due_at,u.id LIMIT :limit OFFSET :offset");
+        let mut query = connection.prepare(&sql)?;
         let rows = query
             .query_map(
-                params![
-                    entry_id,
-                    entry_id,
-                    dimension,
-                    dimension,
-                    mode,
-                    now,
-                    mode,
-                    limit.clamp(1, 100),
-                    offset
-                ],
+                rusqlite::named_params! {
+                    ":entry":entry_id, ":dimension":dimension, ":mode":mode, ":now":now,
+                    ":review_removed":false, ":leech_removed":false, ":limit":limit.clamp(1,100), ":offset":offset,
+                },
                 |r| {
                     Ok((
                         r.get::<_, String>(0)?,
@@ -885,7 +888,9 @@ impl Store {
         let transaction = connection.transaction()?;
         let revision: Option<i64> = transaction
             .query_row(
-                "SELECT revision FROM review_states WHERE unit_id=?",
+                "SELECT r.revision FROM review_states r JOIN learning_units u ON u.id=r.unit_id
+                 JOIN entries e ON e.id=u.entry_id WHERE r.unit_id=? AND e.archived=0
+                 AND NOT EXISTS(SELECT 1 FROM settings WHERE key='removed:review:'||u.id)",
                 [unit_id],
                 |r| r.get(0),
             )
@@ -1004,12 +1009,14 @@ impl Store {
         }
         let (unit_id,revision,json,hinted,closed):(String,i64,String,bool,Option<String>)=transaction.query_row(
             "SELECT unit_id,state_revision,snapshot_json,hinted,attempt_id FROM review_questions WHERE id=?",[&input.question_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?.ok_or_else(||AppError::new("not_found","题目不存在。"))?;
-        let current: i64 = transaction.query_row(
-            "SELECT revision FROM review_states WHERE unit_id=?",
+        let current: Option<i64> = transaction.query_row(
+            "SELECT r.revision FROM review_states r JOIN learning_units u ON u.id=r.unit_id
+                 JOIN entries e ON e.id=u.entry_id WHERE r.unit_id=? AND e.archived=0
+                 AND NOT EXISTS(SELECT 1 FROM settings WHERE key='removed:review:'||u.id)",
             [&unit_id],
             |r| r.get(0),
-        )?;
-        if closed.is_some() || current != revision {
+        ).optional()?;
+        if closed.is_some() || current != Some(revision) {
             return Err(conflict());
         }
         let snapshot: QuestionSnapshot = serde_json::from_str(&json)?;
@@ -1116,7 +1123,9 @@ impl Store {
     }
     fn review_history_filtered(&self,unit_id:Option<&str>,entry_id:Option<&str>,offset:u32,limit:u32)->Result<Vec<Attempt>,AppError> {
         let connection = self.connection()?;
-        let mut query=connection.prepare("SELECT a.id FROM review_attempts a LEFT JOIN learning_units u ON u.id=a.unit_id WHERE (? IS NULL OR a.unit_id=?) AND (? IS NULL OR u.entry_id=?) ORDER BY a.created_at DESC,a.id DESC LIMIT ? OFFSET ?")?;
+        let mut query=connection.prepare("SELECT a.id FROM review_attempts a JOIN learning_units u ON u.id=a.unit_id JOIN entries e ON e.id=u.entry_id
+            WHERE e.archived=0 AND NOT EXISTS(SELECT 1 FROM settings WHERE key='removed:history:'||a.id)
+            AND (? IS NULL OR a.unit_id=?) AND (? IS NULL OR u.entry_id=?) ORDER BY a.created_at DESC,a.id DESC LIMIT ? OFFSET ?")?;
         let ids = query
             .query_map(
                 params![unit_id, unit_id,entry_id,entry_id, limit.clamp(1, 100), offset],

@@ -409,11 +409,14 @@ impl Store {
         let connection = self.connection()?;
         let mut query = connection.prepare(
             "SELECT o.candidate_key,MIN(o.raw_text),o.kind,COUNT(*),COUNT(DISTINCT o.example_id),
-             (SELECT COUNT(*) FROM entries en WHERE en.kind=o.kind AND en.match_key=o.candidate_key),
+             (SELECT COUNT(*) FROM entries en WHERE en.kind=o.kind AND en.match_key=o.candidate_key AND en.archived=0),
              SUM(CASE WHEN d.decision IN ('familiar','collected') THEN 1 ELSE 0 END),k.key IS NOT NULL
              FROM occurrences o JOIN examples e ON e.id=o.example_id AND e.archived=0
              LEFT JOIN candidate_decisions d
                ON d.source_id=o.source_id AND d.candidate_key=o.candidate_key AND d.scope_key=o.example_id
+               AND (d.decision<>'collected' OR EXISTS (
+                 SELECT 1 FROM entry_examples link JOIN entries saved ON saved.id=link.entry_id
+                 WHERE link.example_id=o.example_id AND saved.match_key=o.candidate_key AND saved.archived=0))
              LEFT JOIN settings k ON k.key=? || o.kind || ':' || o.candidate_key
              WHERE o.source_id=? AND instr(o.candidate_key,?)>0 AND (?='' OR o.kind=?) AND (?=1 OR k.key IS NULL)
              GROUP BY o.candidate_key,o.kind
@@ -456,7 +459,11 @@ impl Store {
         key: &str,
     ) -> Result<Vec<CandidateExample>, AppError> {
         let connection = self.connection()?;
-        let mut query=connection.prepare("SELECT DISTINCT e.id,e.text,e.start_ms,e.end_ms,e.revision,d.decision FROM occurrences o JOIN examples e ON e.id=o.example_id LEFT JOIN candidate_decisions d ON d.source_id=o.source_id AND d.candidate_key=o.candidate_key AND d.scope_key=o.example_id WHERE o.source_id=? AND o.candidate_key=? AND e.archived=0 ORDER BY e.start_ms,e.id")?;
+        let mut query=connection.prepare("SELECT DISTINCT e.id,e.text,e.start_ms,e.end_ms,e.revision,d.decision FROM occurrences o JOIN examples e ON e.id=o.example_id LEFT JOIN candidate_decisions d ON d.source_id=o.source_id AND d.candidate_key=o.candidate_key AND d.scope_key=o.example_id
+            AND (d.decision<>'collected' OR EXISTS (
+              SELECT 1 FROM entry_examples link JOIN entries saved ON saved.id=link.entry_id
+              WHERE link.example_id=o.example_id AND saved.match_key=o.candidate_key AND saved.archived=0))
+            WHERE o.source_id=? AND o.candidate_key=? AND e.archived=0 ORDER BY e.start_ms,e.id")?;
         Ok(query
             .query_map(params![source_id, key], |row| {
                 Ok(CandidateExample {

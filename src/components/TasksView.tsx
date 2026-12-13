@@ -1,3 +1,4 @@
+import { RecordManager } from "./RecordManager";
 import { useEffect, useState } from "react";
 import { call, message, terminal } from "../api";
 import type { SourceSummary, TaskHistoryPage, TaskSnapshot } from "../types";
@@ -83,6 +84,7 @@ type TaskActions = {
   recover: (kind: string) => void;
 };
 export function TasksView({
+  onChanged,
   tasks,
   refreshKey,
   sourceCount,
@@ -90,6 +92,7 @@ export function TasksView({
   openEpisode,
   actions,
 }: {
+  onChanged: () => void;
   tasks: TaskSnapshot[];
   refreshKey: number;
   sourceCount: number;
@@ -157,6 +160,14 @@ export function TasksView({
   }, [historyOpen, page, latest?.id, latest?.updatedAt, retry]);
   return (
     <div className="task-list">
+      <div className="actions">
+        <RecordManager label="管理任务记录" scope={{ area: "tasks" }}
+          displayNames={kinds} range="已结束的任务" onChanged={() => {
+            setRetry((n) => n + 1);
+            setPage(0);
+            onChanged();
+          }} />
+      </div>
       {sourceError && <p className="error">候选数量读取失败：{sourceError}</p>}
       {!tasks.length && (
         <p className="muted">

@@ -1,3 +1,4 @@
+import { RecordManager } from "../components/RecordManager";
 import { useEffect, useRef, useState } from "react";
 import { call, message, terminal, uid, waitTask } from "../api";
 import type { CommandResult } from "../commands";
@@ -18,7 +19,7 @@ const time = (ms: number) =>
 export function MobileWatch({
   episodeRevision,
   collect,
-  covered,
+  covered: obscured,
   settings,
   saved,
   openRequest,
@@ -30,6 +31,8 @@ export function MobileWatch({
   saved: (value: Settings) => void;
   openRequest?: { uri: string; nonce: string };
 }) {
+  const [managingVideos, setManagingVideos] = useState(false);
+  const covered = obscured || managingVideos;
   const [folderFiles,setFolderFiles]=useState<CommandResult<"video_folder_pick">>([]);
   const [folderTask,setFolderTask]=useState("");
   async function pickFolder(){try{setFolderFiles(await call("video_folder_pick"));}catch(e){setError(message(e));}}
@@ -422,6 +425,7 @@ export function MobileWatch({
         </p>
       )}
       {!!library?.playlist.length && (
+        <>
         <label>
           播放列表{position >= 0 && <> · {position + 1}/{queue.length}</>}
           <select
@@ -449,6 +453,14 @@ export function MobileWatch({
             )}
           </select>
         </label>
+        <RecordManager label="管理播放列表" scope={{ area: "videos" }} range="播放列表中的所有视频"
+          disabled={busy} onOpenChange={setManagingVideos}
+          beforeChange={async (ids) => {
+            if (state && ids.includes(state.uri) && !(await control("stop")))
+              throw new Error("请先停止当前视频再移除。");
+          }}
+          onChanged={async () => setLibrary(await call("video_library"))} />
+        </>
       )}
       {state && (
         <>

@@ -67,6 +67,7 @@ mod sync_tests;
 pub mod synchronization;
 pub mod tasks;
 mod library;
+mod records;
 pub mod vocabulary;
 pub mod watch;
 pub mod playback;

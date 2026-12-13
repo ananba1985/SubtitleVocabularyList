@@ -731,6 +731,12 @@ export default function App() {
             collect={setSeed}
             report={report}
             position={libraryPosition}
+            onChanged={() => {
+              setTargetEntry(undefined);
+              setSavedId("");
+              setRefreshKey((n) => n + 1);
+              refresh().catch(report);
+            }}
             targetId={targetEntry}
             onReplay={setPreview}
             onPractice={(id) => {
@@ -824,6 +830,10 @@ export default function App() {
         )}
         {tab === "tasks" && (
           <TasksView
+            onChanged={() => {
+              setTaskNotice(undefined);
+              refresh().catch(report);
+            }}
             tasks={tasks}
             refreshKey={refreshKey}
             sourceCount={info?.sourceCount ?? 0}

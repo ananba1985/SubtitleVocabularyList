@@ -158,6 +158,8 @@ svl_ipc_macros::catalog! {
         vocabulary::library_sources,
         vocabulary::study_counts,
         vocabulary::study_resume,
+        vocabulary::records_list,
+        vocabulary::records_change,
         vocabulary::entry_get,
         vocabulary::entry_update,
         vocabulary::collection_prepare,

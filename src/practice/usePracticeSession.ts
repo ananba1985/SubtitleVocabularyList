@@ -294,20 +294,24 @@ export function usePracticeSession({
     }
   }
 
+  async function loadPractice() {
+    return (await call("practice_get")) ?? call("practice_import", {
+      document: pastedDocument(
+        "从一句话开始",
+        "I can practice one sentence at a time. Every small step helps me improve.",
+      ),
+    });
+  }
+  async function reloadPractice() {
+    update(await loadPractice(), false);
+    setSummary("");
+    setError("");
+    setStatus("已移除当前练习。");
+  }
   useEffect(() => {
     mounted.current = true;
     let disposed = false;
-    call("practice_get")
-      .then(
-        async (saved) =>
-          saved ??
-          call("practice_import", {
-            document: pastedDocument(
-              "从一句话开始",
-              "I can practice one sentence at a time. Every small step helps me improve.",
-            ),
-          }),
-      )
+    loadPractice()
       .then((value) => {
         if (!disposed) {
           current.current = value;
@@ -372,15 +376,18 @@ export function usePracticeSession({
     return () => window.removeEventListener("svl_audio_started", stopOthers);
   }, []);
 
-  async function importDocument(
-    document: PracticeDocument,
-    bytes?: Uint8Array,
-  ) {
+  async function finishPractice() {
     if (watchReturn.current) stopWatching(true);
     else stopPlayback();
     if (saveTimer.current) clearTimeout(saveTimer.current);
     if (current.current) save(current.current);
     await saveQueue.current;
+  }
+  async function importDocument(
+    document: PracticeDocument,
+    bytes?: Uint8Array,
+  ) {
+    await finishPractice();
     if (bytes)
       document.audioFile = await call("practice_audio_save", {
         bytes: Array.from(bytes),
@@ -392,14 +399,10 @@ export function usePracticeSession({
     editor.current?.focus();
   }
   async function importEpisode(sourceId: string | null) {
-    if (watchReturn.current) stopWatching(true);
-    else stopPlayback();
     setImporting(true);
     setError("");
     try {
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-      if (current.current) save(current.current);
-      await saveQueue.current;
+      await finishPractice();
       const value = await call("practice_episode", { sourceId });
       update(value, false);
       onPanelChange(null);
@@ -584,6 +587,8 @@ export function usePracticeSession({
     importing,
     setImporting,
     setError,
+    finishPractice,
+    reloadPractice,
     importDocument,
     title,
     text,

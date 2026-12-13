@@ -1,3 +1,4 @@
+import { RecordManager } from "./RecordManager";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { SourceSummary } from "../types";
 import { filterSourceGroups, groupSources, sourceCount, type SourceSeries } from "../sourceGroups";
@@ -55,6 +56,7 @@ export function SourcePicker({
   }
   if (managing) return (
     <EpisodeManager
+      multipleSeries={groups.length > 1}
       series={managing}
       filtered={!!query.trim()}
       sourceId={sourceId}
@@ -166,7 +168,8 @@ export function SourcePicker({
   );
 }
 
-function EpisodeManager({ series, filtered, sourceId, onClose, onRemoved }: {
+function EpisodeManager({ series, filtered, sourceId, onClose, onRemoved, multipleSeries }: {
+  multipleSeries: boolean;
   series: SourceSeries;
   filtered: boolean;
   sourceId: string;
@@ -206,6 +209,10 @@ function EpisodeManager({ series, filtered, sourceId, onClose, onRemoved }: {
     <section className="source-picker episode-manager" aria-label="管理剧集">
       <div className="episode-manager-bar">
         <strong>{confirming ? "确认删除" : "管理剧集"} · {series.name}</strong>
+        {!confirming && multipleSeries && (
+          <RecordManager label="管理全部剧集" scope={{ area: "episodes" }} range="所有剧集的本机资料"
+            onChanged={(ids) => onRemoved(new Set(ids))} />
+        )}
         {!confirming && all.length > 0 && (
           <button className="text-button" onClick={() => toggle(all, checked.size !== all.length)}>
             {checked.size === all.length ? "取消全选" : filtered ? "全选匹配项" : "全部选择"}

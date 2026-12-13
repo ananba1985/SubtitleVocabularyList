@@ -1,3 +1,4 @@
+import { RecordManager } from "./RecordManager";
 import { useState, useEffect } from "react";
 import type { SourceSummary } from "../generated/ipc";
 import { UiIcon } from "./UiIcon";
@@ -48,6 +49,8 @@ export function PracticeView({
     setDictation,
     hints,
     setHints,
+    finishPractice,
+    reloadPractice,
     summary,
     setSummary,
     importEpisode,
@@ -154,6 +157,9 @@ export function PracticeView({
               >
                 播放设置
               </button>
+              <RecordManager label="移除练习" scope={{ area: "practice" }} disabled={importing}
+                single={{ id: state.document.id, title: state.document.title, detail: state.document.kind }}
+                beforeChange={finishPractice} onChanged={reloadPractice} />
             </div>
           </div>
           <div className="practice-work">

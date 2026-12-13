@@ -166,6 +166,10 @@ export type Question = { id: string, unitId: string, dimension: string, prompt: 
 
 export type QuestionSnapshot = { entryId: string, target: string, dimension: string, expected: Array<string>, context: string, assetId: string | null, audioKind: string, };
 
+export type RecordScope = { "area": "library", search: string, kind: string, filter: string, source: string, order: string, } | { "area": "review", mode: string, dimension: string, entry: string, } | { "area": "history", entry: string, } | { "area": "tasks" } | { "area": "known", search: string, } | { "area": "videos" } | { "area": "episodes" } | { "area": "practice" };
+
+export type RecordTarget = { id: string, title: string, detail: string, };
+
 export type RelatedVideos = { key: string, series: string, directory: string, total: number, allPaths: Array<string>, paths: Array<string>, };
 
 export type ReplacementStatus = { operationId: string, state: string, originalText: string, translation: string, providerId: string, error: string | null, clipboardPending: boolean, };
@@ -370,6 +374,8 @@ export interface CommandMap {
   providers_list: { args: undefined; result: Array<Provider> };
   providers_update: { args: { update: ProviderUpdate }; result: Array<Provider> };
   query_copy: { args: { text: string }; result: void };
+  records_change: { args: { area: string; ids: Array<string>; restore: boolean }; result: number };
+  records_list: { args: { scope: RecordScope; removed: boolean }; result: Array<RecordTarget> };
   replacement_cancel: { args: { operationId: string }; result: void };
   replacement_clipboard_restore: { args: undefined; result: void };
   replacement_result_open: { args: undefined; result: void };

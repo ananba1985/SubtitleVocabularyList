@@ -1547,6 +1547,50 @@ h3 {
 }
 .native-modal { width:calc(100% - 32px); max-height:90dvh; overscroll-behavior:contain; }
 .native-modal::backdrop { background:var(--ui-scrim); }
+.record-dialog {
+  display:flex;
+  flex-direction:column;
+  max-height:calc(90dvh - 40px);
+  gap:12px;
+  color:var(--ui-ink);
+  overflow-wrap:anywhere;
+}
+.native-modal .record-dialog :is(header,footer,nav,.actions) {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+  margin:0;
+}
+.record-dialog :is(header,footer,nav) { justify-content:space-between; }
+.record-dialog :is(p,h2) { margin:0; }
+.record-dialog .actions { justify-content:flex-end; margin-left:auto; }
+.record-dialog > strong { max-height:25dvh; overflow:auto; }
+.record-dialog > input { flex:none; min-width:0; }
+.record-rows { min-height:0; overflow:auto; overscroll-behavior:contain; }
+.record-rows label {
+  display:flex;
+  align-items:center;
+  padding:10px 6px;
+  gap:12px;
+  min-height:44px;
+  border-bottom:1px solid var(--ui-row-line);
+  cursor:pointer;
+}
+.record-rows label:has(:checked) { background:var(--ui-surface); }
+.record-dialog .record-rows input {
+  flex:none;
+  width:18px;
+  height:18px;
+  margin:0;
+}
+.record-dialog small { display:block; color:var(--ui-muted); }
+@media (pointer:coarse) {
+  .record-dialog :is(button, input[type="search"]) { min-height:44px; }
+  .record-dialog input[type="search"] { font-size:16px; }
+}
+button.record-remove,button.record-remove:hover:enabled { color:var(--ui-error); }
+button.record-remove:hover:enabled { background:var(--ui-error-surface); }
 .modal header {
   display: flex;
   justify-content: space-between;

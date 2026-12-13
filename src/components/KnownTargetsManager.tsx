@@ -1,3 +1,4 @@
+import { RecordManager } from "./RecordManager";
 import { useEffect, useState } from "react";
 import { call, message } from "../api";
 import type { KnownTarget, KnownTargetPage } from "../types";
@@ -85,6 +86,12 @@ export function KnownTargetsManager({
               setPage(0);
             }}
           />
+          <RecordManager label="批量取消标记" scope={{ area: "known", search }}
+            range={search ? "当前筛选的标记" : "全部已掌握标记"} disabled={busy} onChanged={() => {
+              setRevision((n) => n + 1);
+              setPage(0);
+              onChanged();
+            }} />
           {loading && <p role="status">正在读取…</p>}
           {error && (
             <div className="error" role="alert">

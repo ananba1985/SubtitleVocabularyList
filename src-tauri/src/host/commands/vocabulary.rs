@@ -1,11 +1,33 @@
 use super::{AppState, background};
-use crate::error::AppError;
 use crate::{
     application::{PreparedCollection, example_input_from_corpus},
+    error::AppError,
+    records::{RecordScope, RecordTarget},
     vocabulary::{CollectionInput, Entry, EntryUpdate},
 };
 use std::path::PathBuf;
 use std::sync::Arc;
+
+#[svl_ipc_macros::command]
+pub(crate) async fn records_list(
+    app: AppState<'_>,
+    scope: RecordScope,
+    removed: bool,
+) -> Result<Vec<RecordTarget>, AppError> {
+    let app = app.inner().clone();
+    background(move || app.store.record_targets(scope, removed)).await
+}
+
+#[svl_ipc_macros::command]
+pub(crate) async fn records_change(
+    app: AppState<'_>,
+    area: String,
+    ids: Vec<String>,
+    restore: bool,
+) -> Result<usize, AppError> {
+    let app = app.inner().clone();
+    background(move || app.store.change_records(&area, &ids, restore)).await
+}
 
 #[svl_ipc_macros::command]
 pub(crate) async fn entries_list(

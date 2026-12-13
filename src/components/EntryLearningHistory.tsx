@@ -1,3 +1,4 @@
+import { RecordManager } from "./RecordManager";
 import { useEffect, useState } from "react";
 import { call, message } from "../api";
 import type { Attempt } from "../generated/ipc";
@@ -9,6 +10,7 @@ const outcomes: Record<string, string> = {
 };
 export function EntryLearningHistory({ entryId }: { entryId: string }) {
   const [open, setOpen] = useState(false),
+    [revision, setRevision] = useState(0),
     [page, setPage] = useState(0),
     [history, setHistory] = useState<Attempt[]>([]),
     [error, setError] = useState("");
@@ -26,7 +28,7 @@ export function EntryLearningHistory({ entryId }: { entryId: string }) {
     return () => {
       disposed = true;
     };
-  }, [entryId, open, page]);
+  }, [entryId, open, page, revision]);
   return (
     <details
       className="entry-learning-history"
@@ -36,6 +38,11 @@ export function EntryLearningHistory({ entryId }: { entryId: string }) {
       {error && <p className="error">{error}</p>}
       {open && (
         <>
+          <RecordManager label="管理作答记录" scope={{ area: "history", entry: entryId }}
+            range="当前词条的作答记录" onChanged={() => {
+              setPage(0);
+              setRevision((n) => n + 1);
+            }} />
           {history.map((a) => (
             <article key={a.id} className="example-card">
               <p>

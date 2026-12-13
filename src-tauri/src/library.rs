@@ -34,6 +34,13 @@ impl Store {
         source: &str,
         offset: u32,
     ) -> Result<Vec<LibraryRow>, AppError> {
+        self.library_query(search, kind, filter, order, source, Some(offset), false)
+    }
+
+    pub(crate) fn library_query(
+        &self, search: &str, kind: &str, filter: &str, order: &str, source: &str,
+        offset: Option<u32>, archived: bool,
+    ) -> Result<Vec<LibraryRow>, AppError> {
         let order_by = match order {
             "collected" => "collected DESC",
             "studied" => "studied DESC",
@@ -55,19 +62,20 @@ impl Store {
                 (SELECT count(DISTINCT example_id) FROM entry_examples a WHERE a.entry_id=e.id),
                 COALESCE((SELECT max(json_extract(r.state_json,'$.lastReviewedAt')) FROM learning_units u JOIN review_states r ON r.unit_id=u.id WHERE u.entry_id=e.id),0) AS studied,
                 COALESCE((SELECT max(json_extract(r.state_json,'$.lapses')) FROM learning_units u JOIN review_states r ON r.unit_id=u.id WHERE u.entry_id=e.id),0) AS lapses
-            FROM entries e WHERE e.archived=0 AND (:kind='' OR e.kind=:kind)
+            FROM entries e WHERE e.archived=:archived AND (:kind='' OR e.kind=:kind)
                 AND (:q='' OR instr(e.match_key,:q)>0 OR instr(lower(definition),:q)>0 OR matched_context<>'')
                 AND (:source='' OR EXISTS(SELECT 1 FROM entry_examples a JOIN examples x ON x.id=a.example_id WHERE a.entry_id=e.id AND x.source_id=:source))
                 AND (:filter<>'meaning' OR definition='')
                 AND (:filter<>'audio' OR NOT EXISTS(SELECT 1 FROM entry_examples a JOIN example_media em ON em.example_id=a.example_id JOIN media_assets m ON m.id=em.asset_id WHERE a.entry_id=e.id AND m.state='ready' AND m.kind='original'))
-                AND (:filter<>'leech' OR EXISTS(SELECT 1 FROM learning_units u JOIN review_states r ON r.unit_id=u.id WHERE u.entry_id=e.id AND
-                    (json_extract(r.state_json,'$.leechActive')=1 OR (COALESCE(json_extract(r.state_json,'$.streak'),0)<3 AND
+                AND (:filter<>'leech' OR EXISTS(SELECT 1 FROM learning_units u JOIN review_states r ON r.unit_id=u.id WHERE u.entry_id=e.id
+                    AND NOT EXISTS(SELECT 1 FROM settings WHERE key IN ('removed:review:'||u.id,'removed:leech:'||u.id))
+                    AND (json_extract(r.state_json,'$.leechActive')=1 OR (COALESCE(json_extract(r.state_json,'$.streak'),0)<3 AND
                     (SELECT count(*) FROM collection_actions c WHERE c.entry_id=e.id AND COALESCE(json_extract(c.result_json,'$.trigger'),'manual')<>'watch_pause' AND c.created_at>COALESCE(json_extract(r.state_json,'$.leechClearedAt'),0))>=3))))
-            ORDER BY {order_by},e.id LIMIT 41 OFFSET :offset"#
+            ORDER BY {order_by},e.id LIMIT :limit OFFSET :offset"#
         );
         let db = self.connection()?;
         let mut stmt = db.prepare(&query)?;
-        let rows=stmt.query_map(named_params!{":q":normalize(search),":kind":kind,":source":source,":filter":filter,":offset":offset},|r| Ok(LibraryRow{
+        let rows=stmt.query_map(named_params!{":q":normalize(search),":kind":kind,":source":source,":filter":filter,":offset":offset.unwrap_or(0),":limit":if offset.is_some(){41}else{-1},":archived":archived},|r| Ok(LibraryRow{
             id:r.get(0)?,text:r.get(1)?,definition:r.get(2)?,matched_context:r.get(3)?,collection_count:r.get(4)?,example_count:r.get(5)?,
         }))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -84,11 +92,13 @@ impl Store {
             .unwrap_or(now);
         let db = self.connection()?;
         Ok(db.query_row("SELECT COUNT(CASE WHEN r.due_at<=?1 THEN 1 END),
-            COUNT(DISTINCT CASE WHEN json_extract(r.state_json,'$.leechActive')=1 OR
+            COUNT(DISTINCT CASE WHEN NOT EXISTS(SELECT 1 FROM settings WHERE key='removed:leech:'||u.id)
+                AND (json_extract(r.state_json,'$.leechActive')=1 OR
                 (COALESCE(json_extract(r.state_json,'$.streak'),0)<3 AND
-                (SELECT count(*) FROM collection_actions c WHERE c.entry_id=e.id AND COALESCE(json_extract(c.result_json,'$.trigger'),'manual')<>'watch_pause' AND c.created_at>COALESCE(json_extract(r.state_json,'$.leechClearedAt'),0))>=3) THEN e.id END),
+                (SELECT count(*) FROM collection_actions c WHERE c.entry_id=e.id AND COALESCE(json_extract(c.result_json,'$.trigger'),'manual')<>'watch_pause' AND c.created_at>COALESCE(json_extract(r.state_json,'$.leechClearedAt'),0))>=3)) THEN e.id END),
             (SELECT count(*) FROM entries WHERE archived=0 AND created_at>=?2)
             FROM learning_units u JOIN entries e ON e.id=u.entry_id JOIN review_states r ON r.unit_id=u.id WHERE e.archived=0
+            AND NOT EXISTS(SELECT 1 FROM settings WHERE key='removed:review:'||u.id)
             AND (u.scope_key<>'entry' OR NOT EXISTS(SELECT 1 FROM meanings m WHERE m.entry_id=u.entry_id))",
             [now.timestamp_millis(),today.timestamp_millis()], |r|Ok(StudyCounts{due:r.get(0)?,leech:r.get(1)?,added:r.get(2)?}))?)
     }
@@ -106,7 +116,7 @@ pub struct LibrarySource {
 impl Store {
     pub fn library_sources(&self) -> Result<Vec<LibrarySource>, AppError> {
         let db = self.connection()?;
-        let mut statement = db.prepare("SELECT DISTINCT s.id,s.title,s.kind='video' AND COALESCE(s.path_hint,'')<>'' FROM sources s JOIN examples x ON s.id=x.source_id JOIN entry_examples a ON a.example_id=x.id ORDER BY s.title,s.id")?;
+        let mut statement = db.prepare("SELECT DISTINCT s.id,s.title,s.kind='video' AND COALESCE(s.path_hint,'')<>'' FROM sources s JOIN examples x ON s.id=x.source_id JOIN entry_examples a ON a.example_id=x.id JOIN entries e ON e.id=a.entry_id AND e.archived=0 ORDER BY s.title,s.id")?;
         let rows = statement.query_map([], |r| {
             Ok(LibrarySource {
                 id: r.get(0)?,

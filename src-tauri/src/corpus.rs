@@ -72,6 +72,7 @@ pub struct Candidate {
 pub struct CandidateVisibility {
     pub only_pending: bool,
     pub include_known: bool,
+    pub only_uncollected: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -434,6 +435,7 @@ impl Store {
             CandidateVisibility {
                 only_pending,
                 include_known: false,
+                only_uncollected: false,
             },
             offset,
             limit,
@@ -452,7 +454,7 @@ impl Store {
         let connection = self.connection()?;
         let mut query = connection.prepare(
             "SELECT o.candidate_key,MIN(o.raw_text),o.kind,COUNT(*),COUNT(DISTINCT o.example_id),
-             (SELECT COUNT(*) FROM entries en WHERE en.kind=o.kind AND en.match_key=o.candidate_key AND en.archived=0),
+             (SELECT COUNT(*) FROM entries en WHERE en.kind=o.kind AND en.match_key=o.candidate_key AND en.archived=0) AS saved_count,
              SUM(CASE WHEN d.decision IN ('familiar','collected') THEN 1 ELSE 0 END),k.key IS NOT NULL
              FROM occurrences o JOIN examples e ON e.id=o.example_id AND e.archived=0
              LEFT JOIN candidate_decisions d
@@ -464,6 +466,7 @@ impl Store {
              WHERE o.source_id=? AND instr(o.candidate_key,?)>0 AND (?='' OR o.kind=?) AND (?=1 OR k.key IS NULL)
              GROUP BY o.candidate_key,o.kind
              HAVING (?=0 OR SUM(CASE WHEN d.decision IN ('familiar','collected') THEN 1 ELSE 0 END)<COUNT(*) OR (?=1 AND k.key IS NOT NULL))
+                AND (?=0 OR saved_count=0)
              ORDER BY length(o.candidate_key) DESC,COUNT(*) DESC,o.candidate_key LIMIT ? OFFSET ?",
         )?;
         Ok(query
@@ -477,6 +480,7 @@ impl Store {
                     visibility.include_known,
                     visibility.only_pending,
                     visibility.include_known,
+                    visibility.only_uncollected,
                     limit.clamp(1, 100),
                     offset
                 ],
@@ -1077,6 +1081,7 @@ mod tests {
                     CandidateVisibility {
                         only_pending: true,
                         include_known: true,
+                        only_uncollected: false,
                     },
                     0,
                     40,

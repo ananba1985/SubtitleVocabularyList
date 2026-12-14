@@ -99,6 +99,7 @@ pub(crate) async fn candidates_list(
     kind: Option<String>,
     only_pending: Option<bool>,
     show_known: Option<bool>,
+    only_uncollected: Option<bool>,
     offset: Option<u32>,
     limit: Option<u32>,
 ) -> Result<Vec<Candidate>, AppError> {
@@ -111,6 +112,7 @@ pub(crate) async fn candidates_list(
             crate::corpus::CandidateVisibility {
                 only_pending: only_pending.unwrap_or(false),
                 include_known: show_known.unwrap_or(false),
+                only_uncollected: only_uncollected.unwrap_or(false),
             },
             offset.unwrap_or(0),
             limit.unwrap_or(50),

@@ -9,6 +9,8 @@ import {
 } from "../episodes/useEpisodePreview";
 import type { CollectionSeed, ImportOptions, TaskSnapshot } from "../types";
 import { AudioPlayer } from "./AudioPlayer";
+import { UiIcon } from "./UiIcon";
+import { usePreviewActions } from "../episodes/usePreviewActions";
 import { CandidateMeaning } from "./CandidateMeaning";
 import { OnlineLookup } from "./OnlineLookup";
 import { SourcePicker } from "./SourcePicker";
@@ -92,6 +94,7 @@ export function EpisodesView({
     setPendingOnly,
     showKnown,
     setShowKnown,
+    onlyUncollected, setOnlyUncollected, refreshCandidates, playingRow,
     candidate,
     setAudioPath,
     candidates,
@@ -128,6 +131,10 @@ export function EpisodesView({
     position,
   });
   const list = useRef<HTMLElement>(null);
+  const actions = usePreviewActions({
+    sourceId, candidates, notify, report, refreshCandidates,
+    scope: JSON.stringify([sourceId, search, kind, pendingOnly, showKnown, onlyUncollected, offset]),
+  });
   const selectedRow = useRef<HTMLButtonElement>(null);
   const pageTurn = useRef(false);
   const selectedIndex = candidates.findIndex(
@@ -283,7 +290,7 @@ export function EpisodesView({
             <button
               className="secondary"
               disabled={busy}
-              onClick={play}
+              onClick={() => play()}
             >
               播放这段原声
             </button>
@@ -340,7 +347,7 @@ export function EpisodesView({
             </div>
           </div>
         )}
-        {audioPath && (
+        {audioPath && !playingRow && (
           <AudioPlayer path={audioPath} playbackKey={playbackKey} />
         )}
         <div className="decision-actions">
@@ -762,30 +769,79 @@ export function EpisodesView({
             </p>
           </div>
           <section className="preview-words" aria-label="候选词列表" ref={list} tabIndex={-1}>
+            <div className="preview-tools">
+              <label className="check-label">
+                <input type="checkbox" disabled={!candidates.length || actions.busy}
+                  ref={(el) => { if (el) el.indeterminate = actions.selected.length > 0 && !actions.all; }}
+                  checked={actions.all} onChange={actions.togglePage} />
+                全选本页
+              </label>
+              <label className="check-label">
+                <input type="checkbox" checked={onlyUncollected}
+                  onChange={(e) => { setOnlyUncollected(e.target.checked); setOffset(0); }} />
+                仅未收录
+              </label>
+              {actions.selected.length ? (
+                <>
+                  <button className="primary" disabled={actions.busy || !actions.toSave.length}
+                    onClick={() => actions.run("save", actions.toSave)}>收录 {actions.toSave.length} 个</button>
+                  <button disabled={actions.busy || !actions.toKnow.length} title="其他剧集也会默认隐藏，可在本地设置撤销"
+                    onClick={() => actions.run("know", actions.toKnow)}>标记已掌握 {actions.toKnow.length} 个</button>
+                  <button className="text-button" disabled={actions.busy} onClick={actions.clear}>取消选择</button>
+                </>
+              ) : !mobile && <small className="muted">聚焦词条后 ↑↓ 切换 · 空格听原声 · S 收录 · 回车看详情</small>}
+              {actions.busy && <span role="status">{actions.progress}</span>}
+            </div>
             {candidates.map((value, i) => {
               const expanded = i === selectedIndex;
               return (
-                <div key={`${value.kind}:${value.key}`} className="preview-item">
-                  <button
-                    ref={expanded ? selectedRow : null}
-                    className={`entry-row${expanded ? " selected" : ""}`}
-                    aria-expanded={expanded}
-                    aria-controls={expanded ? "preview-word-detail" : undefined}
-                    title={`${value.kind === "phrase" ? "短语" : "单词"} · 出现 ${value.count} 次 · ${value.exampleCount} 个语境 · 已处理 ${value.handledCount}/${value.count}`}
-                    onClick={() => expanded ? collapse() : selectCandidate(value)}
-                  >
-                    <span className="word">{value.text}</span>
-                    {expanded ? (
-                      <span className="muted">{value.kind === "phrase" ? "短语" : "单词"}</span>
-                    ) : (
-                      <CandidateMeaning candidate={value} sourceId={sourceId} model={model} />
-                    )}
-                    <span className="preview-row-action">
-                      {value.existingEntryCount > 0 && <small>已收录 {value.existingEntryCount} 项</small>}
-                      {value.isKnown && <small>已掌握，默认跳过</small>}
-                      <span className="preview-chevron" aria-hidden="true" />
-                    </span>
-                  </button>
+                <div key={`${sourceId}:${value.kind}:${value.key}`} className="preview-item">
+                  <div className="preview-line">
+                    <input type="checkbox" aria-label={"选择 " + value.text}
+                      checked={actions.checked(value)} disabled={actions.busy} onChange={() => actions.toggle(value)} />
+                    <button
+                      onKeyDown={(e) => {
+                        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                          e.preventDefault();
+                          list.current?.querySelectorAll<HTMLButtonElement>(".preview-line .entry-row")[i + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+                        } else if (e.key === " " || e.key.toLowerCase() === "s") {
+                          e.preventDefault();
+                          if (e.repeat) return;
+                          if (e.key === " " && !busy) void play(value);
+                          if (e.key !== " " && !actions.busy && !value.existingEntryCount)
+                            void actions.run("save", [value], e.currentTarget);
+                        }
+                      }}
+                      ref={expanded ? selectedRow : null}
+                      className={`entry-row${expanded ? " selected" : ""}`}
+                      aria-expanded={expanded}
+                      aria-controls={expanded ? "preview-word-detail" : undefined}
+                      title={`${value.kind === "phrase" ? "短语" : "单词"} · 出现 ${value.count} 次 · ${value.exampleCount} 个语境 · 已处理 ${value.handledCount}/${value.count}`}
+                      onClick={() => expanded ? collapse() : selectCandidate(value)}
+                    >
+                      <span className="word">{value.text}</span>
+                      {expanded ? (
+                        <span className="muted">{value.kind === "phrase" ? "短语" : "单词"}</span>
+                      ) : (
+                        <CandidateMeaning candidate={value} sourceId={sourceId} model={model} />
+                      )}
+                      <span className="preview-row-action">
+                        <span className="preview-chevron" aria-hidden="true" />
+                      </span>
+                    </button>
+                    <div className="preview-fast">
+                      <button className="text-button" title="播放首句原声" aria-label={"播放原声 " + value.text}
+                        disabled={busy} onClick={() => play(value)}><UiIcon name="sound" /></button>
+                      <button className="text-button" disabled={actions.busy || value.isKnown}
+                        title="标为已掌握，其他剧集也会默认隐藏"
+                        onClick={() => actions.run("know", [value])}>{value.isKnown ? "已掌握" : "掌握"}</button>
+                      <button disabled={actions.busy || value.existingEntryCount > 0}
+                        title="收录首句及原声，选择其他语境请展开详情"
+                        onClick={() => actions.run("save", [value])}>{value.existingEntryCount ? "已收录" : "＋收录"}</button>
+                    </div>
+                  </div>
+                  {audioPath && playingRow === value.key && <AudioPlayer path={audioPath} playbackKey={playbackKey} />}
                   {expanded && (
                     <section className="preview-word-detail" id="preview-word-detail" aria-label="候选词详情">
                       {renderDetail()}

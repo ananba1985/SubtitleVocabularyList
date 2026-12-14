@@ -76,11 +76,18 @@ pub(crate) async fn collection_from_example(
     text: String,
     kind: String,
     meaning: String,
+    translation: Option<String>,
     operation_id: String,
 ) -> Result<PreparedCollection, AppError> {
     let app = Arc::clone(app.inner());
     background(move || {
-        let example = example_input_from_corpus(&app.store, &source_id, &example_id, &meaning)?;
+        let context = match translation.as_deref().map(str::trim) {
+            Some(line) if !line.is_empty() && line != meaning => {
+                format!("{meaning}\n原句译文：{line}")
+            }
+            _ => meaning.clone(),
+        };
+        let example = example_input_from_corpus(&app.store, &source_id, &example_id, &context)?;
         app.prepare(CollectionInput {
             operation_id,
             kind,

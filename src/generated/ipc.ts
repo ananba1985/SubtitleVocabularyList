@@ -300,7 +300,7 @@ export interface CommandMap {
   autostart_set: { args: { enabled: boolean }; result: boolean };
   candidate_decide: { args: { sourceId: string; key: string; exampleId: string; decision: string }; result: void };
   candidate_examples: { args: { sourceId: string; key: string }; result: Array<CandidateExample> };
-  candidates_list: { args: { sourceId: string; search?: string | null; kind?: string | null; onlyPending?: boolean | null; showKnown?: boolean | null; offset?: number | null; limit?: number | null }; result: Array<Candidate> };
+  candidates_list: { args: { sourceId: string; search?: string | null; kind?: string | null; onlyPending?: boolean | null; showKnown?: boolean | null; onlyUncollected?: boolean | null; offset?: number | null; limit?: number | null }; result: Array<Candidate> };
   capture_ocr: { args: undefined; result: TaskSnapshot };
   capture_ocr_cancel: { args: { sessionId: string }; result: void };
   capture_ocr_submit: { args: { sessionId: string; rect: PixelRect }; result: TaskSnapshot };
@@ -309,7 +309,7 @@ export interface CommandMap {
   clipboard_listener_get: { args: undefined; result: ClipboardStatus };
   clipboard_listener_set: { args: { enabled: boolean; preferences: ClipboardPreferences }; result: ClipboardStatus };
   collection_commit: { args: { draftId: string; targetEntryId?: string | null; expectedRevision?: number | null; saveAudio: boolean }; result: TaskHandle<CollectionResult> };
-  collection_from_example: { args: { sourceId: string; exampleId: string; text: string; kind: string; meaning: string; operationId: string }; result: PreparedCollection };
+  collection_from_example: { args: { sourceId: string; exampleId: string; text: string; kind: string; meaning: string; translation?: string | null; operationId: string }; result: PreparedCollection };
   collection_prepare: { args: { input: CollectionInput }; result: PreparedCollection };
   connection_check: { args: { operationId: string }; result: TaskHandle<ConnectionStatus> };
   connection_disconnect: { args: undefined; result: void };

@@ -20,6 +20,7 @@ export type EpisodePosition = {
   kind: string;
   pendingOnly: boolean;
   showKnown: boolean;
+  onlyUncollected: boolean;
   offset: number;
   candidate: Pick<Candidate, "key" | "kind"> | null;
 };
@@ -30,6 +31,7 @@ export const initialEpisodePosition: EpisodePosition = {
   kind: "",
   pendingOnly: true,
   showKnown: false,
+  onlyUncollected: false,
   offset: 0,
   candidate: null,
 };
@@ -57,10 +59,11 @@ export function useEpisodePreview({
     [kind, setKind] = useState(initial.kind),
     [pendingOnly, setPendingOnly] = useState(initial.pendingOnly),
     [showKnown, setShowKnown] = useState(initial.showKnown),
+    [onlyUncollected, setOnlyUncollected] = useState(initial.onlyUncollected),
     [offset, setOffset] = useState(initial.offset);
   const requestedCandidate = useRef(initial.candidate);
   const currentSourceId = useRef(initial.sourceId);
-  const [knownRefresh, setKnownRefresh] = useState(0);
+  const [candidateRefresh, setCandidateRefresh] = useState(0);
   const [knownBusy, setKnownBusy] = useState(false);
   const [model, setModel] = useState("");
   useEffect(() => {
@@ -110,17 +113,18 @@ export function useEpisodePreview({
       kind,
       pendingOnly,
       showKnown,
+      onlyUncollected,
       offset,
       candidate: candidate
         ? { key: candidate.key, kind: candidate.kind }
         : requestedCandidate.current,
     };
-  }, [position, sourceId, search, kind, pendingOnly, showKnown, offset, candidate]);
+  }, [position, sourceId, search, kind, pendingOnly, showKnown, onlyUncollected, offset, candidate]);
   const filterCount =
     Number(Boolean(search.trim())) +
     Number(Boolean(kind)) +
     Number(!pendingOnly) +
-    Number(showKnown);
+    Number(showKnown) + Number(onlyUncollected);
   const explanation = useLocalExplanation(
     candidate?.text ?? "",
     example?.text ?? "",
@@ -169,6 +173,7 @@ export function useEpisodePreview({
       kind,
       onlyPending: pendingOnly,
       showKnown,
+      onlyUncollected,
       offset,
       limit: 40,
     }).then(setCandidates);
@@ -268,12 +273,20 @@ export function useEpisodePreview({
         kind,
         onlyPending: pendingOnly,
         showKnown,
+        onlyUncollected,
         offset,
         limit: 40,
       })
         .then((value) => {
           if (cancelled) return;
+          if (!value.length && offset > 0) {
+            setOffset(Math.max(0, offset - 40));
+            return;
+          }
           setCandidates(value);
+          setCandidate((current) => current
+            ? value.find((v) => v.key === current.key && v.kind === current.kind) ?? null
+            : null);
           const requested = requestedCandidate.current;
           if (requested) {
             requestedCandidate.current = null;
@@ -294,9 +307,10 @@ export function useEpisodePreview({
     kind,
     pendingOnly,
     showKnown,
+    onlyUncollected,
     offset,
     refreshKey,
-    knownRefresh,
+    candidateRefresh,
   ]);
   useEffect(() => {
     setExamples([]);
@@ -327,7 +341,7 @@ export function useEpisodePreview({
     return () => {
       cancelled = true;
     };
-  }, [candidate?.key, candidate?.kind, sourceId, refreshKey]);
+  }, [candidate?.key, candidate?.kind, sourceId, refreshKey, candidateRefresh]);
   useEffect(() => {
     if (!candidate) return;
     let disposed = false;
@@ -352,7 +366,7 @@ export function useEpisodePreview({
     return () => {
       disposed = true;
     };
-  }, [candidate?.key, candidate?.kind, refreshKey, knownRefresh, showKnown]);
+  }, [candidate?.key, candidate?.kind, refreshKey, candidateRefresh, showKnown]);
   async function importPaths(paths: string[], choice = options) {
     setBusy(true);
     try {
@@ -437,15 +451,20 @@ export function useEpisodePreview({
       report(error);
     }
   }
-  async function play() {
-    if (!example) return;
+  const [playingRow, setPlayingRow] = useState("");
+  async function play(row?: Candidate) {
+    if (!row && !example) return;
+    setPlayingRow(row?.key ?? "");
+    setAudioPath("");
     const selection = activeSelectionRef.current;
     const version = selectionVersion.current;
     setBusy(true);
     try {
+      const clip = row ? (await call("candidate_examples", { sourceId, key: row.key }))[0] : example;
+      if (!clip) throw new Error("未找到原句");
       const task = await call("preview_start", {
         sourceId,
-        exampleId: example.id,
+        exampleId: clip.id,
         operationId: uid(),
       });
       const result = await waitTask(task);
@@ -496,7 +515,7 @@ export function useEpisodePreview({
         text: target.text,
         known: !target.isKnown,
       });
-      setKnownRefresh((value) => value + 1);
+      setCandidateRefresh((value) => value + 1);
       if (version === selectionVersion.current) {
         if (!target.isKnown && !showKnown) {
           selectionVersion.current++;
@@ -576,6 +595,9 @@ export function useEpisodePreview({
     setPendingOnly,
     showKnown,
     setShowKnown,
+    onlyUncollected,
+    setOnlyUncollected,
+    refreshCandidates: () => setCandidateRefresh((n) => n + 1),
     candidate,
     setAudioPath,
     candidates,
@@ -589,6 +611,7 @@ export function useEpisodePreview({
     setIndex,
     setEditing,
     examples,
+    playingRow,
     play,
     setEditText,
     setEditStart,

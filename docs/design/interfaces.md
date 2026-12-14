@@ -95,7 +95,7 @@ FR-13 的 `PracticeDocument` 包含 `id,title,kind,chapters:[{title,sentences:[{
 
 ### 2.1 当前已实现参数
 
-实现位置为 `src-tauri/src/desktop.rs`，类型位于对应 Rust 模块及 `src/types.ts`。candidates_list 增加可选 showKnown（默认 false），返回候选增加 isKnown；已掌握过滤在 SQL 分页前完成，包含已处理但要求查看的已掌握项。当前分页使用 offset/limit，成功 TaskSnapshot 使用 `id` 作为任务标识；后续命令不能假定已经存在。
+实现位置为 `src-tauri/src/desktop.rs`，类型位于对应 Rust 模块及 `src/types.ts`。collection_from_example 可选 translation 将已有原句译文附在语境释义中。candidates_list 可选 onlyUncollected 在分页前排除已有同类有效词条的候选，另有可选 showKnown（默认 false），返回候选增加 isKnown；已掌握过滤在 SQL 分页前完成，包含已处理但要求查看的已掌握项。当前分页使用 offset/limit，成功 TaskSnapshot 使用 `id` 作为任务标识；后续命令不能假定已经存在。
 
 | 命令 | 当前请求与结果 |
 | --- | --- |
@@ -107,7 +107,7 @@ FR-13 的 `PracticeDocument` 包含 `id,title,kind,chapters:[{title,sentences:[{
 | `online_query_start` | CMD-20：`{text,provider?,operationId}` → 任务；provider 为 dictionary（Wiktionary）或 translation（MyMemory），无参默认前者。只发送 text，拒绝手动离线，自动降级后允许重试；返回 query、source、sourceUrl、definitions，建议需人工采用 |
 | `task_get`、`task_cancel`、`tasks_list` | 前两项使用 `{taskId}`，同时支持业务后台执行和在内存保存的临时操作；最后一项无参数，返回全部未结束业务后台任务和最近一条可展示终态。preview/speech/review_audio/explanation 只有 failed 进入任务列表；正常执行/成功/取消不进入列表或侧栏数量；仍按 updatedAt、id 降序 |
 | `tasks_history` | `{offset?,limit?}` → `{items:TaskSnapshot[],total}`；读取业务 succeeded/failed/cancelled 及上述临时类型的 failed，旧版正常临时记录同样排除，总数使用相同条件。默认 offset=0、limit=10，limit 为 1–100；页内数据及总数同一读事务取得，超出末页返回空 items，业务历史不受最近 30 条限制 |
-| `candidates_list` | `{sourceId, search?, kind?, onlyPending?, offset?, limit?}` → 候选数组 |
+| `candidates_list` | `{sourceId, search?, kind?, onlyPending?, showKnown?, onlyUncollected?, offset?, limit?}` → 候选数组 |
 | `known_target_get`、`known_target_set` | CMD-28：`{kind,text}` → boolean；设置额外传 known:boolean，返回空成功。kind 为 word/phrase/sentence，设置文本非空且最多 4000 字符；不自动建立词条或测验记录 |
 | `known_targets_list` | CMD-28：`{search?,offset?,limit?}` → `{items:[{kind,text,matchKey,markedAt}],total}`；默认 offset=0、limit=20，limit 为 1–100，按标记时间/键排序；总数与页内数据同一读事务 |
 | `candidate_examples`、`candidate_decide` | 前者 `{sourceId,key}`；后者 `{sourceId,key,exampleId,decision}`，当前决定为 familiar 或 uncertain |

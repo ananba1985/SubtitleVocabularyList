@@ -7,14 +7,10 @@ export function CandidateMeaning({
   candidate,
   sourceId,
   model,
-  selected,
-  meaning,
 }: {
   candidate: Candidate;
   sourceId: string;
   model: string;
-  selected: boolean;
-  meaning?: string;
 }) {
   const element = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
@@ -23,9 +19,8 @@ export function CandidateMeaning({
     sourceId: string;
     text: string;
   } | null>(null);
-  const active = (visible || selected) && !meaning;
   useEffect(() => {
-    if (!active) return;
+    if (!visible) return;
     let disposed = false;
     call("candidate_examples", {
       sourceId,
@@ -41,7 +36,7 @@ export function CandidateMeaning({
     return () => {
       disposed = true;
     };
-  }, [candidate, sourceId, active]);
+  }, [candidate, sourceId, visible]);
   useEffect(() => {
     const target = element.current;
     if (!target) return;
@@ -60,17 +55,17 @@ export function CandidateMeaning({
       ? context.text
       : "",
     model,
-    active && context?.candidate === candidate && context.sourceId === sourceId,
+    visible && context?.candidate === candidate && context.sourceId === sourceId,
     false,
   );
-  const value = meaning || result.value?.meaning;
+  const value = result.value?.meaning;
   return (
     <span
       ref={element}
       className={`definition candidate-meaning${value ? "" : " muted"}`}
       title={value}
     >
-      {value || (active && (result.state === "idle" || result.state === "loading")
+      {value || (visible && (result.state === "idle" || result.state === "loading")
         ? "读取中…" : "暂无中文释义")}
     </span>
   );

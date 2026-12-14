@@ -77,6 +77,7 @@ export function useEpisodePreview({
   }, []);
   const [candidates, setCandidates] = useState<Candidate[]>([]),
     [candidate, setCandidate] = useState<Candidate | null>(null),
+    [readingExamples, setReadingExamples] = useState(false),
     [examples, setExamples] = useState<CandidateExample[]>([]),
     [index, setIndex] = useState(0),
     [audioPath, setAudioPath] = useState(""),
@@ -147,23 +148,15 @@ export function useEpisodePreview({
       });
     return () => { disposed = true; };
   }, [needsStatus, sourceId]);
-  const detailPanel = useRef<HTMLElement>(null);
   const selectionVersion = useRef(0);
   const activeSelection = `${sourceId}:${candidate?.kind}:${candidate?.key}:${example?.id}`;
   const activeSelectionRef = useRef(activeSelection);
   activeSelectionRef.current = activeSelection;
-  useLayoutEffect(() => {
-    if (detailPanel.current) detailPanel.current.scrollTop = 0;
-  }, [candidate?.key, candidate?.kind, sourceId]);
-  function selectCandidate(value: Candidate) {
+  function selectCandidate(value: Candidate | null) {
     requestedCandidate.current = null;
-    if (candidate?.key === value.key && candidate.kind === value.kind) {
-      setCandidate(value);
-      if (detailPanel.current) detailPanel.current.scrollTop = 0;
-      return;
-    }
     selectionVersion.current++;
     setCandidate(value);
+    setReadingExamples(!!value);
     setExamples([]);
     setIndex(0);
     setEditing(false);
@@ -327,7 +320,10 @@ export function useEpisodePreview({
             );
           }
         })
-        .catch(report);
+        .catch(report)
+        .finally(() => {
+          if (!cancelled && version === selectionVersion.current) setReadingExamples(false);
+        });
     return () => {
       cancelled = true;
     };
@@ -468,6 +464,7 @@ export function useEpisodePreview({
   }
   async function decide(decision: string) {
     if (!candidate || !example) return;
+    const version = selectionVersion.current;
     try {
       await call("candidate_decide", {
         sourceId,
@@ -475,9 +472,9 @@ export function useEpisodePreview({
         exampleId: example.id,
         decision,
       });
-      setExamples(
-        await call("candidate_examples", { sourceId, key: candidate.key }),
-      );
+      const updated = await call("candidate_examples", { sourceId, key: candidate.key });
+      if (version !== selectionVersion.current) return;
+      setExamples(updated);
       await reloadCandidates();
       notify(
         decision === "familiar"
@@ -580,17 +577,14 @@ export function useEpisodePreview({
     showKnown,
     setShowKnown,
     candidate,
-    selectionVersion,
-    setCandidate,
-    setExamples,
     setAudioPath,
     candidates,
     selectCandidate,
     model,
     explanation,
     offset,
-    detailPanel,
     example,
+    readingExamples,
     index,
     setIndex,
     setEditing,

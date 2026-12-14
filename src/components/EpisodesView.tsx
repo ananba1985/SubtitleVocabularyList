@@ -1,5 +1,5 @@
 import { ImportProgress } from "./ImportProgress";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useRuntimeFeatures } from "../runtimeFeatures";
 import { time } from "../api";
 import {
@@ -93,17 +93,14 @@ export function EpisodesView({
     showKnown,
     setShowKnown,
     candidate,
-    selectionVersion,
-    setCandidate,
-    setExamples,
     setAudioPath,
     candidates,
     selectCandidate,
     model,
     explanation,
     offset,
-    detailPanel,
     example,
+    readingExamples,
     index,
     setIndex,
     setEditing,
@@ -130,6 +127,37 @@ export function EpisodesView({
     notify,
     position,
   });
+  const list = useRef<HTMLElement>(null);
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  const pageTurn = useRef(false);
+  const selectedIndex = candidates.findIndex(
+    (item) => item.key === candidate?.key && item.kind === candidate.kind,
+  );
+  const next = selectedIndex >= 0 ? candidates[selectedIndex + 1] : undefined;
+  useLayoutEffect(() => {
+    const row = selectedRow.current;
+    if (!row) return;
+    row.focus({ preventScroll: true });
+    const top = row.getBoundingClientRect().top;
+    if (top < 0 || top > window.innerHeight * 0.2)
+      row.scrollIntoView({ block: "start" });
+  }, [candidate?.key, candidate?.kind, sourceId]);
+  useLayoutEffect(() => {
+    if (!pageTurn.current) return;
+    pageTurn.current = false;
+    list.current?.focus({ preventScroll: true });
+    list.current?.scrollIntoView({ block: "start" });
+  }, [offset]);
+  function turnPage(start: number) {
+    pageTurn.current = true;
+    selectCandidate(null);
+    setOffset(start);
+  }
+  function collapse() {
+    selectedRow.current?.focus({ preventScroll: true });
+    selectedRow.current?.scrollIntoView({ block: "nearest" });
+    selectCandidate(null);
+  }
   const offline = currentSource?.offlineTranslation;
   function importResults(update = false) {
     onPanelChange("translation");
@@ -174,6 +202,201 @@ export function EpisodesView({
           {preparation === "paused" ? "恢复准备，优先本集"
             : preparation === "failed" ? "重试准备本集" : "优先准备当前集"}
         </button>
+      </>
+    );
+  }
+  function renderDetail() {
+    if (!candidate || !example)
+      return <p className="muted" role="status">{readingExamples ? "正在读取语境…" : "暂无可用语境。"}</p>;
+    return (
+      <>
+        <section
+          className="local-explanation"
+          aria-label="中文解释"
+          aria-live="polite"
+        >
+          {explanation.value?.meaning ? (
+            <>
+              <small className="muted">
+                {explanation.value.meaningScope === "dictionary"
+                  ? "基础词库释义"
+                  : explanation.value.meaningScope === "general"
+                    ? "通用释义"
+                    : "当前语境释义"}
+              </small>
+              <p className="context-meaning">
+                {explanation.value.meaning}
+              </p>
+              {explanation.value.notes && (
+                <p className="muted">{explanation.value.notes}</p>
+              )}
+            </>
+          ) : (
+            <p className="muted">
+              {explanation.value?.translation
+                ? missingMaterial("中文释义")
+                : explanation.state === "loaded" ? "暂无中文释义" : null}
+            </p>
+          )}
+        </section>
+        <div className="context-nav">
+          <button
+            disabled={index === 0}
+            onClick={() => {
+              setIndex(index - 1);
+              setAudioPath("");
+              setEditing(false);
+            }}
+          >
+            上一处
+          </button>
+          <span>
+            语境 {index + 1}/{examples.length} ·{" "}
+            {time(example.startMs)}—{time(example.endMs)}
+          </span>
+          <button
+            disabled={index + 1 >= examples.length}
+            onClick={() => {
+              setIndex(index + 1);
+              setAudioPath("");
+              setEditing(false);
+            }}
+          >
+            下一处
+          </button>
+        </div>
+        <article className="example-card">
+          <p className="quote">{example.text}</p>
+          <p className="sentence-translation" aria-live="polite">
+            {explanation.value?.translation || missingMaterial("原句翻译")}
+          </p>
+          <span className="muted">
+            {example.decision === "familiar"
+              ? "当前语境已标记熟悉"
+              : example.decision === "collected"
+                ? "当前语境已收录"
+                : example.decision === "uncertain"
+                  ? "暂不确定"
+                  : "尚未标记熟悉程度"}
+          </span>
+          <div className="actions">
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={play}
+            >
+              播放这段原声
+            </button>
+            <button
+              className="text-button"
+              onClick={() => {
+                setEditText(example.text);
+                setEditStart(example.startMs);
+                setEditEnd(example.endMs);
+                setEditing(true);
+              }}
+            >
+              纠正原句或时间
+            </button>
+          </div>
+        </article>
+        {editing && (
+          <div className="edit-box">
+            <label>
+              原句
+              <textarea
+                value={editText}
+                onChange={(event) => setEditText(event.target.value)}
+                rows={3}
+              />
+            </label>
+            <div className="field-row">
+              <label>
+                开始毫秒
+                <input
+                  type="number"
+                  value={editStart}
+                  onChange={(event) =>
+                    setEditStart(Number(event.target.value))
+                  }
+                />
+              </label>
+              <label>
+                结束毫秒
+                <input
+                  type="number"
+                  value={editEnd}
+                  onChange={(event) =>
+                    setEditEnd(Number(event.target.value))
+                  }
+                />
+              </label>
+            </div>
+            <div className="actions">
+              <button className="primary" onClick={saveEdit}>
+                保存修正
+              </button>
+              <button onClick={() => setEditing(false)}>取消</button>
+            </div>
+          </div>
+        )}
+        {audioPath && (
+          <AudioPlayer path={audioPath} playbackKey={playbackKey} />
+        )}
+        <div className="decision-actions">
+          <button
+            className="secondary"
+            disabled={knownBusy}
+            onClick={markKnown}
+          >
+            {candidate.isKnown
+              ? "取消已掌握，恢复展示"
+              : "我已掌握，以后跳过"}
+          </button>
+          <button
+            className="secondary"
+            onClick={() => decide("familiar")}
+          >
+            当前语境熟悉
+          </button>
+          <button onClick={() => decide("uncertain")}>
+            暂不确定
+          </button>
+          <button
+            className="primary"
+            onClick={() =>
+              collect({
+                text: candidate.text,
+                kind: candidate.kind,
+                context: example.text,
+                sourceId,
+                example,
+                meaning: explanation.value?.meaning,
+              })
+            }
+          >
+            收录生词
+          </button>
+        </div>
+        <button
+          className="text-button"
+          onClick={() =>
+            collect({
+              text: example.text,
+              kind: "sentence",
+              context: example.text,
+              sourceId,
+              example,
+              meaning: explanation.value?.translation,
+            })
+          }
+        >
+          将整句收录
+        </button>
+        <details className="supplementary-lookup">
+          <summary>联网查询</summary>
+          <OnlineLookup key={candidate.key} text={candidate.text} />
+        </details>
       </>
     );
   }
@@ -526,10 +749,7 @@ export function EpisodesView({
                     setShowKnown(event.target.checked);
                     setOffset(0);
                     if (!event.target.checked && candidate?.isKnown) {
-                      selectionVersion.current++;
-                      setCandidate(null);
-                      setExamples([]);
-                      setAudioPath("");
+                      selectCandidate(null);
                     }
                   }}
                 />
@@ -541,276 +761,72 @@ export function EpisodesView({
               {sourceLabels[currentSource?.textSource ?? ""] ?? "未标注"}
             </p>
           </div>
-          <div className="split-view">
-            <section className="list-panel" aria-label="候选词列表">
-              {candidates.map((value) => (
-                <button
-                  key={`${value.kind}:${value.key}`}
-                  className={`entry-row ${candidate?.key === value.key && candidate?.kind === value.kind ? "selected" : ""}`}
-                  aria-pressed={
-                    candidate?.key === value.key &&
-                    candidate?.kind === value.kind
-                  }
-                  title={`${value.kind === "phrase" ? "短语" : "单词"} · 出现 ${value.count} 次 · ${value.exampleCount} 个语境 · 已处理 ${value.handledCount}/${value.count}`}
-                  onClick={() => selectCandidate(value)}
-                >
-                  <span className="word">{value.text}</span>
-                  <CandidateMeaning
-                    candidate={value}
-                    sourceId={sourceId}
-                    model={model}
-                    selected={
-                      candidate?.key === value.key &&
-                      candidate.kind === value.kind
-                    }
-                    meaning={
-                      candidate?.key === value.key &&
-                      candidate.kind === value.kind
-                        ? explanation.value?.meaning
-                        : undefined
-                    }
-                  />
-                  {(value.existingEntryCount > 0 || value.isKnown) && (
-                    <small>
-                      {value.existingEntryCount > 0 &&
-                        `已收录 ${value.existingEntryCount} 项`}
-                      {value.isKnown && " · 已掌握，默认跳过"}
-                    </small>
-                  )}
-                </button>
-              ))}
-              {!candidates.length && (
-                <div className="empty">
-                  <p>
-                    {sourceId
-                      ? "当前条件下没有待确认的候选。"
-                      : "请选择剧集资料。"}
-                  </p>
-                </div>
-              )}
-              <div className="pagination">
-                <button
-                  disabled={offset === 0}
-                  onClick={() => setOffset(Math.max(0, offset - 40))}
-                >
-                  上一页
-                </button>
-                <span>{Math.floor(offset / 40) + 1}</span>
-                <button
-                  disabled={candidates.length < 40}
-                  onClick={() => setOffset(offset + 40)}
-                >
-                  下一页
-                </button>
-              </div>
-            </section>
-            <section
-              className="detail-panel"
-              aria-label="候选词详情"
-              ref={detailPanel}
-            >
-              {candidate && example ? (
-                <>
-                  <span className="badge">
-                    {candidate.kind === "phrase" ? "短语" : "单词"}
-                  </span>
-                  <h2 className="entry-title">{candidate.text}</h2>
-                  <section
-                    className="local-explanation"
-                    aria-label="中文解释"
-                    aria-live="polite"
-                  >
-                    {explanation.value?.meaning ? (
-                      <>
-                        <small className="muted">
-                          {explanation.value.meaningScope === "dictionary"
-                            ? "基础词库释义"
-                            : explanation.value.meaningScope === "general"
-                              ? "通用释义"
-                              : "当前语境释义"}
-                        </small>
-                        <p className="context-meaning">
-                          {explanation.value.meaning}
-                        </p>
-                        {explanation.value.notes && (
-                          <p className="muted">{explanation.value.notes}</p>
-                        )}
-                      </>
-                    ) : (
-                      <p className="muted">
-                        {explanation.value?.translation
-                          ? missingMaterial("中文释义")
-                          : explanation.state === "loaded" ? "暂无中文释义" : null}
-                      </p>
-                    )}
-                  </section>
-                  <div className="context-nav">
-                    <button
-                      disabled={index === 0}
-                      onClick={() => {
-                        setIndex(index - 1);
-                        setAudioPath("");
-                        setEditing(false);
-                      }}
-                    >
-                      上一处
-                    </button>
-                    <span>
-                      语境 {index + 1}/{examples.length} ·{" "}
-                      {time(example.startMs)}—{time(example.endMs)}
-                    </span>
-                    <button
-                      disabled={index + 1 >= examples.length}
-                      onClick={() => {
-                        setIndex(index + 1);
-                        setAudioPath("");
-                        setEditing(false);
-                      }}
-                    >
-                      下一处
-                    </button>
-                  </div>
-                  <article className="example-card">
-                    <p className="quote">{example.text}</p>
-                    <p className="sentence-translation" aria-live="polite">
-                      {explanation.value?.translation || missingMaterial("原句翻译")}
-                    </p>
-                    <span className="muted">
-                      {example.decision === "familiar"
-                        ? "当前语境已标记熟悉"
-                        : example.decision === "collected"
-                          ? "当前语境已收录"
-                          : example.decision === "uncertain"
-                            ? "暂不确定"
-                            : "尚未标记熟悉程度"}
-                    </span>
-                    <div className="actions">
-                      <button
-                        className="secondary"
-                        disabled={busy}
-                        onClick={play}
-                      >
-                        播放这段原声
-                      </button>
-                      <button
-                        className="text-button"
-                        onClick={() => {
-                          setEditText(example.text);
-                          setEditStart(example.startMs);
-                          setEditEnd(example.endMs);
-                          setEditing(true);
-                        }}
-                      >
-                        纠正原句或时间
-                      </button>
-                    </div>
-                  </article>
-                  {editing && (
-                    <div className="edit-box">
-                      <label>
-                        原句
-                        <textarea
-                          value={editText}
-                          onChange={(event) => setEditText(event.target.value)}
-                          rows={3}
-                        />
-                      </label>
-                      <div className="field-row">
-                        <label>
-                          开始毫秒
-                          <input
-                            type="number"
-                            value={editStart}
-                            onChange={(event) =>
-                              setEditStart(Number(event.target.value))
-                            }
-                          />
-                        </label>
-                        <label>
-                          结束毫秒
-                          <input
-                            type="number"
-                            value={editEnd}
-                            onChange={(event) =>
-                              setEditEnd(Number(event.target.value))
-                            }
-                          />
-                        </label>
-                      </div>
-                      <div className="actions">
-                        <button className="primary" onClick={saveEdit}>
-                          保存修正
-                        </button>
-                        <button onClick={() => setEditing(false)}>取消</button>
-                      </div>
-                    </div>
-                  )}
-                  {audioPath && (
-                    <AudioPlayer path={audioPath} playbackKey={playbackKey} />
-                  )}
-                  <div className="decision-actions">
-                    <button
-                      className="secondary"
-                      disabled={knownBusy}
-                      onClick={markKnown}
-                    >
-                      {candidate.isKnown
-                        ? "取消已掌握，恢复展示"
-                        : "我已掌握，以后跳过"}
-                    </button>
-                    <button
-                      className="secondary"
-                      onClick={() => decide("familiar")}
-                    >
-                      当前语境熟悉
-                    </button>
-                    <button onClick={() => decide("uncertain")}>
-                      暂不确定
-                    </button>
-                    <button
-                      className="primary"
-                      onClick={() =>
-                        collect({
-                          text: candidate.text,
-                          kind: candidate.kind,
-                          context: example.text,
-                          sourceId,
-                          example,
-                          meaning: explanation.value?.meaning,
-                        })
-                      }
-                    >
-                      收录生词
-                    </button>
-                  </div>
+          <section className="preview-words" aria-label="候选词列表" ref={list} tabIndex={-1}>
+            {candidates.map((value, i) => {
+              const expanded = i === selectedIndex;
+              return (
+                <div key={`${value.kind}:${value.key}`} className="preview-item">
                   <button
-                    className="text-button"
-                    onClick={() =>
-                      collect({
-                        text: example.text,
-                        kind: "sentence",
-                        context: example.text,
-                        sourceId,
-                        example,
-                        meaning: explanation.value?.translation,
-                      })
-                    }
+                    ref={expanded ? selectedRow : null}
+                    className={`entry-row${expanded ? " selected" : ""}`}
+                    aria-expanded={expanded}
+                    aria-controls={expanded ? "preview-word-detail" : undefined}
+                    title={`${value.kind === "phrase" ? "短语" : "单词"} · 出现 ${value.count} 次 · ${value.exampleCount} 个语境 · 已处理 ${value.handledCount}/${value.count}`}
+                    onClick={() => expanded ? collapse() : selectCandidate(value)}
                   >
-                    将整句收录
+                    <span className="word">{value.text}</span>
+                    {expanded ? (
+                      <span className="muted">{value.kind === "phrase" ? "短语" : "单词"}</span>
+                    ) : (
+                      <CandidateMeaning candidate={value} sourceId={sourceId} model={model} />
+                    )}
+                    <span className="preview-row-action">
+                      {value.existingEntryCount > 0 && <small>已收录 {value.existingEntryCount} 项</small>}
+                      {value.isKnown && <small>已掌握，默认跳过</small>}
+                      <span className="preview-chevron" aria-hidden="true" />
+                    </span>
                   </button>
-                  <details className="supplementary-lookup">
-                    <summary>联网查询</summary>
-                    <OnlineLookup key={candidate.key} text={candidate.text} />
-                  </details>
-                </>
-              ) : (
-                <div className="empty">
-                  <h3>按词判断，按需看对白</h3>
-                  <p>选择候选，展开它的语境和原声。</p>
+                  {expanded && (
+                    <section className="preview-word-detail" id="preview-word-detail" aria-label="候选词详情">
+                      {renderDetail()}
+                      <div className="preview-word-nav">
+                        <button className="text-button" onClick={collapse}>收起详情</button>
+                        {next && (
+                          <button className="secondary" onClick={() => selectCandidate(next)}>
+                            下一个词 · {next.text}
+                          </button>
+                        )}
+                      </div>
+                    </section>
+                  )}
                 </div>
-              )}
-            </section>
-          </div>
+              );
+            })}
+            {!candidates.length && (
+              <div className="empty">
+                <p>
+                  {sourceId
+                    ? "当前条件下没有待确认的候选。"
+                    : "请选择剧集资料。"}
+                </p>
+              </div>
+            )}
+            <div className="pagination">
+              <button
+                disabled={offset === 0}
+                onClick={() => turnPage(Math.max(0, offset - 40))}
+              >
+                上一页
+              </button>
+              <span>{Math.floor(offset / 40) + 1}</span>
+              <button
+                disabled={candidates.length < 40}
+                onClick={() => turnPage(offset + 40)}
+              >
+                下一页
+              </button>
+            </div>
+          </section>
         </>
       ) : imports.length ? null : catalogState !== "ready" ? (
         <p className="muted" role="status">

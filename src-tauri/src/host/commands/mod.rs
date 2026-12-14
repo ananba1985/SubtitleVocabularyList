@@ -134,6 +134,7 @@ svl_ipc_macros::catalog! {
         #[cfg(any(all(windows, feature = "desktop"), all(target_os = "android", feature = "mobile")))]
         subtitle_commands::subtitle_alignment_set,
         corpus::sources_list,
+        corpus::source_candidate_counts,
         corpus::sources_remove,
         #[cfg(all(windows, feature = "desktop"))]
         corpus::import_start,

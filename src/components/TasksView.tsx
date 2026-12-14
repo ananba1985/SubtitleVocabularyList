@@ -1,8 +1,9 @@
+import { useCandidateCounts } from "../episodes/useCandidateCounts";
 import { ImportProgress } from "./ImportProgress";
 import { RecordManager } from "./RecordManager";
 import { useEffect, useState } from "react";
 import { call, message, terminal } from "../api";
-import type { SourceSummary, TaskHistoryPage, TaskSnapshot } from "../types";
+import type { SourceListItem, TaskHistoryPage, TaskSnapshot } from "../types";
 import type { EpisodeSyncResult, PreparationProgress, TranslationExport } from "../generated/ipc";
 import { EpisodeSyncReport } from "./EpisodeSync";
 
@@ -114,7 +115,7 @@ export function TasksView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
-  const [sources, setSources] = useState<SourceSummary[] | null>(null);
+  const [sources, setSources] = useState<SourceListItem[] | null>(null);
   const [sourceError, setSourceError] = useState("");
   useEffect(() => {
     let disposed = false;
@@ -131,8 +132,17 @@ export function TasksView({
       disposed = true;
     };
   }, [refreshKey, sourceCount]);
-  const candidateCounts = new Map(
-    (sources ?? []).map((source) => [source.id, source.candidateCount]),
+  const availableIds = new Set(sources?.map((source) => source.id));
+  const visibleTasks = [
+    ...active,
+    ...(latest ? [latest] : []),
+    ...(historyOpen && history?.page === page ? history.items : []),
+  ];
+  const { counts: candidateCounts, error: countError } = useCandidateCounts(
+    visibleTasks.flatMap((task) =>
+      (task.result as Result | null)?.preparation?.sources.map((s) => s.sourceId) ?? []
+    ).filter((id) => availableIds.has(id)),
+    sources,
   );
   useEffect(() => {
     if (!historyOpen) return;
@@ -170,7 +180,8 @@ export function TasksView({
             onChanged();
           }} />
       </div>
-      {sourceError && <p className="error">候选数量读取失败：{sourceError}</p>}
+      {sourceError && <p className="error">剧集列表读取失败：{sourceError}</p>}
+      {countError && <p className="error">候选数量读取失败：{countError}</p>}
       {!tasks.length && (
         <p className="muted">
           还没有后台任务。导入剧集或收录词条后可在这里查看。
@@ -184,6 +195,7 @@ export function TasksView({
               key={task.id}
               task={task}
               cancel={cancel}
+              availableIds={availableIds}
               candidateCounts={candidateCounts}
               openEpisode={openEpisode}
               actions={actions}
@@ -198,6 +210,7 @@ export function TasksView({
             key={latest.id}
             task={latest}
             cancel={cancel}
+            availableIds={availableIds}
             candidateCounts={candidateCounts}
             openEpisode={openEpisode}
             actions={actions}
@@ -235,6 +248,7 @@ export function TasksView({
                       key={task.id}
                       task={task}
                       cancel={cancel}
+                      availableIds={availableIds}
                       candidateCounts={candidateCounts}
                       openEpisode={openEpisode}
                       actions={actions}
@@ -276,12 +290,14 @@ export function TasksView({
 function TaskCard({
   task,
   cancel,
+  availableIds,
   candidateCounts,
   openEpisode,
   actions,
 }: {
   task: TaskSnapshot;
   cancel: (id: string) => void;
+  availableIds: Set<string>;
   candidateCounts: Map<string, number>;
   openEpisode: (sourceId: string) => void;
   actions?: TaskActions;
@@ -421,7 +437,7 @@ function TaskCard({
       {task.kind === "import" && Boolean(task.result) && (
         <ImportResult
           value={value}
-          candidateCounts={candidateCounts}
+          availableIds={availableIds}
           openEpisode={openEpisode}
           actions={actions}
         />
@@ -600,12 +616,12 @@ function TaskCard({
 
 function ImportResult({
   value,
-  candidateCounts,
+  availableIds,
   openEpisode,
   actions,
 }: {
   value: Result;
-  candidateCounts: Map<string, number>;
+  availableIds: Set<string>;
   openEpisode: (sourceId: string) => void;
   actions?: TaskActions;
 }) {
@@ -655,7 +671,7 @@ function ImportResult({
                   {source.title} · {source.exampleCount} 条对白 ·{" "}
                   {source.candidateCount} 个候选
                 </span>
-                {source.id && candidateCounts.has(source.id) && (
+                {source.id && availableIds.has(source.id) && (
                   <div className="actions">
                     {actions && (
                       <button onClick={() => actions.watch(source.id)}>

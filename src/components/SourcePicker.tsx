@@ -1,6 +1,7 @@
+import { useCandidateCounts } from "../episodes/useCandidateCounts";
 import { RecordManager } from "./RecordManager";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { SourceSummary } from "../types";
+import type { SourceListItem } from "../types";
 import { filterSourceGroups, groupSources, sourceCount, type SourceSeries } from "../sourceGroups";
 import { call, message } from "../api";
 
@@ -13,7 +14,7 @@ export function SourcePicker({
   autoSelectFirst = true,
   showCandidateCount = true,
 }: {
-  sources: SourceSummary[];
+  sources: SourceListItem[];
   sourceId: string;
   onSelect: (id: string) => void;
   onRemoved: (ids: Set<string>) => void;
@@ -35,6 +36,10 @@ export function SourcePicker({
   );
   const season = series?.seasons.find((value) =>
     value.choices.some(({ source }) => source.id === sourceId),
+  );
+  const { counts, error } = useCandidateCounts(
+    showCandidateCount ? season?.choices.map(({ source }) => source.id) ?? [] : [],
+    sources,
   );
   const selected = sources.find((source) => source.id === sourceId);
   // Imports and refreshes retain a valid selection; only an unavailable choice needs a fallback.
@@ -70,6 +75,7 @@ export function SourcePicker({
   );
   return (
     <section className="source-picker" aria-label="剧集资料选择">
+      {error && <p className="error">候选数量读取失败：{error}</p>}
       <div className="source-search">
         <input
           aria-label="搜索剧名或集名"
@@ -153,7 +159,7 @@ export function SourcePicker({
             {season?.choices.map(({ source, label }) => (
               <option key={source.id} value={source.id}>
                 {label}
-                {showCandidateCount && ` · ${source.candidateCount} 个候选`}
+                {showCandidateCount && counts.has(source.id) && ` · ${counts.get(source.id)} 个候选`}
               </option>
             ))}
           </select>

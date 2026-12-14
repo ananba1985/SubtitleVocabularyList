@@ -1,7 +1,7 @@
-import type { SourceSummary } from "./types";
+import type { SourceListItem } from "./types";
 
 export type SourceChoice = {
-  source: SourceSummary;
+  source: SourceListItem;
   episode: number | null;
   label: string;
 };
@@ -27,7 +27,7 @@ const patterns = [
   /第(\d{1,2})季\s*第?(\d{1,3})[集话]/,
 ];
 
-export function sourceIdentity(source: SourceSummary) {
+export function sourceIdentity(source: SourceListItem) {
   const parts = source.title.split(/\s+·\s+(?=音轨\s+\d)/);
   const title = parts[0]
     .normalize("NFKC")
@@ -69,7 +69,7 @@ export function sourceIdentity(source: SourceSummary) {
   };
 }
 
-export function groupSources(sources: SourceSummary[]): SourceSeries[] {
+export function groupSources(sources: SourceListItem[]): SourceSeries[] {
   const groups = new Map<string, SourceSeries>();
   for (const source of sources) {
     const identity = sourceIdentity(source);

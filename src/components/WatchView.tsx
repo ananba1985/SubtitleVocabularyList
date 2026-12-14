@@ -13,7 +13,7 @@ import { WatchAutoCollect } from "./WatchAutoCollect";
 import { WatchPlaylist } from "./WatchPlaylist";
 import { RelatedEpisodes } from "./RelatedEpisodes";
 import { SourcePicker } from "./SourcePicker";
-import type { CollectionSeed, Settings, SourceSummary } from "../types";
+import type { CollectionSeed, Settings, SourceListItem } from "../types";
 import type {
   PlayerSnapshot,
   WatchControl,
@@ -45,7 +45,7 @@ export function WatchView({
   onFullscreenChange: (value: boolean) => void;
 }) {
   const [state, setState] = useState<PlayerSnapshot | null>(null);
-  const [sources, setSources] = useState<SourceSummary[]>([]);
+  const [sources, setSources] = useState<SourceListItem[]>([]);
   const [selected, setSelected] = useState("");
   const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
   const selectionSources = useMemo(() => {
@@ -60,15 +60,12 @@ export function WatchView({
       {
         id: state.sourceId,
         title: state.title,
-        durationMs: state.duration * 1000,
         textSource: "video",
-        exampleCount: 0,
-        candidateCount: 0,
         importedAt: 0,
         offlineTranslation: false,
       },
     ];
-  }, [sources, state?.sourceId, state?.title, state?.duration]);
+  }, [sources, state?.sourceId, state?.title]);
   const [progress, setProgress] = useState<WatchProgress | null>(null);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");

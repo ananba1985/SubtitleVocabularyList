@@ -188,9 +188,9 @@ export type ScreenSessionView = { id: string, bounds: ScreenBounds, imagePath: s
 
 export type Settings = { modelUrl: string, modelName: string, modelConcurrency: number, modelBatchSize: number, offlineMode: boolean, selectionShortcut: string, ocrShortcut: string, inputShortcut: string, replacementShortcut: string, replacementProviderId: string, systemVoice: string, closeToTray: boolean, watchAutoCollect: boolean, watchCollectDelaySeconds: number, siteUrl: string, tools: MediaTools, };
 
-export type SourceProgress = { sourceId: string, title: string, current: number, total: number, };
+export type SourceListItem = { id: string, title: string, textSource: string, importedAt: number, offlineTranslation: boolean, };
 
-export type SourceSummary = { id: string, title: string, durationMs: number, textSource: string, exampleCount: number, candidateCount: number, importedAt: number, offlineTranslation: boolean, };
+export type SourceProgress = { sourceId: string, title: string, current: number, total: number, };
 
 export type SpeechAudio = { path: string, kind: string, voice: SystemVoice, };
 
@@ -389,8 +389,9 @@ export interface CommandMap {
   review_units: { args: { mode: string; dimension: string; entryId?: string | null; offset: number; limit: number }; result: Array<ReviewUnit> };
   settings_get: { args: undefined; result: Settings };
   settings_update: { args: { settings: Settings }; result: Settings };
+  source_candidate_counts: { args: { sourceIds: Array<string> }; result: Array<[string, number]> };
   source_example_update: { args: { sourceId: string; exampleId: string; revision: number; text: string; startMs: number; endMs: number }; result: CandidateExample };
-  sources_list: { args: undefined; result: Array<SourceSummary> };
+  sources_list: { args: undefined; result: Array<SourceListItem> };
   sources_remove: { args: { sourceIds: Array<string> }; result: number };
   speech_settings_open: { args: undefined; result: void };
   speech_start: { args: { text: string; operationId: string; voiceId?: string | null }; result: TaskHandle<SpeechAudio> };

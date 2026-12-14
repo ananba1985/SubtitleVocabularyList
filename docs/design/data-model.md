@@ -125,7 +125,7 @@ settings 的 application JSON 包含 modelConcurrency（缺省 1）和 modelBatc
 
 同句批量解释的共享 translation 按现有 explanations 目标/完整语境键与每项 meaning、notes 一起保存，不新增独立译句表，不覆盖旧资料。批量请求只保护运行期在途键；进度包含 batchesInFlight/batchSize 元数据，schema 仍为 6，确认词库与学习历史不受自动准备影响。
 
-剧名和季集分组由 SourceSummary.title 派生，源标识、字幕/音轨版本、出处和原声关系保持原数据。分组与后台准备都复用 schema 6，没有新增季集元数据表或改变同步载荷；未收录语料的中文准备仍为本地资料。
+剧名和季集分组由 SourceListItem.title 派生，源标识、字幕/音轨版本、出处和原声关系保持原数据。分组与后台准备都复用 schema 6，没有新增季集元数据表或改变同步载荷；未收录语料的中文准备仍为本地资料。
 
 ### 6.1 本机已掌握筛选偏好
 

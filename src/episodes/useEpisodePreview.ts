@@ -10,7 +10,7 @@ import type {
   CandidateExample,
   ImportOptions,
   MediaInspection,
-  SourceSummary,
+  SourceListItem,
 } from "../types";
 
 export type EpisodePanel = "import" | "sources" | "filters" | "translation" | null;
@@ -50,7 +50,8 @@ export function useEpisodePreview({
   position?: RefObject<EpisodePosition>;
 }) {
   const initial = position?.current ?? initialEpisodePosition;
-  const [sources, setSources] = useState<SourceSummary[]>([]),
+  const [sources, setSources] = useState<SourceListItem[]>([]),
+    [catalogState, setCatalogState] = useState<"loading" | "ready" | "failed">("loading"),
     [sourceId, setSourceId] = useState(initial.sourceId),
     [search, setSearch] = useState(initial.search),
     [kind, setKind] = useState(initial.kind),
@@ -246,17 +247,23 @@ export function useEpisodePreview({
   }
   useEffect(() => {
     let disposed = false;
+    setCatalogState("loading");
     call("sources_list")
       .then((value) => {
         if (disposed) return;
         setSources(value);
+        setCatalogState("ready");
         const current = currentSourceId.current;
         if (!value.some((source) => source.id === current)) {
           if (current) notify("原剧集当前不可用，请选择其他剧集。");
           selectSource(value[0]?.id ?? "");
         }
       })
-      .catch(report);
+      .catch((error) => {
+        if (disposed) return;
+        setCatalogState("failed");
+        report(error);
+      });
     return () => { disposed = true; };
   }, [sourceCount, refreshKey]);
   useEffect(() => {
@@ -536,6 +543,7 @@ export function useEpisodePreview({
   }
   return {
     sources,
+    catalogState,
     removedSources,
     currentSource,
     filterCount,

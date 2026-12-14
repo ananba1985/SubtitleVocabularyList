@@ -99,7 +99,8 @@ FR-13 的 `PracticeDocument` 包含 `id,title,kind,chapters:[{title,sentences:[{
 
 | 命令 | 当前请求与结果 |
 | --- | --- |
-| `app_info`、`sources_list` | app_info 返回 version（编译时应用版本字符串）、dataDirectory、schemaVersion、dictionaryWarnings（当前进程基础词库资源提示字符串数组）与词条/来源计数；应用版本独立于数据库版本。来源列表含文字来源、对白与候选数量 |
+| `app_info`、`sources_list` | app_info 返回 version（编译时应用版本字符串）、dataDirectory、schemaVersion、dictionaryWarnings（当前进程基础词库资源提示字符串数组）与词条/来源计数；应用版本独立于数据库版本。FR-02 剧集列表仅含标识、标题、文字来源、导入时间与离线翻译标记，导入任务结果保留完整统计 |
+| `source_candidate_counts` | 按 sourceIds 返回剧集标识和候选数的配对，忽略已删除的剧集，按类型与候选键去重，仅统计未归档例句 |
 | `import_start` | `{paths: string[], operationId, options?, offlineDirectory?}` → TaskSnapshot。options 包含 audioStream、subtitleStream、subtitleMode（auto/embedded/external/speech）、externalSubtitle。目录递归扫描六个视频后缀，现有文件统一路径身份去重，显式坏文件独立报告，错误选择不静默改轨。指定 offlineDirectory 时将整批缺项合并导出，translationFiles 中的成功记录含集数、路径与条数。具体样本见[媒体矩阵](../testing/media-support-matrix.md) |
 | `translation_export`、`translation_import` | 桌面端按 `{sourceId,directory}` 单独导出本集，按 `{path}` 导入单集或合并文件，返回标题、已写入的句数与词义数、跳过及剩余条数。[文件格式与处理流程](application-flows.md) |
 | `media_inspect` | `{path}` → 音轨、字幕轨的索引/语言/名称/编码及同名外置字幕；为选择提供数据，不直接收录 |

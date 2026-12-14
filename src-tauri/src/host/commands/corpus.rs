@@ -1,15 +1,23 @@
 use super::{AppState, background};
 use crate::error::AppError;
 use crate::{
-    corpus::{Candidate, CandidateExample, SourceSummary},
+    corpus::{Candidate, CandidateExample, SourceListItem},
     tasks::TaskSnapshot,
 };
 use std::sync::Arc;
 
 #[svl_ipc_macros::command]
-pub(crate) async fn sources_list(app: AppState<'_>) -> Result<Vec<SourceSummary>, AppError> {
+pub(crate) async fn sources_list(app: AppState<'_>) -> Result<Vec<SourceListItem>, AppError> {
     let app = app.inner().clone();
     background(move || app.store.sources()).await
+}
+
+#[svl_ipc_macros::command]
+pub(crate) async fn source_candidate_counts(
+    app: AppState<'_>, source_ids: Vec<String>,
+) -> Result<Vec<(String, i64)>, AppError> {
+    let app = app.inner().clone();
+    background(move || app.store.source_candidate_counts(&source_ids)).await
 }
 
 #[svl_ipc_macros::command]

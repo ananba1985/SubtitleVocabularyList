@@ -56,6 +56,7 @@ export function EpisodesView({
   const [updateTranslations, setUpdateTranslations] = useState(false);
   const {
     sources,
+    catalogState,
     removedSources,
     currentSource,
     filterCount,
@@ -441,6 +442,7 @@ export function EpisodesView({
             hidden={panel !== "sources"}
           >
             <SourcePicker
+              showCandidateCount={panel === "sources"}
               sources={sources}
               sourceId={sourceId}
               onSelect={selectSource}
@@ -810,7 +812,11 @@ export function EpisodesView({
             </section>
           </div>
         </>
-      ) : imports.length ? null : (
+      ) : imports.length ? null : catalogState !== "ready" ? (
+        <p className="muted" role="status">
+          {catalogState === "loading" ? "正在读取本地剧集…" : "未能读取本地剧集。"}
+        </p>
+      ) : (
         <div className="empty">
           <h3>先导入一集剧集</h3>
           <p>资料准备好后，就能按词确认。</p>

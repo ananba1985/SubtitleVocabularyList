@@ -17,6 +17,17 @@ use std::{
 };
 use uuid::Uuid;
 
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct SourceListItem {
+    pub id: String,
+    pub title: String,
+    pub text_source: String,
+    pub imported_at: i64,
+    pub offline_translation: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ipc-types", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -334,11 +345,17 @@ impl Store {
     }
 
     pub(crate) fn active_episode_sources(&self, ids: Option<&[String]>) -> Result<Vec<(String, String)>, AppError> {
+        Ok(self.source_catalog(ids)?.into_iter().map(|s| (s.id, s.title)).collect())
+    }
+
+    fn source_catalog(&self, ids: Option<&[String]>) -> Result<Vec<SourceListItem>, AppError> {
         let db = self.connection()?;
         // A new shared subtitle revision can create a new source. Only the active
         // Android study belongs to the URI, not its historical collected quotes.
         let mut query = db.prepare(
-            "SELECT id,title FROM sources WHERE kind='video' AND corpus_path IS NOT NULL
+            "SELECT id,title,COALESCE(text_source,''),COALESCE(imported_at,0),
+                    EXISTS(SELECT 1 FROM settings WHERE key=?3 || sources.id)
+             FROM sources WHERE kind='video' AND corpus_path IS NOT NULL
              AND (?1 IS NULL OR id IN (SELECT value FROM json_each(?1)))
              AND (?2=0 OR id IN (SELECT json_extract(value_json,'$.sourceId')
                                   FROM settings WHERE key LIKE 'android.study:%'))
@@ -347,14 +364,33 @@ impl Store {
         let selected = ids.map(serde_json::to_string).transpose()?;
         Ok(query
             .query_map(
-                rusqlite::params![selected, cfg!(target_os = "android")],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                params![selected, cfg!(target_os = "android"), crate::offline_translation::PREFIX],
+                |r| Ok(SourceListItem {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    text_source: r.get(2)?,
+                    imported_at: r.get(3)?,
+                    offline_translation: r.get(4)?,
+                }),
             )?
             .collect::<Result<_, _>>()?)
     }
 
-    pub fn sources(&self) -> Result<Vec<SourceSummary>, AppError> {
-        self.active_episode_sources(None)?.iter().map(|(id, _)| self.source(id)).collect()
+    pub fn sources(&self) -> Result<Vec<SourceListItem>, AppError> {
+        self.source_catalog(None)
+    }
+
+    pub(crate) fn source_candidate_counts(&self, ids: &[String]) -> Result<Vec<(String, i64)>, AppError> {
+        let db = self.connection()?;
+        let mut query = db.prepare(
+            "SELECT s.id, (SELECT COUNT(DISTINCT o.kind||':'||o.candidate_key)
+                           FROM occurrences o JOIN examples e ON e.id=o.example_id
+                           WHERE o.source_id=s.id AND e.archived=0)
+             FROM sources s WHERE s.kind='video' AND s.corpus_path IS NOT NULL
+             AND s.id IN (SELECT value FROM json_each(?1))",
+        )?;
+        Ok(query.query_map([serde_json::to_string(ids)?], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?)
     }
 
     pub fn cached_source(&self, fingerprint: &str) -> Result<Option<SourceSummary>, AppError> {

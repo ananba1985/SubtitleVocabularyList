@@ -1,6 +1,6 @@
 import { RecordManager } from "./RecordManager";
 import { useState, useEffect } from "react";
-import type { SourceSummary } from "../generated/ipc";
+import type { SourceListItem } from "../generated/ipc";
 import { UiIcon } from "./UiIcon";
 import { useRuntimeFeatures } from "../runtimeFeatures";
 import { call, message } from "../api";
@@ -104,7 +104,7 @@ export function PracticeView({
     panel,
     onPanelChange,
   });
-  const [episodes, setEpisodes] = useState<SourceSummary[]>([]);
+  const [episodes, setEpisodes] = useState<SourceListItem[]>([]);
   const [collected, setCollected] = useState<string[]>([]);
   useEffect(() => {
     if (panel === "import" && !mobile)

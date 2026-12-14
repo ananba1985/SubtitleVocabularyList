@@ -2,6 +2,8 @@ import { UiIcon } from "./UiIcon";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { PlayerSnapshot } from "../generated/ipc";
 
+const pageSize = 8;
+
 export function WatchPlaylist({
   state,
   close,
@@ -22,16 +24,22 @@ export function WatchPlaylist({
   add: (directory: boolean) => Promise<void>;
 }) {
   const items = state.playback.playlist;
+  const activePage = Math.floor((state.playlistIndex ?? 0) / pageSize);
+  const [page, setPage] = useState(activePage);
+  const pages = Math.ceil(items.length / pageSize);
+  const currentPage = Math.max(0, Math.min(page, pages - 1));
+  const start = currentPage * pageSize;
   const [clearing, setClearing] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     panel.current?.scrollIntoView({ block: "nearest" });
   }, []);
   useLayoutEffect(() => {
-    panel.current
-      ?.querySelector("li.current")
-      ?.scrollIntoView({ block: "nearest" });
-  }, [state.path, state.playlistIndex]);
+    setPage(activePage);
+  }, [state.path, state.playlistIndex, activePage]);
+  useLayoutEffect(() => {
+    panel.current?.querySelector("li.current")?.scrollIntoView({ block: "nearest" });
+  }, [state.path, state.playlistIndex, currentPage]);
   return (
     <div className="watch-playlist" id="watch-playlist" ref={panel}>
       <div className="watch-playlist-actions">
@@ -93,48 +101,66 @@ export function WatchPlaylist({
           <UiIcon name="close" />
         </button>
       </div>
+      {pages > 1 && (
+        <div className="watch-playlist-actions">
+          <button disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>上一页</button>
+          <select aria-label="跳到播放列表范围" value={currentPage}
+            onChange={(event) => setPage(Number(event.target.value))}>
+            {Array.from({ length: pages }, (_, i) => (
+              <option key={i} value={i}>
+                第 {i * pageSize + 1}–{Math.min((i + 1) * pageSize, items.length)} 项
+                {state.playlistIndex != null && i === activePage ? " · 正在播放" : ""}
+              </option>
+            ))}
+          </select>
+          <button disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>下一页</button>
+        </div>
+      )}
       {items.length ? (
         <ol>
-          {items.map((item, index) => (
-            <li
-              key={item.path}
-              className={item.path === state.path ? "current" : ""}
-            >
-              <button
-                className="watch-playlist-title"
-                title={item.path}
-                aria-current={item.path === state.path ? "true" : undefined}
-                disabled={busy}
-                onClick={() => void change("select", index)}
+          {items.slice(start, start + pageSize).map((item, localIndex) => {
+            const index = start + localIndex;
+            return (
+              <li
+                key={item.path}
+                className={item.path === state.path ? "current" : ""}
               >
-                {index + 1}. {item.title}
-                {item.path === state.path ? " · 当前" : ""}
-              </button>
-              <button
-                className="icon-button"
-                aria-label={`上移 ${item.title}`}
-                disabled={busy || index === 0}
-                onClick={() => void change("move", index, index - 1)}
-              >
-                <UiIcon name="up" />
-              </button>
-              <button
-                className="icon-button"
-                aria-label={`下移 ${item.title}`}
-                disabled={busy || index === items.length - 1}
-                onClick={() => void change("move", index, index + 1)}
-              >
-                <UiIcon name="down" />
-              </button>
-              <button
-                aria-label={`移除 ${item.title}`}
-                disabled={busy}
-                onClick={() => void change("remove", index)}
-              >
-                移除
-              </button>
-            </li>
-          ))}
+                <button
+                  className="watch-playlist-title"
+                  title={item.path}
+                  aria-current={item.path === state.path ? "true" : undefined}
+                  disabled={busy}
+                  onClick={() => void change("select", index)}
+                >
+                  {index + 1}. {item.title}
+                  {item.path === state.path ? " · 当前" : ""}
+                </button>
+                <button
+                  className="icon-button"
+                  aria-label={`上移 ${item.title}`}
+                  disabled={busy || index === 0}
+                  onClick={() => void change("move", index, index - 1)}
+                >
+                  <UiIcon name="up" />
+                </button>
+                <button
+                  className="icon-button"
+                  aria-label={`下移 ${item.title}`}
+                  disabled={busy || index === items.length - 1}
+                  onClick={() => void change("move", index, index + 1)}
+                >
+                  <UiIcon name="down" />
+                </button>
+                <button
+                  aria-label={`移除 ${item.title}`}
+                  disabled={busy}
+                  onClick={() => void change("remove", index)}
+                >
+                  移除
+                </button>
+              </li>
+            );
+          })}
         </ol>
       ) : (
         <p>添加多个视频或一个目录，按文件名中的集数排序。</p>

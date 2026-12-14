@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { call, message } from "../api";
 import type { RecordScope, RecordTarget } from "../generated/ipc";
@@ -147,6 +147,11 @@ function ManagerDialog({
   const [loading, setLoading] = useState(!single);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(single ? [single] : null);
+  const dialogBody = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const dialog = dialogBody.current?.closest("dialog");
+    if (dialog) dialog.scrollTop = 0;
+  }, [page, removed, confirm]);
   const scopeKey = JSON.stringify(scope);
   useEffect(() => {
     if (single) return;
@@ -224,7 +229,7 @@ function ManagerDialog({
   }
   return (
     <Modal label={title} busy={busy} onClose={close}>
-      <section className="record-dialog">
+      <section className="record-dialog" ref={dialogBody}>
         <header>
           <h2>{title}</h2>
           {!confirm && reversible && (

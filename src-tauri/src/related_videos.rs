@@ -259,6 +259,45 @@ mod tests {
         media::{ImportedMedia, Segment},
     };
 
+    #[cfg(all(windows, feature = "desktop"))]
+    #[test]
+    #[ignore = "requires ffmpeg on PATH for sample generation and SVL_MEDIA_TOOLS for import"]
+    fn watch_folder_imports_unnumbered_videos_together() {
+        use crate::{application::{Application, Settings}, media::MediaTools, tasks::TaskManager};
+        use std::{sync::{Arc, mpsc}, time::Duration};
+
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("Talks");
+        std::fs::create_dir_all(folder.join("More")).unwrap();
+        let tools = MediaTools::bundled(std::env::var("SVL_MEDIA_TOOLS").unwrap());
+        for (name, color) in [("Daily Tasks", "red"), ("More/Take Action", "blue")] {
+            let file = folder.join(format!("{name}.mkv"));
+            assert!(std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-f", "lavfi", "-i", &format!("color={color}:s=64x64"),
+                    "-f", "lavfi", "-i", "anullsrc", "-t", "2", "-c:v", "mpeg4", "-c:a", "aac"])
+                .arg(&file).status().unwrap().success());
+            std::fs::write(file.with_extension("en.srt"),
+                format!("1\n00:00:00,000 --> 00:00:01,000\nThe color is {color}.\n")).unwrap();
+        }
+        let store = Arc::new(Store::open(root.path().join("Data")).unwrap());
+        let items = store.playlist_items(&[folder.display().to_string()]).unwrap();
+        assert_eq!(items.len(), 2);
+        let (tx, rx) = mpsc::channel();
+        let tasks = TaskManager::new(store.clone(), Arc::new(move |task| {
+            if task.terminal() { tx.send(task.clone()).unwrap(); }
+        }));
+        let app = Application::new(store, tasks, Settings { tools, ..Default::default() });
+        app.import_watch_folder(&items, Some(root.path().into()), false).unwrap();
+        let task = app.folder_import_for(&items[0].path).unwrap().unwrap();
+        assert_eq!(app.folder_import_for(&items[1].path).unwrap().unwrap().id, task.id);
+        let done = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert_eq!(done.state, "succeeded", "{:?}", done.error);
+        let result = done.result.unwrap();
+        assert_eq!(result["sources"].as_array().unwrap().len(), 2, "{result}");
+        assert_eq!(result["translationFiles"][0]["episodes"], 2);
+        assert!(result["translationFiles"][0]["export"]["path"].is_string());
+    }
+
     #[test]
     fn discovers_sibling_episodes_without_importing() {
         let root = tempfile::tempdir().unwrap();

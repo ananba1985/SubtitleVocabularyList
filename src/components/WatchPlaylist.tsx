@@ -11,6 +11,7 @@ export function WatchPlaylist({
   busy,
   change,
   add,
+  folderOptions,
 }: {
   state: PlayerSnapshot;
   close: () => void;
@@ -21,6 +22,7 @@ export function WatchPlaylist({
     index?: number,
     destination?: number,
   ) => Promise<void>;
+  folderOptions: React.ReactNode;
   add: (directory: boolean) => Promise<void>;
 }) {
   const items = state.playback.playlist;
@@ -77,8 +79,9 @@ export function WatchPlaylist({
           添加视频
         </button>
         <button disabled={busy} onClick={() => void add(true)}>
-          添加目录
+          添加并导入目录
         </button>
+        {folderOptions}
         {clearing && items.length > 0 ? (
           <>
             <span>将停止播放并清空 {items.length} 项，保留原文件和观看进度。</span>

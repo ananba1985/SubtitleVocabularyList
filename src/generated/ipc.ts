@@ -452,7 +452,7 @@ export interface CommandMap {
   watch_files_open_next: { args: undefined; result: PlayerSnapshot | null };
   watch_files_pending: { args: undefined; result: boolean };
   watch_open: { args: { path?: string | null; sourceId?: string | null; preview?: WatchClipRange | null }; result: PlayerSnapshot };
-  watch_playlist_update: { args: { change: PlaylistChange }; result: PlayerSnapshot };
+  watch_playlist_update: { args: { change: PlaylistChange; offlineDirectory?: string | null; includeExisting?: boolean | null }; result: PlayerSnapshot };
   watch_progress_get: { args: undefined; result: WatchProgress | null };
   watch_related_videos: { args: { path: string }; result: RelatedVideos | null };
   watch_settings_update: { args: { autoCollect?: boolean | null; delaySeconds?: number | null }; result: Settings };

@@ -290,7 +290,7 @@ targetEntryId 为空表示新建；合并时必须提供匹配词条标识和 ex
 
 ### CMD-84 播放列表（0.14.0，已注册）
 
-`watch_playlist_update(change: PlaylistChange) -> PlayerSnapshot`。change 为 `{action, paths, index, destination}`，index／destination 可空且从 0 起算。append 接受本地视频或目录路径（单层自然排序、去重）；select／restore／previous／next 切集；move 调整列表，remove 移除；clear 停播并清空。旧 `watch_open` 保留，打开的单集加入同一队列。
+`watch_playlist_update(change: PlaylistChange, offlineDirectory?: string, includeExisting?: boolean) -> PlayerSnapshot`。change 为 `{action, paths, index, destination}`，index／destination 可空且从 0 起算。append 接受本地视频或目录路径（递归扫描、自然排序、去重），目录按本次清单发起批量导入，可指定离线输出目录和是否包含已有译文的原文；select／restore／previous／next 切集；move 调整列表，remove 移除；clear 停播并清空。旧 `watch_open` 保留，打开的单集加入同一队列。
 
 PlayerSnapshot 新增 `playback: {preferences:{speed,volume,muted,autoNext},playlist:[{path,title,sourceId}],currentPath}` 及可空 playlistIndex。无原生会话时 watch_state_get 后台读取保存列表和偏好，不启动播放；点击 restore 后恢复进度并直接播放。watch_control 增加 speed（value 0.1～4）、mute（value 0／1）、auto_next（value 0／1）；原 volume 保留。快照反映原生键／OSC 对实际倍速和声音的修改。watch_progress_get 旧返回保留，WatchProgress 新增默认空的 externalSubtitles 及可空 secondarySubtitleId，按文件保存由控制器处理。全部 DTO 由 Rust 生成。
 

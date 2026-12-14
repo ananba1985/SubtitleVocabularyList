@@ -40,6 +40,8 @@ details[open] > summary::before { transform:rotate(45deg); }
 .watch-empty > .ui-icon { width:52px; height:52px; margin-bottom:16px; stroke-width:1.2; }
 .watch-empty strong { font-size:1.5rem; color:#fff; }
 .watch-empty p { margin:8px 0 22px; }
+.watch-folder-options { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; font-size:13px; }
+.watch-empty .watch-folder-options { margin-top:14px; color:#eee; justify-content:center; }
 .watch-open { display:flex; gap:12px; }
 .watch-open button { padding:9px 18px; }
 .watch-open button + button { background:transparent; color:#fff; border-color:#686971; }

@@ -14,7 +14,12 @@ pub(crate) async fn watch_related_videos(
     path: String,
 ) -> Result<Option<crate::related_videos::RelatedVideos>, AppError> {
     let app = app.inner().clone();
-    background(move || app.store.related_videos(&path)).await
+    background(move || {
+        if app.folder_import_for(&path)?.is_some() {
+            return Ok(None);
+        }
+        app.store.related_videos(&path)
+    }).await
 }
 
 #[svl_ipc_macros::command]
@@ -32,6 +37,9 @@ pub(crate) async fn watch_files_open_next(
             return Ok(None);
         };
         let files = app.store.playback_files(&request.paths, request.activate)?;
+        if request.paths.iter().any(|p| std::path::Path::new(p).is_dir()) {
+            app.import_watch_folder(&files.items, None, false)?;
+        }
         handle
             .state::<NativePlayer>()
             .files(&handle, files)
@@ -89,11 +97,19 @@ pub(crate) async fn watch_playlist_update(
     app: AppState<'_>,
     handle: tauri::AppHandle,
     change: PlaylistChange,
+    offline_directory: Option<String>,
+    include_existing: Option<bool>,
 ) -> Result<PlayerSnapshot, AppError> {
     let application = app.inner().clone();
     background(move || {
         let items = if change.action == "append" {
-            application.store.playlist_items(&change.paths)?
+            let items = application.store.playlist_items(&change.paths)?;
+            if change.paths.iter().any(|p| std::path::Path::new(p).is_dir()) {
+                application.import_watch_folder(
+                    &items, offline_directory.map(Into::into), include_existing.unwrap_or(false),
+                )?;
+            }
+            items
         } else {
             vec![]
         };

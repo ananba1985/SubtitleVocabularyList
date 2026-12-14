@@ -250,10 +250,10 @@ impl Store {
             let path = dunce::canonicalize(path)
                 .map_err(|e| AppError::new("resource_missing", e.to_string()))?;
             if path.is_dir() {
-                for entry in std::fs::read_dir(path)? {
-                    let file = entry?.path();
-                    if video_file(&file) {
-                        files.push(file);
+                for entry in walkdir::WalkDir::new(path).follow_links(false) {
+                    let file = entry.map_err(|e| AppError::new("io_error", e.to_string()))?;
+                    if file.file_type().is_file() && has_video_extension(file.path()) {
+                        files.push(file.into_path());
                     }
                 }
             } else if video_file(&path) {

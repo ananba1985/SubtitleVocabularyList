@@ -58,14 +58,28 @@ impl Actor {
                 if app.store.watch_import_ready(source.as_deref())? {
                     return Ok(None);
                 }
-                let mut task =
-                    app.import_start(vec![path.clone()], uuid::Uuid::new_v4().to_string())?;
+                let batch = app.folder_import_for(&path)?;
+                if batch.is_none() && source.is_none()
+                    && let Some((id, _)) = app.store.video_source_at(std::path::Path::new(&path))?
+                    && app.store.watch_import_ready(Some(&id))?
+                {
+                    return app.store.watch_media(Some(&path), Some(&id)).map(Some);
+                }
+                let folder = batch.is_some();
+                let mut task = match batch {
+                    Some(task) => task,
+                    None => app.import_start(vec![path.clone()], uuid::Uuid::new_v4().to_string())?,
+                };
                 let _ = sender.send(Message::ImportStatus(
                     path.clone(),
                     WatchImportStatus {
                         task_id: Some(task.id.clone()),
                         state: "running".into(),
-                        message: "正在后台导入字幕和剧集资料，可继续观看。".into(),
+                        message: if folder {
+                            "正在整批导入目录，可在后台任务查看进度。"
+                        } else {
+                            "正在后台导入字幕和剧集资料，可继续观看。"
+                        }.into(),
                     },
                 ));
                 while !task.terminal() {
@@ -76,6 +90,12 @@ impl Actor {
                     return Err(task
                         .error
                         .unwrap_or_else(|| AppError::new("import_failed", task.message)));
+                }
+                // A folder result may start with a different video or omit failed files.
+                if folder {
+                    let (id, _) = app.store.video_source_at(std::path::Path::new(&path))?
+                        .ok_or_else(|| AppError::new("import_failed", "当前视频未完成导入，请查看后台任务。"))?;
+                    return app.store.watch_media(Some(&path), Some(&id)).map(Some);
                 }
                 let id = task
                     .result

@@ -11,6 +11,7 @@ import { WatchPauseMenu } from "./WatchPauseMenu";
 import { WatchTransport } from "./WatchTransport";
 import { WatchAutoCollect } from "./WatchAutoCollect";
 import { WatchPlaylist } from "./WatchPlaylist";
+import { chooseTranslationDirectory } from "../episodes/offlineTranslation";
 import { RelatedEpisodes } from "./RelatedEpisodes";
 import { SourcePicker } from "./SourcePicker";
 import type { CollectionSeed, Settings, SourceListItem } from "../types";
@@ -70,6 +71,8 @@ export function WatchView({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const [options, setOptions] = useState(false);
+  const [folderOffline, setFolderOffline] = useState(false);
+  const [includeExisting, setIncludeExisting] = useState(false);
   const [playlistOpen, setPlaylistOpen] = useState(false);
   useEffect(() => {
     setPlaylistOpen(false);
@@ -492,12 +495,15 @@ export function WatchView({
     index?: number,
     destination?: number,
     paths: string[] = [],
+    offlineDirectory: string | null = null,
   ) => {
     setBusy(true);
     setError("");
     try {
       setState(
         await call("watch_playlist_update", {
+          offlineDirectory,
+          includeExisting: !!offlineDirectory && includeExisting,
           change: {
             action,
             paths,
@@ -538,17 +544,37 @@ export function WatchView({
               },
             ],
       });
-      if (path)
+      if (path) {
+        const output = directory && folderOffline ? await chooseTranslationDirectory() : null;
+        if (directory && folderOffline && !output) return;
         await playlistChange(
           "append",
           undefined,
           undefined,
           typeof path === "string" ? [path] : path,
+          output,
         );
+      }
     } catch (e) {
       setError(message(e));
     }
   };
+  const folderOptions = (
+    <div className="watch-folder-options">
+      <label className="check-label">
+        <input type="checkbox" checked={folderOffline} disabled={busy}
+          onChange={(e) => { setFolderOffline(e.target.checked); setIncludeExisting(false); }} />
+        目录离线翻译 · 合并导出一个 JSON
+      </label>
+      {folderOffline && (
+        <label className="check-label">
+          <input type="checkbox" checked={includeExisting} disabled={busy}
+            onChange={(e) => setIncludeExisting(e.target.checked)} />
+          包含已翻译的原文
+        </label>
+      )}
+    </div>
+  );
   const status = state?.status;
   const skipCurrent = () => {
     if (state && (status === "counting" || status === "awaiting_display")) {
@@ -723,7 +749,7 @@ export function WatchView({
               <>
                 <UiIcon name="watch" />
                 <strong>打开本地视频</strong>
-                <p>拖入视频或目录即可播放，暂停后查看原句和译文。</p>
+                <p>打开目录将整批导入视频，包含子文件夹，可边看边处理。</p>
                 <div className="watch-open">
                   <button
                     disabled={busy}
@@ -740,7 +766,8 @@ export function WatchView({
                     <UiIcon name="folder" /> 打开目录
                   </button>
                 </div>
-                <small>播放时可直接拖入外置字幕</small>
+                {folderOptions}
+                <small>拖入目录按常规模式导入，播放时可拖入外置字幕</small>
               </>
             )}
           </div>
@@ -789,6 +816,7 @@ export function WatchView({
           busy={busy}
           change={playlistChange}
           add={chooseVideo}
+          folderOptions={folderOptions}
         />
       )}
     </section>

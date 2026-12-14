@@ -83,6 +83,8 @@ pub struct Application {
     drafts: Mutex<HashMap<String, CollectionInput>>,
     defaults: Settings,
     import_guard: Arc<Mutex<()>>,
+    #[cfg(all(windows, feature = "desktop"))]
+    folder_imports: Mutex<HashMap<String, HashSet<String>>>,
     network_unavailable: Arc<AtomicBool>,
     pub(crate) model_gate: Arc<ModelGate>,
     pub(crate) model_batch_size: AtomicUsize,
@@ -238,6 +240,8 @@ impl Application {
             queries: Arc::new(crate::queries::QueryRuntime::default()),
             defaults,
             import_guard: Arc::new(Mutex::new(())),
+            #[cfg(all(windows, feature = "desktop"))]
+            folder_imports: Mutex::default(),
             network_unavailable: Arc::new(AtomicBool::new(false)),
             model_gate: Arc::new(ModelGate::new()),
             preparation_guard: Mutex::new(()),
@@ -403,6 +407,59 @@ impl Application {
             "conflict", "正在导入剧集，请等导入完成后再删除。",
         ))?;
         self.store.remove_episodes(ids)
+    }
+
+    #[cfg(all(windows, feature = "desktop"))]
+    pub(crate) fn folder_import_for(&self, path: &str) -> Result<Option<TaskSnapshot>, AppError> {
+        let mut batches = self.folder_imports.lock().map_err(|_| {
+            AppError::new("internal_error", "目录导入状态不可用。")
+        })?;
+        // A batch may finish before the player verifies the first file.
+        let mut found = None;
+        batches.retain(|id, paths| {
+            if !paths.contains(path) {
+                return true;
+            }
+            if let Ok(task) = self.tasks.get(id) && !task.terminal() {
+                found = Some(task);
+                return true;
+            }
+            false
+        });
+        Ok(found)
+    }
+
+    #[cfg(all(windows, feature = "desktop"))]
+    pub(crate) fn import_watch_folder(
+        &self,
+        items: &[crate::playback::PlaylistItem],
+        directory: Option<PathBuf>,
+        include_existing: bool,
+    ) -> Result<(), AppError> {
+        if items.is_empty() {
+            return Err(AppError::new("invalid_input", "所选目录没有可播放的视频。"));
+        }
+        let mut batches = self.folder_imports.lock().map_err(|_| {
+            AppError::new("internal_error", "目录导入状态不可用。")
+        })?;
+        let active = self.tasks.active()?;
+        batches.retain(|id, _| active.iter().any(|task| task.id == *id));
+        let mut paths = Vec::new();
+        for item in items {
+            if directory.is_none() && (batches.values().any(|set| set.contains(&item.path))
+                || self.store.watch_import_ready(item.source_id.as_deref())?) {
+                continue;
+            }
+            paths.push(item.path.clone());
+        }
+        if !paths.is_empty() {
+            let task = self.import_with_translation(
+                paths, Uuid::new_v4().to_string(), None, directory, include_existing,
+            )?;
+            // Include the already prepared playing item to suppress the sibling prompt.
+            batches.insert(task.id, items.iter().map(|item| item.path.clone()).collect());
+        }
+        Ok(())
     }
 
     pub fn import_start(

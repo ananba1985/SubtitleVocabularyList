@@ -178,6 +178,7 @@ export default function App() {
     );
   const [error, setError] = useState(""),
     [notice, showNotice] = useState(""),
+    [selectionHint, setSelectionHint] = useState(false),
     [refreshKey, setRefreshKey] = useState(0);
   function setNotice(text: string) {
     setSavedId("");
@@ -400,12 +401,21 @@ export default function App() {
     let disposed = false;
     let stop: (() => void) | undefined;
     let infoTimer: ReturnType<typeof setTimeout> | undefined;
+    let hintTimer: ReturnType<typeof setTimeout> | undefined;
     const resume = () => {
       if (!document.hidden)
         refresh().catch((error) => setError(message(error)));
     };
     listen<TaskUpdate>("task_updated", ({ payload: task }) => {
       if (disposed) return;
+      if (task.kind === "selection" && task.error?.code === "empty_selection") {
+        if (document.hasFocus()) {
+          setSelectionHint(true);
+          clearTimeout(hintTimer);
+          hintTimer = setTimeout(() => setSelectionHint(false), 2000);
+        }
+        return;
+      }
       taskBuffer.current?.set(task.id, task);
       setTasks((current) => applyTaskUpdate(current, task));
       window.dispatchEvent(
@@ -450,6 +460,7 @@ export default function App() {
       disposed = true;
       stop?.();
       clearTimeout(infoTimer);
+      clearTimeout(hintTimer);
       taskBuffer.current = null;
       window.removeEventListener("focus", resume);
       document.removeEventListener("visibilitychange", resume);
@@ -608,6 +619,7 @@ export default function App() {
             </div>
           )}
         </header>
+        {selectionHint && <span className="selection-hint" role="status">请先选中文字</span>}
         {error && (
           <div className="error banner" role="alert">
             {error}

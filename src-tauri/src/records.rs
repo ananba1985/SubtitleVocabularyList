@@ -171,9 +171,9 @@ impl Store {
             RecordScope::Tasks => targets(&*self.connection()?, &format!(
                 "SELECT id,kind,datetime(updated_at/1000,'unixepoch','localtime')||COALESCE(' · '||json_extract(snapshot_json,'$.subject'),'')
                  FROM tasks WHERE state IN ('succeeded','failed','cancelled')
-                 AND (kind NOT IN ({}) OR state='failed')
+                 AND {}
                  AND EXISTS(SELECT 1 FROM settings WHERE key='removed:tasks:'||tasks.id)=?
-                 ORDER BY updated_at DESC,id DESC", crate::tasks::FOREGROUND_KINDS), [removed]),
+                 ORDER BY updated_at DESC,id DESC", crate::tasks::VISIBLE_TASK_SQL), [removed]),
             RecordScope::Known { search } => targets(&*self.connection()?,
                 "SELECT key,json_extract(value_json,'$.text'),'已掌握' FROM settings
                  WHERE key GLOB 'known_target:*' AND instr(json_extract(value_json,'$.matchKey'),?)>0

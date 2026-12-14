@@ -192,7 +192,8 @@ impl NativeDesktop {
             })();
             match &result {
                 Ok(value)=>{deliver_capture(&handle,value);},
-                Err(error)=>{if error.code!="cancelled"{capture_failed(&handle,error);}},
+                Err(error) if matches!(error.code.as_str(), "cancelled" | "empty_selection") => {}
+                Err(error) => capture_failed(&handle, error),
             }
             result
         });

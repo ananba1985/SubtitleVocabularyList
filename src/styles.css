@@ -804,6 +804,19 @@ label {
   padding-bottom: 10px;
   border-bottom: 1px solid var(--ui-row-line);
 }
+.selection-hint {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  padding: 6px 14px;
+  border-radius: var(--ui-radius);
+  background: var(--ui-ink);
+  color: var(--ui-paper);
+  font-size: 13px;
+  pointer-events: none;
+}
 .workspace-header h1 { font-size: 1.85rem; font-weight: 670; line-height: 1.25; }
 .workspace-watch .workspace-header h1 { font-size: 1.6rem; }
 .workspace-header .actions { margin: 0; }

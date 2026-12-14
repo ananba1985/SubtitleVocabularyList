@@ -64,8 +64,11 @@ pub struct TaskHistoryPage {
 }
 
 type Observer = Arc<dyn Fn(&TaskSnapshot) + Send + Sync>;
-pub(crate) const FOREGROUND_KINDS: &str =
-    "'preview','speech','review_audio','explanation','selection','screen_capture','ocr'";
+// Apply the same visibility rule before selecting the latest result or paging
+// history. Older clients persisted an empty selection as a failed capture.
+pub(crate) const VISIBLE_TASK_SQL: &str =
+    "(kind NOT IN ('preview','speech','review_audio','explanation','selection','screen_capture','ocr')
+      OR (state='failed' AND (kind<>'selection' OR json_extract(snapshot_json,'$.error.code') IS NOT 'empty_selection')))";
 const FOREGROUND_RECEIPTS: usize = 64;
 
 fn foreground(kind: &str) -> bool {
@@ -321,7 +324,9 @@ impl TaskManager {
                     snapshot.message = "处理完成".into();
                 }
                 Err(error) => {
-                    snapshot.state = if error.code == "cancelled" {
+                    snapshot.state = if error.code == "cancelled"
+                        || (snapshot.kind == "selection" && error.code == "empty_selection")
+                    {
                         "cancelled"
                     } else {
                         "failed"
@@ -461,10 +466,10 @@ impl TaskManager {
         let connection = self.store.connection()?;
         let mut query = connection.prepare(&format!(
             "SELECT snapshot_json FROM tasks
-             WHERE (kind NOT IN ({FOREGROUND_KINDS}) OR state='failed') AND
+             WHERE {VISIBLE_TASK_SQL} AND
                (state NOT IN ('succeeded','failed','cancelled')
                 OR id IN (SELECT id FROM tasks WHERE state IN ('succeeded','failed','cancelled')
-                          AND (kind NOT IN ({FOREGROUND_KINDS}) OR state='failed')
+                          AND {VISIBLE_TASK_SQL}
                           AND NOT EXISTS (SELECT 1 FROM settings WHERE key='removed:tasks:'||tasks.id)
                           ORDER BY updated_at DESC,id DESC LIMIT 1))
              ORDER BY updated_at DESC,id DESC",
@@ -485,7 +490,7 @@ impl TaskManager {
         let total = transaction.query_row(
             &format!(
                 "SELECT COUNT(*) FROM tasks WHERE state IN ('succeeded','failed','cancelled')
-                AND (kind NOT IN ({FOREGROUND_KINDS}) OR state='failed')
+                AND {VISIBLE_TASK_SQL}
                  AND NOT EXISTS (SELECT 1 FROM settings WHERE key='removed:tasks:'||tasks.id)"
             ),
             [],
@@ -494,7 +499,7 @@ impl TaskManager {
         let rows = {
             let mut query = transaction.prepare(&format!(
                 "SELECT snapshot_json FROM tasks WHERE state IN ('succeeded','failed','cancelled')
-                 AND (kind NOT IN ({FOREGROUND_KINDS}) OR state='failed')
+                 AND {VISIBLE_TASK_SQL}
                  AND NOT EXISTS (SELECT 1 FROM settings WHERE key='removed:tasks:'||tasks.id)
                  ORDER BY updated_at DESC,id DESC LIMIT ? OFFSET ?",
             ))?;
@@ -701,6 +706,27 @@ mod tests {
             Some("reluctant")
         );
         assert_eq!(reopened.history(0, 10).unwrap().total, 1);
+    }
+
+    #[test]
+    fn empty_selection_stays_out_of_background_tasks() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(directory.path()).unwrap());
+        let manager = TaskManager::new(Arc::clone(&store), Arc::new(|_| {}));
+        let capture = manager.start("selection", &Uuid::new_v4().to_string(), "capture", |_| {
+            Err(AppError::new("empty_selection", "请先选中文字。"))
+        }).unwrap();
+        let mut receipt = wait(&manager, &capture.id);
+        assert_eq!(receipt.state, "cancelled");
+        assert!(!receipt.update_event().visible_in_list);
+        let count: i64 = store.connection().unwrap()
+            .query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0);
+
+        receipt.state = "failed".into();
+        manager.persist(&receipt).unwrap();
+        assert!(manager.list().unwrap().is_empty());
+        assert_eq!(manager.history(0, 10).unwrap().total, 0);
     }
 
     #[test]

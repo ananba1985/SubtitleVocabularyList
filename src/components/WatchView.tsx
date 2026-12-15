@@ -263,8 +263,7 @@ export function WatchView({
     };
   }, [refresh]);
   useEffect(() => {
-    // Follow actual file changes, while allowing a different episode to be
-    // selected for the explicit Open action between player updates.
+    // Keep the browsed season stable during ordinary playback updates.
     setSelected(state?.path ? (state.sourceId ?? "") : "");
     if (state?.path) setSourcePickerOpen(false);
   }, [state?.path, state?.sourceId, state?.sessionId]);
@@ -484,6 +483,7 @@ export function WatchView({
           sourceId: sourceId ?? null,
         }),
       );
+      if (sourceId) setSourcePickerOpen(false);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -688,15 +688,8 @@ export function WatchView({
               }}
               autoSelectFirst={false}
               showCandidateCount={false}
-              action={
-                <button
-                  className="primary"
-                  disabled={busy || !selected}
-                  onClick={() => void start(undefined, selected)}
-                >
-                  {busy ? "正在打开…" : "打开剧集"}
-                </button>
-              }
+              opening={busy}
+              onPlay={(id) => void start(undefined, id)}
             />
           </div>
         )}

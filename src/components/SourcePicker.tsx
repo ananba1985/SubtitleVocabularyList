@@ -9,6 +9,8 @@ export function SourcePicker({
   sources,
   sourceId,
   onSelect,
+  onPlay,
+  opening = false,
   onRemoved,
   action,
   autoSelectFirst = true,
@@ -17,6 +19,8 @@ export function SourcePicker({
   sources: SourceListItem[];
   sourceId: string;
   onSelect: (id: string) => void;
+  onPlay?: (id: string) => void;
+  opening?: boolean;
   onRemoved: (ids: Set<string>) => void;
   action?: ReactNode;
   autoSelectFirst?: boolean;
@@ -150,12 +154,18 @@ export function SourcePicker({
           集 / 资料版本
           <select
             aria-label="选择剧集"
-            value={selected && season ? sourceId : ""}
-            disabled={!season}
-            title={selected?.title}
-            onChange={(event) => onSelect(event.target.value)}
+            // A filter fallback can be the only match. Keep it selectable for playback.
+            value={!onPlay && selected && season ? sourceId : ""}
+            disabled={!season || opening}
+            title={onPlay ? undefined : selected?.title}
+            onChange={(event) => {
+              const id = event.target.value;
+              if (id) (onPlay ?? onSelect)(id);
+            }}
           >
-            {(!selected || !season) && <option value="">请选择剧集</option>}
+            {onPlay ? (
+              <option value="" disabled>{opening ? "正在打开…" : "选择剧集即播放"}</option>
+            ) : (!selected || !season) && <option value="">请选择剧集</option>}
             {season?.choices.map(({ source, label }) => (
               <option key={source.id} value={source.id}>
                 {label}

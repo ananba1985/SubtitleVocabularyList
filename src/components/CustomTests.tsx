@@ -163,7 +163,13 @@ export function Cards({
   close: () => void;
 }) {
   const [marks, setMarks] = useState<number[]>(() => items.map(() => 0));
-  const [filter, setFilter] = useState("全部");
+  const [filter, setFilter] = useState("未掌握");
+  const [leaving, setLeaving] = useState<Set<number>>(new Set());
+  function rate(i: number, mark: number) {
+    const next = marks[i] === mark ? 0 : mark;
+    setMarks((old) => old.map((m, j) => (j === i ? next : m)));
+    if (next === 1) setLeaving((old) => new Set(old).add(i));
+  }
   const [skip, setSkip] = useState(false);
   const [open, setOpen] = useState<Set<number>>(new Set());
   const special = (item: Card) =>
@@ -176,7 +182,8 @@ export function Cards({
   );
   const visible = scope.filter(
     ({ i }) =>
-      filter === "全部" ||
+      leaving.has(i) ||
+      (filter === "未掌握" && marks[i] !== 1) ||
       (filter === "待复习" ? marks[i] >= 2 : labels[marks[i]] === filter),
   );
   const expanded = visible.length > 0 && visible.every(({ i }) => open.has(i));
@@ -202,7 +209,7 @@ export function Cards({
         <button onClick={close}>退出测试</button>
       </div>
       <p className="level-note">
-        点击题目查看答案与例句，再次点击已选评价可撤销。退出后不保留结果。
+        点击题目查看答案与例句。掌握后自动收起，可筛选「已掌握」再次点击撤销。退出后不保留结果。
       </p>
       <div className="custom-tools">
         <div className="level-line">
@@ -220,9 +227,12 @@ export function Cards({
           <select
             aria-label="筛选自评"
             value={filter}
-            onChange={(e) => setFilter(e.target.value)}
+            onChange={(e) => {
+              setLeaving(new Set());
+              setFilter(e.target.value);
+            }}
           >
-            {["全部", "待复习", ...labels].map((f) => (
+            {["未掌握", "待复习", ...labels].map((f) => (
               <option key={f} value={f}>
                 {f === "待复习" ? "待复习（不确定和不认识）" : f}
               </option>
@@ -248,56 +258,78 @@ export function Cards({
           </button>
         </div>
       </div>
-      {!visible.length && <p className="level-note">当前筛选下没有题目。</p>}
+      {!visible.length && (
+        <p className="level-note" role="status">
+          {filter === "未掌握" && scope.length
+            ? `太棒了！当前范围的 ${scope.length} 项全部掌握了！`
+            : "当前筛选下没有题目。"}
+        </p>
+      )}
       {visible.map(({ item, i }) => (
-        <article key={i} className="level-review custom-card">
-          <button
-            className="text-button custom-prompt"
-            aria-expanded={open.has(i)}
-            onClick={() => {
-              const next = new Set(open);
-              if (next.has(i)) next.delete(i);
-              else next.add(i);
-              setOpen(next);
-            }}
-          >
-            <small>#{item.rank ?? i + 1}</small> <strong>{item.prompt}</strong>
-            <small>
-              {[
-                item.count != null && item.count.toLocaleString() + " 次",
-                item.episodes != null && item.episodes + " 集",
-              ]
-                .filter(Boolean)
-                .join(" · ")}{" "}
-              {open.has(i) ? "▴" : "▾"}
-            </small>
-          </button>
-          <div className="custom-buttons">
-            {labels.slice(1).map((label, n) => (
+        <div
+          key={i}
+          className={leaving.has(i) ? "custom-row mastered" : "custom-row"}
+          onAnimationEnd={(e) => {
+            if (e.animationName !== "card-mastered") return;
+            setLeaving((old) => {
+              const next = new Set(old);
+              next.delete(i);
+              return next;
+            });
+          }}
+        >
+          <div className="custom-clip">
+            <article className="level-review custom-card">
               <button
-                key={label}
-                aria-pressed={marks[i] === n + 1}
-                onClick={() =>
-                  setMarks((old) =>
-                    old.map((m, j) =>
-                      i === j ? (m === n + 1 ? 0 : n + 1) : m,
-                    ),
-                  )
-                }
+                className="text-button custom-prompt"
+                aria-expanded={open.has(i)}
+                onClick={() => {
+                  const next = new Set(open);
+                  if (next.has(i)) next.delete(i);
+                  else next.add(i);
+                  setOpen(next);
+                }}
               >
-                {label}
+                <small>#{item.rank ?? i + 1}</small>{" "}
+                <strong>{item.prompt}</strong>
+                <small>
+                  {[
+                    item.count != null && item.count.toLocaleString() + " 次",
+                    item.episodes != null && item.episodes + " 集",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}{" "}
+                  {open.has(i) ? "▴" : "▾"}
+                </small>
               </button>
-            ))}
+              <div className="custom-buttons">
+                {labels.slice(1).map((label, n) => (
+                  <button
+                    key={label}
+                    aria-pressed={marks[i] === n + 1}
+                    disabled={leaving.has(i)}
+                    onClick={() => rate(i, n + 1)}
+                  >
+                    {label}
+                  </button>
+                ))}
+                {leaving.has(i) && (
+                  <strong className="custom-praise" role="status">
+                    ✓ 真棒，已掌握！
+                  </strong>
+                )}
+              </div>
+              {open.has(i) && (
+                <div className="custom-answer">
+                  <b>{item.answer}</b>
+                  <p>
+                    <small>{item.source}</small> {item.example}
+                  </p>
+                </div>
+              )}
+            </article>
           </div>
-          {open.has(i) && (
-            <div className="custom-answer">
-              <b>{item.answer}</b>
-              <p>
-                <small>{item.source}</small> {item.example}
-              </p>
-            </div>
-          )}
-        </article>
+        </div>
       ))}
     </>
   );

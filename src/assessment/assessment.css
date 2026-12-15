@@ -113,3 +113,27 @@
   .custom-buttons button { flex:auto; }
   .custom-tools { position:static; }
 }
+
+.custom-row { display:grid; grid-template-rows:1fr; overflow-anchor:none; }
+.custom-clip { min-height:0; overflow:clip; overflow-clip-margin:4px; }
+.custom-row.mastered { pointer-events:none; animation:card-mastered 720ms ease-in-out forwards; }
+.mastered .custom-clip { overflow-clip-margin:0; }
+.mastered .custom-buttons { position:relative; }
+.mastered .custom-buttons button { visibility:hidden; }
+.custom-praise {
+  position:absolute; inset:0; display:grid; place-items:center;
+  color:#126442; background:#dcf8e8; border-radius:var(--ui-radius);
+  animation:card-praise 280ms ease-out;
+}
+@keyframes card-praise {
+  from { transform:scale(.88); }
+  65% { transform:scale(1.04); }
+}
+@keyframes card-mastered {
+  0%, 60% { grid-template-rows:1fr; opacity:1; }
+  to { grid-template-rows:0fr; opacity:0; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .custom-praise { animation:none; }
+  .custom-row.mastered { animation-timing-function:step-end; }
+}

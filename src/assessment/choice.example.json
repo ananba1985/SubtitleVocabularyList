@@ -1,0 +1,17 @@
+{
+  "format": "svl-test-1",
+  "title": "日常英语单选",
+  "type": "choice",
+  "items": [
+    {
+      "prompt": "She ___ to work every day.",
+      "options": [
+        "walk",
+        "walks",
+        "walking"
+      ],
+      "answer": "walks",
+      "explanation": "一般现在时，主语是第三人称单数。"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "format": "svl-test-1",
+  "title": "日常英语词卡",
+  "type": "cards",
+  "items": [
+    {
+      "prompt": "arrive",
+      "answer": "到达",
+      "example": "We arrive at noon.",
+      "source": "第一课"
+    },
+    {
+      "prompt": "Mia",
+      "answer": "米娅",
+      "tags": [
+        "人名"
+      ]
+    }
+  ]
+}

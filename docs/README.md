@@ -37,8 +37,8 @@
 | 双语字幕导入设计 | [design/subtitle-import.md](design/subtitle-import.md) | FR-30／31，本地中英轨优先、在线补缺、时间对齐、既有中文优先及历史保持 | 本轮已按用户接受结束；原通过证据及未实测边界保留，后续问题按缺陷修复，不阻塞开发 |
 | 本地双语字幕验证 | [testing/subtitle-import-results.md](testing/subtitle-import-results.md) | TC-65／67，真实 FFmpeg 导入、Computer Use 选择、暂停中文及旧词条保持 | 记录正常结果、ASS 标记及边缘重叠修正；原生视频捕获限制与未测项如实保留 |
 | 在线字幕增量验证 | [testing/online-subtitle-results.md](testing/online-subtitle-results.md) | SubDL 官方契约、下载后 ZIP 解析、版本核对、偏移和旧资料保持 | 本轮已按用户接受结束；原通过证据及未实测边界保留，后续问题按缺陷修复，不阻塞开发 |
-| 英语水平测试需求 | [PRD 第 3.6 节与 FR-20 至 FR-24](requirements/PRD.md) | 独立内置题库，综合和分档自测 | 0.32.0 起生效，待评审 |
-| 英语水平测试设计 | [design/vocabulary-assessment.md](design/vocabulary-assessment.md) | 分档、选题、当次计分与建议 | 0.32.0 共享前端，旧方案归档 |
+| 英语水平测试需求 | [PRD 第 3.6 节与 FR-20 至 FR-24](requirements/PRD.md) | 独立内置题库、综合和分档自测及自定义测试 | 0.32.0 起生效，待评审 |
+| 英语水平测试设计 | [design/vocabulary-assessment.md](design/vocabulary-assessment.md) | 分档、选题、当次计分与建议、JSON 导入模板 | 0.32.0 共享前端，旧方案归档 |
 | 高频测试历史计划 | [planning/vocabulary-assessment-plan.md](planning/vocabulary-assessment-plan.md) | 旧版 M-15 至 M-19 | 仅供追溯 |
 | 英语水平测试验证 | [testing/vocabulary-assessment-results.md](testing/vocabulary-assessment-results.md) | 第 23、24 节为新版验证 | 此前记录仅适用于历史版本 |
 | 需求审查 | [requirements/review.md](requirements/review.md) | 审查对象、方法、结论、开放事项与后续成果 | 文档层核对不代表功能验收或新增范围已确认 |

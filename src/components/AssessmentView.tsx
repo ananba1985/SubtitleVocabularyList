@@ -8,6 +8,8 @@ import {
   type Response,
 } from "../assessment/test";
 import "../assessment/assessment.css";
+import { Cards, CustomTests } from "./CustomTests";
+import { results, type Choice, type TestFile } from "../assessment/custom";
 import { UiIcon } from "./UiIcon";
 
 type Session = {
@@ -125,10 +127,71 @@ function Results({ session, close }: { session: Session; close: () => void }) {
   );
 }
 
+type ChoiceSession = {
+  title: string;
+  items: (Choice & { choice: string | null })[];
+  index: number;
+};
+
+function ChoiceResults({
+  session,
+  close,
+}: {
+  session: ChoiceSession;
+  close: () => void;
+}) {
+  const { title, items } = session;
+  const correct = items.filter((q) => q.choice === q.answer).length;
+  return (
+    <>
+      <div className="level-line">
+        <h2>{title}</h2>
+        <button onClick={close}>返回选题</button>
+      </div>
+      <div className="level-line level-score">
+        <h3>
+          答对 {correct} / {items.length} 题
+        </h3>
+        <button
+          onClick={() =>
+            results(title, [
+              ["题目", "选择", "答案", "得分", "解析"],
+              ...items.map((q) => [
+                q.prompt,
+                q.choice || "不确定",
+                q.answer,
+                Number(q.choice === q.answer),
+                q.explanation,
+              ]),
+            ])
+          }
+        >
+          导出结果
+        </button>
+      </div>
+      <p className="level-note">仅统计本次自定义测试，离开后不保存成绩。</p>
+      {items.map((q, i) => (
+        <article className="level-review" key={i}>
+          <p className="level-prompt">
+            {i + 1}. {q.prompt}
+          </p>
+          <p className={q.choice === q.answer ? "" : "level-miss"}>
+            你的选择　{q.choice || "不确定"}
+          </p>
+          <p>正确答案　{q.answer}</p>
+          <p>{q.explanation}</p>
+        </article>
+      ))}
+    </>
+  );
+}
+
 export function AssessmentView() {
-  const [session, setSession] = useState<Session | null>(null);
+  const [custom, setCustom] = useState(false);
+  const [cards, setCards] = useState<Extract<TestFile, { type: "cards" }>>();
+  const [session, setSession] = useState<Session | ChoiceSession | null>(null);
   const view = useRef<HTMLElement>(null);
-  function show(next: Session | null) {
+  function show(next: Session | ChoiceSession | null) {
     setSession(next);
     view.current?.focus({ preventScroll: true });
     view.current?.scrollTo(0, 0);
@@ -143,17 +206,26 @@ export function AssessmentView() {
     });
   }
 
-  function question({ items, band, index }: Session) {
+  function question(current: Session | ChoiceSession) {
+    const { items, index } = current;
+    const title =
+      "title" in current
+        ? current.title
+        : current.band
+          ? current.band.name + "测试"
+          : "综合测评";
     const item = items[index];
     const last = index === items.length - 1;
     const move = (offset: number) =>
-      show({ items, band, index: index + offset });
-    const choose = (choice: string) =>
-      setSession({
-        band,
-        index,
-        items: items.map((q, i) => (i === index ? { ...q, choice } : q)),
-      });
+      show({ ...current, index: index + offset });
+    function choose(choice: string) {
+      const next = {
+        ...current,
+        items: current.items.slice(),
+      } as typeof current;
+      next.items[index] = { ...item, choice };
+      setSession(next);
+    }
     return (
       <form
         key={index}
@@ -164,8 +236,7 @@ export function AssessmentView() {
       >
         <div className="level-line">
           <h3>
-            {band ? band.name + "测试" : "综合测评"} · 第 {index + 1} /{" "}
-            {items.length} 题
+            {title} · 第 {index + 1} / {items.length} 题
           </h3>
           <button
             type="button"
@@ -178,7 +249,7 @@ export function AssessmentView() {
         <progress aria-label="当前题号" value={index + 1} max={items.length} />
         <fieldset>
           <legend>
-            <small>{skills[item.skill]}</small>
+            <small>{"skill" in item ? skills[item.skill] : "单选题"}</small>
             <span className="level-prompt" lang="en">
               {item.prompt}
             </span>
@@ -218,10 +289,49 @@ export function AssessmentView() {
       aria-label="英语水平测试"
     >
       <div className="level-content">
-        {!session ? (
-          <Start start={start} />
+        {cards ? (
+          <Cards
+            title={cards.title}
+            items={cards.items}
+            close={() => {
+              setCards(undefined);
+              show(null);
+            }}
+          />
+        ) : !session ? (
+          <>
+            <div className="custom-tabs">
+              <button aria-pressed={!custom} onClick={() => setCustom(false)}>
+                内置测评
+              </button>
+              <button aria-pressed={custom} onClick={() => setCustom(true)}>
+                自定义测试
+              </button>
+            </div>
+            {custom ? (
+              <CustomTests
+                start={(test) => {
+                  if (test.type === "cards") {
+                    setCards(test);
+                    show(null);
+                  } else
+                    show({
+                      title: test.title,
+                      items: test.items.map((q) => ({ ...q, choice: null })),
+                      index: 0,
+                    });
+                }}
+              />
+            ) : (
+              <Start start={start} />
+            )}
+          </>
         ) : session.index === session.items.length ? (
-          <Results session={session} close={() => show(null)} />
+          "title" in session ? (
+            <ChoiceResults session={session} close={() => show(null)} />
+          ) : (
+            <Results session={session} close={() => show(null)} />
+          )
         ) : (
           question(session)
         )}

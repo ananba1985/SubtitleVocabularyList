@@ -87,7 +87,7 @@ export function EpisodesView({
     prepareCurrent,
     search,
     setSearch,
-    setOffset,
+    scope, listState, listEnd, retryList,
     kind,
     setKind,
     pendingOnly,
@@ -101,7 +101,6 @@ export function EpisodesView({
     selectCandidate,
     model,
     explanation,
-    offset,
     example,
     readingExamples,
     index,
@@ -133,10 +132,9 @@ export function EpisodesView({
   const list = useRef<HTMLElement>(null);
   const actions = usePreviewActions({
     sourceId, candidates, notify, report, refreshCandidates,
-    scope: JSON.stringify([sourceId, search, kind, pendingOnly, showKnown, onlyUncollected, offset]),
+    scope,
   });
   const selectedRow = useRef<HTMLButtonElement>(null);
-  const pageTurn = useRef(false);
   const selectedIndex = candidates.findIndex(
     (item) => item.key === candidate?.key && item.kind === candidate.kind,
   );
@@ -149,17 +147,6 @@ export function EpisodesView({
     if (top < 0 || top > window.innerHeight * 0.2)
       row.scrollIntoView({ block: "start" });
   }, [candidate?.key, candidate?.kind, sourceId]);
-  useLayoutEffect(() => {
-    if (!pageTurn.current) return;
-    pageTurn.current = false;
-    list.current?.focus({ preventScroll: true });
-    list.current?.scrollIntoView({ block: "start" });
-  }, [offset]);
-  function turnPage(start: number) {
-    pageTurn.current = true;
-    selectCandidate(null);
-    setOffset(start);
-  }
   function collapse() {
     selectedRow.current?.focus({ preventScroll: true });
     selectedRow.current?.scrollIntoView({ block: "nearest" });
@@ -722,7 +709,6 @@ export function EpisodesView({
                 value={search}
                 onChange={(event) => {
                   setSearch(event.target.value);
-                  setOffset(0);
                 }}
               />
               <select
@@ -730,7 +716,6 @@ export function EpisodesView({
                 value={kind}
                 onChange={(event) => {
                   setKind(event.target.value);
-                  setOffset(0);
                 }}
               >
                 <option value="">单词与短语</option>
@@ -743,7 +728,6 @@ export function EpisodesView({
                   checked={pendingOnly}
                   onChange={(event) => {
                     setPendingOnly(event.target.checked);
-                    setOffset(0);
                   }}
                 />
                 仅待确认语境
@@ -754,7 +738,6 @@ export function EpisodesView({
                   checked={showKnown}
                   onChange={(event) => {
                     setShowKnown(event.target.checked);
-                    setOffset(0);
                     if (!event.target.checked && candidate?.isKnown) {
                       selectCandidate(null);
                     }
@@ -773,12 +756,12 @@ export function EpisodesView({
               <label className="check-label">
                 <input type="checkbox" disabled={!candidates.length || actions.busy}
                   ref={(el) => { if (el) el.indeterminate = actions.selected.length > 0 && !actions.all; }}
-                  checked={actions.all} onChange={actions.togglePage} />
-                全选本页
+                  checked={actions.all} onChange={actions.toggleLoaded} />
+                全选已加载的 {candidates.length} 项
               </label>
               <label className="check-label">
                 <input type="checkbox" checked={onlyUncollected}
-                  onChange={(e) => { setOnlyUncollected(e.target.checked); setOffset(0); }} />
+                  onChange={(e) => setOnlyUncollected(e.target.checked)} />
                 仅未收录
               </label>
               {actions.selected.length ? (
@@ -858,7 +841,7 @@ export function EpisodesView({
                 </div>
               );
             })}
-            {!candidates.length && (
+            {!candidates.length && listState === "end" && (
               <div className="empty">
                 <p>
                   {sourceId
@@ -867,20 +850,11 @@ export function EpisodesView({
                 </p>
               </div>
             )}
-            <div className="pagination">
-              <button
-                disabled={offset === 0}
-                onClick={() => turnPage(Math.max(0, offset - 40))}
-              >
-                上一页
-              </button>
-              <span>{Math.floor(offset / 40) + 1}</span>
-              <button
-                disabled={candidates.length < 40}
-                onClick={() => turnPage(offset + 40)}
-              >
-                下一页
-              </button>
+            <div ref={listEnd} className="preview-list-end muted" role="status">
+              {listState === "failed" ? (
+                <button onClick={retryList}>加载未完成，点击重试</button>
+              ) : listState === "loading" ? "正在加载…" :
+                listState === "end" && candidates.length > 0 ? `已显示全部 ${candidates.length} 项` : null}
             </div>
           </section>
         </>

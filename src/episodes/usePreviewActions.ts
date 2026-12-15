@@ -77,7 +77,7 @@ export function usePreviewActions({
   }
   return {
     selected, checked, all, toggle, clear, run, progress, busy: !!progress,
-    togglePage: () => setIds(all ? [] : candidates.map(rowId)),
+    toggleLoaded: () => setIds(all ? [] : candidates.map(rowId)),
     toSave: selected.filter((v) => !v.existingEntryCount),
     toKnow: selected.filter((v) => !v.isKnown),
   };

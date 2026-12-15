@@ -1026,6 +1026,7 @@ h3 {
   container-type: inline-size;
 }
 .preview-words { scroll-margin-block: 12px; }
+.preview-list-end { text-align:center; padding:12px; font-size:13px; }
 .preview-tools, .preview-fast {
   display: flex;
   align-items: center;

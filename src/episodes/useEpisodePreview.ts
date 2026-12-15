@@ -13,6 +13,8 @@ import type {
   SourceListItem,
 } from "../types";
 
+const batchSize = 40;
+
 export type EpisodePanel = "import" | "sources" | "filters" | "translation" | null;
 export type EpisodePosition = {
   sourceId: string;
@@ -21,7 +23,7 @@ export type EpisodePosition = {
   pendingOnly: boolean;
   showKnown: boolean;
   onlyUncollected: boolean;
-  offset: number;
+  loadedCount: number;
   candidate: Pick<Candidate, "key" | "kind"> | null;
 };
 
@@ -32,7 +34,7 @@ export const initialEpisodePosition: EpisodePosition = {
   pendingOnly: true,
   showKnown: false,
   onlyUncollected: false,
-  offset: 0,
+  loadedCount: batchSize,
   candidate: null,
 };
 
@@ -60,7 +62,12 @@ export function useEpisodePreview({
     [pendingOnly, setPendingOnly] = useState(initial.pendingOnly),
     [showKnown, setShowKnown] = useState(initial.showKnown),
     [onlyUncollected, setOnlyUncollected] = useState(initial.onlyUncollected),
-    [offset, setOffset] = useState(initial.offset);
+    [listState, setListState] = useState<"loading" | "more" | "end" | "failed">("loading");
+  const scope = JSON.stringify([sourceId, search, kind, pendingOnly, showKnown, onlyUncollected]);
+  const previousScope = useRef(scope);
+  const loadedCount = useRef(initial.loadedCount);
+  const loadMore = useRef<() => void>(() => {});
+  const listEnd = useRef<HTMLDivElement>(null);
   const requestedCandidate = useRef(initial.candidate);
   const currentSourceId = useRef(initial.sourceId);
   const [candidateRefresh, setCandidateRefresh] = useState(0);
@@ -114,12 +121,12 @@ export function useEpisodePreview({
       pendingOnly,
       showKnown,
       onlyUncollected,
-      offset,
+      loadedCount: Math.max(batchSize, candidates.length),
       candidate: candidate
         ? { key: candidate.key, kind: candidate.kind }
         : requestedCandidate.current,
     };
-  }, [position, sourceId, search, kind, pendingOnly, showKnown, onlyUncollected, offset, candidate]);
+  }, [position, sourceId, search, kind, pendingOnly, showKnown, onlyUncollected, candidates.length, candidate]);
   const filterCount =
     Number(Boolean(search.trim())) +
     Number(Boolean(kind)) +
@@ -166,17 +173,7 @@ export function useEpisodePreview({
     setEditing(false);
     setAudioPath("");
   }
-  const reloadCandidates = () =>
-    call("candidates_list", {
-      sourceId,
-      search,
-      kind,
-      onlyPending: pendingOnly,
-      showKnown,
-      onlyUncollected,
-      offset,
-      limit: 40,
-    }).then(setCandidates);
+  const refreshCandidates = () => setCandidateRefresh((n) => n + 1);
   function selectSource(id: string) {
     if (id === currentSourceId.current) return;
     currentSourceId.current = id;
@@ -189,7 +186,6 @@ export function useEpisodePreview({
     setIndex(0);
     setEditing(false);
     setAudioPath("");
-    setOffset(0);
   }
   function setOfflineMode(id: string, enabled: boolean) {
     setSources((values) => values.map((item) =>
@@ -265,53 +261,68 @@ export function useEpisodePreview({
     return () => { disposed = true; };
   }, [sourceCount, refreshKey]);
   useEffect(() => {
+    if (!availableSourceId) return;
+    if (previousScope.current !== scope) {
+      previousScope.current = scope;
+      loadedCount.current = batchSize;
+      setCandidates([]);
+      selectCandidate(null);
+    }
     let cancelled = false;
-    if (availableSourceId)
-      call("candidates_list", {
-        sourceId: availableSourceId,
-        search,
-        kind,
-        onlyPending: pendingOnly,
-        showKnown,
-        onlyUncollected,
-        offset,
-        limit: 40,
-      })
-        .then((value) => {
+    let loading = false;
+    let count = 0;
+    async function load() {
+      if (cancelled || loading) return;
+      loading = true;
+      setListState("loading");
+      try {
+        // Refresh the loaded prefix after a decision, since filtered rows may have moved.
+        const target = count ? batchSize : loadedCount.current;
+        const rows: Candidate[] = [];
+        let more = false;
+        do {
+          const size = Math.min(99, target - rows.length);
+          const page = await call("candidates_list", {
+            sourceId, search, kind, onlyPending: pendingOnly, showKnown, onlyUncollected,
+            offset: count + rows.length, limit: size + 1,
+          });
           if (cancelled) return;
-          if (!value.length && offset > 0) {
-            setOffset(Math.max(0, offset - 40));
-            return;
-          }
-          setCandidates(value);
-          setCandidate((current) => current
-            ? value.find((v) => v.key === current.key && v.kind === current.kind) ?? null
-            : null);
+          rows.push(...page.slice(0, size));
+          more = page.length > size;
+        } while (more && rows.length < target);
+        if (count) {
+          setCandidates((old) => old.concat(rows));
+        } else {
+          setCandidates(rows);
           const requested = requestedCandidate.current;
-          if (requested) {
-            requestedCandidate.current = null;
-            const match = value.find((item) =>
-              item.key === requested.key && item.kind === requested.kind
-            );
-            if (match) selectCandidate(match);
-            else if (position) position.current.candidate = null;
-          }
-        })
-        .catch(report);
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    availableSourceId,
-    search,
-    kind,
-    pendingOnly,
-    showKnown,
-    onlyUncollected,
-    offset,
-    refreshKey,
-    candidateRefresh,
-  ]);
+          const find = (key: Pick<Candidate, "key" | "kind">) =>
+            rows.find((item) => item.key === key.key && item.kind === key.kind) ?? null;
+          if (requested) selectCandidate(find(requested));
+          else setCandidate((current) => current && find(current));
+        }
+        count += rows.length;
+        loadedCount.current = Math.max(batchSize, count);
+        setListState(more ? "more" : "end");
+      } catch {
+        if (!cancelled) setListState("failed");
+      } finally {
+        loading = false;
+      }
+    }
+    loadMore.current = load;
+    void load();
+    return () => { cancelled = true; };
+  }, [availableSourceId, scope, refreshKey, candidateRefresh]);
+
+  useEffect(() => {
+    const end = listEnd.current;
+    if (!end || listState !== "more") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) loadMore.current();
+    }, { root: end.closest(".workspace"), rootMargin: "0px 0px 400px" });
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, [listState, candidates.length]);
   useEffect(() => {
     setExamples([]);
     setIndex(0);
@@ -494,7 +505,7 @@ export function useEpisodePreview({
       const updated = await call("candidate_examples", { sourceId, key: candidate.key });
       if (version !== selectionVersion.current) return;
       setExamples(updated);
-      await reloadCandidates();
+      refreshCandidates();
       notify(
         decision === "familiar"
           ? "已记录当前语境熟悉；其他语境仍可继续判断。"
@@ -551,7 +562,7 @@ export function useEpisodePreview({
       );
       setEditing(false);
       setAudioPath("");
-      await reloadCandidates();
+      refreshCandidates();
       notify("原句已修正，已收录的旧资料仍然保留。");
     } catch (error) {
       report(error);
@@ -588,7 +599,10 @@ export function useEpisodePreview({
     prepareCurrent,
     search,
     setSearch,
-    setOffset,
+    scope,
+    listState,
+    listEnd,
+    retryList: () => loadMore.current(),
     kind,
     setKind,
     pendingOnly,
@@ -597,14 +611,13 @@ export function useEpisodePreview({
     setShowKnown,
     onlyUncollected,
     setOnlyUncollected,
-    refreshCandidates: () => setCandidateRefresh((n) => n + 1),
+    refreshCandidates,
     candidate,
     setAudioPath,
     candidates,
     selectCandidate,
     model,
     explanation,
-    offset,
     example,
     readingExamples,
     index,

@@ -298,7 +298,7 @@ PlayerSnapshot 新增 `playback: {preferences:{speed,volume,muted,autoNext},play
 
 ### CMD-65 常用播放控制扩展（0.15.0）
 
-仍使用 `watch_control(control) -> PlayerSnapshot`，不新增通用执行命令接口。新增动作：menu；playlist_previous／playlist_next；secondary_subtitle（value 为轨道 ID，空为关闭）；subtitle_visible／secondary_subtitle_visible（0／1）、subtitle_scale（0.5～3）、subtitle_position（0～100）；seek_prompt；seek_time（text 为时间）；seek_relative（秒）、subtitle_seek（-1／1 定位前后句，0 重播当前句）、chapter（从 0 起）；loop_mode（text 为 none／file／playlist）、loop_a／loop_b／loop_clear。原 audio、subtitle、subtitle_delay 保留。
+仍使用 `watch_control(control) -> PlayerSnapshot`，不新增通用执行命令接口。新增动作：menu；playlist_previous／playlist_next；secondary_subtitle（value 为轨道 ID，空为关闭）；playback_translation（0／1，对应播放偏好 showTranslationWhilePlaying）、subtitle_visible／secondary_subtitle_visible（0／1）、subtitle_scale（0.5～3）、subtitle_position（0～100）；seek_prompt；seek_time（text 为时间）；seek_relative（秒）、subtitle_seek（-1／1 定位前后句，0 重播当前句）、chapter（从 0 起）；loop_mode（text 为 none／file／playlist）、loop_a／loop_b／loop_clear。原 audio、subtitle、subtitle_delay 保留。
 
 0.28.0 复用同一命令。普通窗口通过 `volume_popup` 打开原生音量滑条。自 0.29.1 起该操作的可选 value 表示喇叭按钮右沿相对 WebView 客户区的逻辑像素坐标，缺省时沿用鼠标位置。`seek` 的 value 是绝对秒数，进度条以 text 传入开始拖动时的 sessionId，已换集或视频已关闭时忽略。暂停等待媒体校验时 status 为 `verifying`。学习卡调用 `subtitle_seek` 时传入 0 和当前 expectedRevision，优先从所示精确句子的起点继续播放。无需新增 DTO。
 

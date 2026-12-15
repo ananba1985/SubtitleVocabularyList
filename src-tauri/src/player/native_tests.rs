@@ -334,6 +334,25 @@ fn with_isolated_player(
 }
 
 #[test]
+#[ignore = "requires isolated output and a silent video with an English subtitle track"]
+fn playing_with_local_translation() {
+    with_isolated_player(|actor, receiver, store, root, path| {
+        let line = "We will arrive tomorrow.";
+        let translation = "我们明天会到。";
+        store.save_sentence_translation(line, translation, "local", "fixture").unwrap();
+        actor.receive(Message::Viewport(960, 600, true));
+        actor.open(store.watch_target(Some(path), None).unwrap()).unwrap();
+        wait(actor, receiver, |a| a.state.loaded && a.state.playing && a.media.is_some());
+        control(actor, "playback_translation", Some(1.0), None);
+        wait(actor, receiver, |a| a.live_translation.displayed == translation);
+        assert!(store.playback_state().unwrap().preferences.show_translation_while_playing);
+        assert!(actor.state.playing && actor.state.context.is_none());
+        assert_eq!(actor.engine.property("sub-text").as_str(), Some(line));
+        actor.engine.capture(&root.join("playing.png")).unwrap();
+    });
+}
+
+#[test]
 #[ignore = "requires a fresh output directory and silent video with burned-in English"]
 fn paused_translation_over_burned_in_english() {
     with_isolated_player(|actor, receiver, store, root, path| {

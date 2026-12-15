@@ -520,14 +520,28 @@ impl Engine {
             self.pending_display.set(Some(Instant::now()));
             return Ok(near_top);
         }
+        self.render_translation(&layout, text, width, height)?;
+        self.pending_display.set(Some(Instant::now()));
+        Ok(near_top)
+    }
+
+    pub fn playing_translation(&self, text: &str, width: i32, height: i32) -> Result<(), AppError> {
+        // Use a stable position above the native subtitle region without capturing video frames.
+        let aspect = self.number("video-out-params/dw").zip(self.number("video-out-params/dh"))
+            .filter(|(w, h)| *w > 0.0 && *h > 0.0)
+            .map_or(width as f64 / height as f64, |(w, h)| w / h);
+        let layout = captions::Layout::new(width, height, aspect, None);
+        self.render_translation(&layout, text, width, height)
+    }
+
+    fn render_translation(&self, layout: &captions::Layout, text: &str, width: i32, height: i32) -> Result<(), AppError> {
         let data = layout.events(text, |part| {
             self.command(json!(["escape-ass", part]))
                 .map(|value| value.as_str().unwrap_or(part).to_owned())
         })?;
         self.pending_display.set(None);
         self.command(json!({"name":"osd-overlay","id":11,"format":"ass-events","data":data,"res_x":width,"res_y":height}))?;
-        self.pending_display.set(Some(Instant::now()));
-        Ok(near_top)
+        Ok(())
     }
     #[cfg(debug_assertions)]
     pub fn capture(&self, path: &Path) -> Result<(), AppError> {

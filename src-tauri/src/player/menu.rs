@@ -168,6 +168,15 @@ fn items(s: &PlayerSnapshot, fullscreen: bool) -> Vec<Item> {
         group(
             "字幕",
             vec![
+                checked(
+                    action(
+                        "播放时显示中文译文",
+                        "playback_translation",
+                        Some(if p.show_translation_while_playing { 0.0 } else { 1.0 }),
+                        None,
+                    ),
+                    p.show_translation_while_playing,
+                ),
                 group("主字幕", tracks(s, "sub", "subtitle", false)),
                 group("第二字幕", tracks(s, "sub", "secondary_subtitle", true)),
                 action("加载外置字幕…", "subtitle_dialog", None, None),

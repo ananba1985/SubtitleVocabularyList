@@ -712,6 +712,14 @@ export function WatchView({
         )}
         {options && (
           <div className="watch-options">
+            <label className="check-label" title="保留原字幕，按对白时间显示已有中文译文。关闭后仍可暂停查看译文。">
+              <input
+                type="checkbox"
+                checked={state?.playback.preferences.showTranslationWhilePlaying ?? false}
+                onChange={(e) => void control("playback_translation", e.target.checked ? 1 : 0)}
+              />
+              播放时显示中文译文
+            </label>
             {autoCollect}
             <SubtitleSettings
               key={state?.loaded ? (state.sourceId ?? "") : selected}

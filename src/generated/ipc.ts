@@ -100,7 +100,7 @@ export type PendingEntry = { title: string, recordings: number, attempts: number
 
 export type PixelRect = { x: number, y: number, width: number, height: number, };
 
-export type PlaybackPreferences = { speed: number, volume: number, muted: boolean, autoNext: boolean, subtitleScale: number, subtitlePosition: number, subtitleVisible: boolean, secondarySubtitleVisible: boolean, loopMode: string, };
+export type PlaybackPreferences = { speed: number, volume: number, muted: boolean, autoNext: boolean, subtitleScale: number, subtitlePosition: number, showTranslationWhilePlaying: boolean, subtitleVisible: boolean, secondarySubtitleVisible: boolean, loopMode: string, };
 
 export type PlaybackState = { preferences: PlaybackPreferences, playlist: Array<PlaylistItem>, currentPath: string | null, manualPlaylist: boolean | null, };
 

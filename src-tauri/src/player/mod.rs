@@ -1,5 +1,6 @@
 mod cursor;
 mod episode_import;
+mod live_translation;
 pub(crate) mod files;
 mod menu;
 mod mpv;
@@ -720,6 +721,7 @@ struct Actor {
     overlay_resize: Option<Instant>,
     pending_context: Option<Instant>,
     pending_display: bool,
+    live_translation: live_translation::LiveTranslation,
     overlay: String,
     user_pause: bool,
     stopped: bool,
@@ -828,6 +830,7 @@ impl Actor {
             overlay_resize: None,
             pending_context: None,
             pending_display: false,
+            live_translation: Default::default(),
             overlay: String::new(),
             user_pause: false,
             stopped: false,
@@ -1111,6 +1114,7 @@ impl Actor {
         self.state.collection_started_at = None;
         self.state.collected_entry_id = None;
         self.state.status = "paused".into();
+        self.live_translation = Default::default();
         self.overlay.clear();
         self.state.pause_menu_below = false;
         let _ = self.engine.clear_translation();
@@ -1597,6 +1601,10 @@ impl Actor {
         }
     }
     fn bind_media(&mut self, media: WatchMedia) {
+        self.live_translation = Default::default();
+        if self.state.playing {
+            let _ = self.engine.clear_translation();
+        }
         self.state.source_id = media.source_id.clone();
         self.state.title = media.title.clone();
         for item in &mut self.state.playback.playlist {
@@ -1809,6 +1817,15 @@ impl Actor {
                     "mute",
                     control.value.unwrap_or(0.0) != 0.0
                 ]))?;
+            }
+            "playback_translation" => {
+                let enabled = control.value == Some(1.0);
+                self.state.playback.preferences.show_translation_while_playing = enabled;
+                self.application.store.save_playback_state(&self.state.playback)?;
+                if !enabled && self.state.playing {
+                    self.live_translation = Default::default();
+                    self.engine.clear_translation()?;
+                }
             }
             "auto_next" => {
                 self.state.playback.preferences.auto_next = control.value.unwrap_or(1.0) != 0.0;
@@ -2748,6 +2765,12 @@ impl Actor {
             }) {
                 self.state.error = Some(error.message);
             }
+        }
+        if self.viewport.2 && self.state.loaded && self.state.playing && self.preview.is_none()
+            && self.state.playback.preferences.show_translation_while_playing
+            && let Err(error) = self.update_live_translation(now)
+        {
+            self.state.error = Some(error.message);
         }
         if self.overlay_resize.is_some_and(|at| now >= at) {
             self.overlay_resize = None;

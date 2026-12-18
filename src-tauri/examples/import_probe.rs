@@ -1,5 +1,5 @@
 use std::{path::PathBuf, sync::atomic::AtomicBool};
-use subtitle_vocabulary_list_core::media::{MediaTools, extract_clip, import_media};
+use subtitle_vocabulary_list_core::media::{MediaTools, extract_clip_stream, import_media};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments: Vec<_> = std::env::args().collect();
@@ -36,12 +36,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     println!("warnings: {}", result.warnings.len());
     if let Some(segment) = result.segments.first() {
-        let duration = extract_clip(
+        let duration = extract_clip_stream(
             &tools,
             &result.audio_path,
             &output.join("first-dialogue.m4a"),
             segment.start_ms,
             segment.end_ms,
+            Some(result.audio_stream),
             &cancelled,
         )?;
         println!(

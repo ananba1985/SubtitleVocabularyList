@@ -1962,10 +1962,19 @@ impl Actor {
                     .iter()
                     .find(|a| a.id == id)
                     .ok_or_else(|| failure("字幕资产不存在"))?;
-                let path = self.application.store.root().join(&asset.relative_path);
                 self.invalidate();
-                self.engine
-                    .command(json!(["sub-add", path.to_string_lossy(), "select"]))?;
+                if asset.origin == "embedded" && asset.cues.is_empty() {
+                    let index = asset.stream_index.ok_or_else(|| failure("缺少内嵌字幕轨道编号"))?;
+                    let tracks = self.engine.property("track-list");
+                    let track = tracks.as_array().and_then(|tracks| tracks.iter().find(|t| {
+                        t["type"] == "sub" && t["external"] != true
+                            && t["ff-index"].as_u64() == Some(index as u64)
+                    })).ok_or_else(|| failure("原视频中找不到该字幕轨道"))?;
+                    self.engine.command(json!(["set_property", "sid", track["id"]]))?;
+                } else {
+                    let path = self.application.store.root().join(&asset.relative_path);
+                    self.engine.command(json!(["sub-add", path.to_string_lossy(), "select"]))?;
+                }
                 self.subtitle_manual = true;
             }
             "cancel_auto" => {

@@ -305,7 +305,7 @@ impl Store {
         if let Some(id) = existing {
             if source.path_hint.is_some() {
                 connection.execute(
-                    "UPDATE sources SET path_hint=? WHERE id=?",
+                    "UPDATE sources SET audio_path=CASE WHEN kind='video' AND audio_path=path_hint THEN ?1 ELSE audio_path END,path_hint=?1 WHERE id=?2",
                     params![source.path_hint, id],
                 )?;
             }

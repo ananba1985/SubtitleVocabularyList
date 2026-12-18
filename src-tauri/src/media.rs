@@ -174,9 +174,6 @@ pub fn inspect(tools: &MediaTools, input: &Path) -> Result<MediaInspection, AppE
 pub struct Stream {
     pub index: usize,
     pub codec_type: String,
-    #[serde(default, skip_serializing)]
-    #[cfg_attr(feature = "ipc-types", ts(skip))]
-    start_time: Option<String>,
     #[serde(default)]
     pub codec_name: String,
     #[serde(default)]
@@ -192,8 +189,6 @@ pub struct Probe {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProbeFormat {
     pub duration: String,
-    #[serde(default)]
-    start_time: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -382,38 +377,26 @@ pub(crate) struct PreparedMedia {
     pub tracks: HashMap<usize, PathBuf>,
 }
 
-// Demux the original AAC and subtitle assets in one pass. The per-track
-// fallback is still needed for unsupported muxers and damaged tracks.
+// One pass for text assets and PGS streams eligible for OCR.
 fn demux_batch(
     tools: &MediaTools,
     input: &Path,
-    audio: &Path,
-    audio_stream: &Stream,
+    directory: &Path,
     probe: &Probe,
+    selected: &[&Stream],
     primary: Option<usize>,
     cancelled: &AtomicBool,
 ) -> Result<HashMap<usize, PathBuf>, AppError> {
-    let mut args = strings(&[
-        "-nostdin",
-        "-y",
-        "-v",
-        "error",
-        "-i",
-        &input.to_string_lossy(),
-        "-map",
-        &format!("0:{}", audio_stream.index),
-        "-c:a",
-        "copy",
-        "-use_editlist",
-        "1",
-        &audio.to_string_lossy(),
-    ]);
+    let mut args = strings(&["-nostdin", "-y", "-v", "error", "-i", &input.to_string_lossy()]);
     let mut tracks = HashMap::new();
     for stream in probe.streams.iter().filter(|s| s.codec_type == "subtitle") {
-        let Some((extension, codec, _)) = crate::subtitles::track_output(&stream.codec_name) else {
+        let Some((extension, codec, image)) = crate::subtitles::track_output(&stream.codec_name) else {
             continue;
         };
-        let path = audio.with_file_name(format!("track-{}.{extension}", stream.index));
+        if image && (extension != "sup" || primary.is_some() || !selected.iter().any(|s| s.index == stream.index)) {
+            continue;
+        }
+        let path = directory.join(format!("track-{}.{extension}", stream.index));
         let map = format!("0:{}", stream.index);
         args.extend(strings(&[
             "-map",
@@ -434,9 +417,8 @@ fn demux_batch(
         }
         tracks.insert(stream.index, path);
     }
-    run_tool(&tools.ffmpeg, &args, cancelled)?;
-    if audio.metadata()?.len() == 0 {
-        return Err(AppError::new("invalid_data", "未取得音轨数据。"));
+    if !tracks.is_empty() {
+        run_tool(&tools.ffmpeg, &args, cancelled)?;
     }
     Ok(tracks)
 }
@@ -494,15 +476,6 @@ pub(crate) fn import_resolved_media(
             "素材没有所选字幕轨，请选择其他轨道或本地转写。",
         ));
     }
-    let audio = directory.join("audio.m4a");
-    // Preserve small encoder delays in the M4A edit list. For substantial
-    // offsets or unknown timelines keep sample-based alignment.
-    let time = |value: &Option<String>| value.as_deref()?.parse::<f64>().ok();
-    let can_copy = runtime.batch
-        && audio_stream.codec_name == "aac"
-        && time(&audio_stream.start_time)
-            .zip(time(&probe.format.start_time))
-            .is_some_and(|(start, origin)| (0.0..=0.05).contains(&(start - origin)));
     let text_streams: Vec<_> = subtitles
         .iter()
         .filter(|s| {
@@ -513,52 +486,15 @@ pub(crate) fn import_resolved_media(
         })
         .collect();
     let primary = text_streams.first().map(|s| s.index);
-    let extracted = if can_copy {
+    let tracks = if runtime.batch {
         progress("demux", 0, 1);
-        match demux_batch(
-            tools,
-            input,
-            &audio,
-            audio_stream,
-            &probe,
-            primary,
-            cancelled,
-        ) {
-            Ok(tracks) => Some(tracks),
+        match demux_batch(tools, input, directory, &probe, &subtitles, primary, cancelled) {
+            Ok(tracks) => tracks,
             Err(error) if error.code == "cancelled" => return Err(error),
-            Err(_) => None,
+            Err(_) => HashMap::new(),
         }
     } else {
-        None
-    };
-    let copied = extracted.is_some();
-    let tracks = extracted.unwrap_or_default();
-    let encode_audio = || {
-        if copied {
-            return Ok(Vec::new());
-        }
-        run_tool(
-            &tools.ffmpeg,
-            &strings(&[
-                "-nostdin",
-                "-y",
-                "-v",
-                "error",
-                "-i",
-                &input.to_string_lossy(),
-                "-map",
-                &format!("0:{}", audio_stream.index),
-                "-vn",
-                "-af",
-                "aresample=async=1:first_pts=0",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "128k",
-                &audio.to_string_lossy(),
-            ]),
-            cancelled,
-        )
+        HashMap::new()
     };
     let mut warnings = Vec::new();
     let external = if matches!(options.subtitle_mode.as_str(), "auto" | "external")
@@ -612,70 +548,57 @@ pub(crate) fn import_resolved_media(
             }
         }
     }
-    // PGS recognition reads the subtitle stream independently of the audio
-    // encoder. Wait for the audio before repairing gaps or transcribing.
-    progress("audio", 0, 1);
     let bitmap = if selected.is_none()
         && options.subtitle_mode != "speech"
         && subtitles
             .iter()
             .any(|s| s.codec_name == "hdmv_pgs_subtitle")
     {
-        thread::scope(|scope| {
-            let encoder = scope.spawn(encode_audio);
-            let mut bitmap = None;
-            for stream in subtitles
-                .iter()
-                .filter(|s| s.codec_name == "hdmv_pgs_subtitle")
-            {
-                let result = (|| {
-                    let path = if let Some(path) = tracks.get(&stream.index) {
-                        path.clone()
-                    } else {
-                        let path = directory.join("original-subtitles.sup");
-                        extract_stream(tools, input, stream.index, &path, true, cancelled)?;
-                        path
-                    };
-                    scan_pgs(
-                        tools,
-                        &path,
-                        directory,
-                        duration_ms,
-                        cancelled,
-                        progress,
-                        runtime,
-                    )
-                })();
-                match result {
-                    Ok(track) => {
-                        bitmap = Some((track, stream.index));
-                        break;
-                    }
-                    Err(e) if automatic && e.code != "cancelled" => {
-                        warnings.push(format!("图片字幕轨 {} 不可用：{}", stream.index, e.message));
-                    }
-                    Err(e) => return Err(e),
+        let mut bitmap = None;
+        for stream in subtitles
+            .iter()
+            .filter(|s| s.codec_name == "hdmv_pgs_subtitle")
+        {
+            let result = (|| {
+                let path = if let Some(path) = tracks.get(&stream.index) {
+                    path.clone()
+                } else {
+                    let path = directory.join("original-subtitles.sup");
+                    extract_stream(tools, input, stream.index, &path, true, cancelled)?;
+                    path
+                };
+                scan_pgs(
+                    tools,
+                    &path,
+                    directory,
+                    duration_ms,
+                    cancelled,
+                    progress,
+                    runtime,
+                )
+            })();
+            match result {
+                Ok(track) => {
+                    bitmap = Some((track, stream.index));
+                    break;
                 }
+                Err(e) if automatic && e.code != "cancelled" => {
+                    warnings.push(format!("图片字幕轨 {} 不可用：{}", stream.index, e.message));
+                }
+                Err(e) => return Err(e),
             }
-            if !encoder.is_finished() {
-                progress("audio", 0, 1);
-            }
-            encoder
-                .join()
-                .map_err(|_| AppError::new("internal_error", "音轨提取线程已退出。"))??;
-            Ok(bitmap)
-        })?
+        }
+        bitmap
     } else {
-        encode_audio()?;
         None
     };
-    progress("audio", 1, 1);
     if let Some((mut track, index)) = bitmap {
         let repaired = if automatic && !track.gaps.is_empty() {
             track.repair(&mut warnings, progress, |start, end| {
                 recognize_speech(
                     tools,
-                    &audio,
+                    input,
+                    Some(audio_stream.index),
                     directory,
                     Some((start, end)),
                     cancelled,
@@ -717,7 +640,8 @@ pub(crate) fn import_resolved_media(
             progress(stage, 0, 1);
             let mut segments = recognize_speech(
                 tools,
-                &audio,
+                input,
+                Some(audio_stream.index),
                 directory,
                 None,
                 cancelled,
@@ -757,7 +681,7 @@ pub(crate) fn import_resolved_media(
             .to_string_lossy()
             .to_string(),
         duration_ms,
-        audio_path: audio,
+        audio_path: dunce::simplified(input).to_owned(),
         audio_stream: audio_stream.index,
         subtitle_stream: subtitle_index,
         text_source: text_source.into(),
@@ -965,7 +889,7 @@ pub fn transcribe(
     progress: &dyn Fn(&str, usize, usize),
 ) -> Result<Vec<Segment>, AppError> {
     progress("transcribe", 0, 1);
-    let segments = recognize_speech(tools, audio, directory, None, cancelled, false)?;
+    let segments = recognize_speech(tools, audio, None, directory, None, cancelled, false)?;
     progress("transcribe", 1, 1);
     Ok(segments)
 }
@@ -973,6 +897,7 @@ pub fn transcribe(
 fn recognize_speech(
     tools: &MediaTools,
     audio: &Path,
+    stream: Option<usize>,
     directory: &Path,
     window: Option<(i64, i64)>,
     cancelled: &AtomicBool,
@@ -992,6 +917,9 @@ fn recognize_speech(
         args.extend(["-ss".into(), format!("{start}ms")]);
     }
     args.extend(["-i".into(), audio.to_string_lossy().into_owned()]);
+    if let Some(index) = stream {
+        args.extend(["-map".into(), format!("0:{index}"), "-vn".into()]);
+    }
     if let Some((start, end)) = window {
         args.extend(["-t".into(), format!("{}ms", end - start)]);
     }

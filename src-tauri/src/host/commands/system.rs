@@ -35,7 +35,12 @@ pub(crate) async fn app_ready(startup: State<'_, crate::host::HostStartup>, hand
             Err(error) => eprintln!("[data-maintenance] 自动清理已延后，下次启动重试：{error}"),
         });
         let app = handle.state::<Arc<crate::application::Application>>().inner().clone();
-        tauri::async_runtime::spawn_blocking(move || app.tasks.request_file_maintenance());
+        tauri::async_runtime::spawn_blocking(move || {
+            app.tasks.request_file_maintenance();
+            if let Ok(settings) = app.settings() {
+                app.tasks.compact_episodes(&settings.tools, &app.preparation_shutdown);
+            }
+        });
     }
     #[cfg(not(all(windows, feature = "desktop")))]
     let _ = handle;

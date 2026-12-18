@@ -1,4 +1,6 @@
 //! Durable corpora and reference-based reclamation of app-owned task workspaces.
+#[cfg(any(test, all(windows, feature = "desktop")))]
+pub(crate) mod compact;
 use crate::{
     error::AppError,
     managed_files::{is_link, owned_path, plain_tree},

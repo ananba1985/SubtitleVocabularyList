@@ -413,7 +413,7 @@ impl Store {
     pub(crate) fn rebind_cached_video(&self, id: &str, path: &Path) -> Result<(), AppError> {
         let path = dunce::simplified(path).to_string_lossy();
         self.connection()?.execute(
-            "UPDATE sources SET path_hint=?1 WHERE id=?2 AND path_hint IS NOT ?1",
+            "UPDATE sources SET audio_path=CASE WHEN audio_path=path_hint THEN ?1 ELSE audio_path END,path_hint=?1 WHERE id=?2 AND path_hint IS NOT ?1",
             params![path, id],
         )?;
         Ok(())
@@ -680,8 +680,9 @@ impl Store {
         video: Option<(&Path, Option<usize>)>, cancelled: &AtomicBool,
     ) -> Result<AudioAsset, AppError> {
         let example = self.source_example(source_id, example_id)?;
-        let (kind, saved_audio): (String, Option<String>) = self.connection()?.query_row(
-            "SELECT kind,audio_path FROM sources WHERE id=?", [source_id], |r| Ok((r.get(0)?, r.get(1)?)),
+        let (kind, saved_audio, _original): (String, Option<String>, Option<String>) = self.connection()?.query_row(
+            "SELECT kind,audio_path,CASE WHEN kind='video' AND audio_path=path_hint THEN corpus_path END
+             FROM sources WHERE id=?", [source_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
         let recording = match (video, kind.as_str(), saved_audio.as_deref()) {
             (Some((_, stream)), _, _) => format!(":video:{stream:?}"),
@@ -706,7 +707,7 @@ impl Store {
         if !Path::new(&audio).is_file() && !(cfg!(all(target_os = "android", feature = "mobile")) && audio.starts_with("content://")) {
             return Err(AppError::new(
                 "resource_missing",
-                "预习原声音频不可用，请重新导入素材；已有收录片段仍可使用。",
+                "原视频或音频不可用，请恢复原文件或重新导入；已收录片段仍可使用。",
             ));
         }
         let temporary = self
@@ -722,13 +723,21 @@ impl Store {
                 duration
             };
             #[cfg(not(all(target_os = "android", feature = "mobile")))]
+            let stream = match (video, _original) {
+                (Some((_, stream)), _) => stream,
+                (None, Some(path)) => Some(serde_json::from_reader::<_, ImportedMedia>(
+                    std::fs::File::open(path)?
+                )?.audio_stream),
+                _ => None,
+            };
+            #[cfg(not(all(target_os = "android", feature = "mobile")))]
             let duration = media::extract_clip_stream(
                 tools,
                 Path::new(&audio),
                 &temporary,
                 example.start_ms,
                 example.end_ms,
-                video.and_then(|(_, stream)| stream),
+                stream,
                 cancelled,
             )?;
             let digest = file_hash(&temporary)?;

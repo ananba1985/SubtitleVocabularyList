@@ -24,7 +24,7 @@
 
 ## 2 内容与缓存
 
-Data 根目录保存 `vocabulary.sqlite3`，以及 media、corpora、jobs、credentials 等资料目录；例句、中文解释、学习状态、设置和同步元数据沿用数据库。`corpora` 保存长期语料和整集音轨，`jobs` 管理任务中间产物，0.26.6 的兼容迁移及引用回收见第 5 节。`cache/webview` 为主窗口及查询小窗共同使用的 WebView2 资料，`cache/temp` 为本进程及子工具的 TEMP／TMP，`cache/speech` 为可复用系统语音。启动前明确创建并使用这些目录，不通过 AppData 选择业务库或 WebView 缓存位置；无法访问选定位置时显示启动错误，不退回其他空词库。
+Data 根目录保存 `vocabulary.sqlite3`，以及 media、corpora、jobs、credentials 等资料目录；例句、中文解释、学习状态、设置和同步元数据沿用数据库。`corpora` 保存长期语料及尚未迁移的旧音轨，`jobs` 管理任务中间产物，0.26.6 的兼容迁移及引用回收见第 5 节。`cache/webview` 为主窗口及查询小窗共同使用的 WebView2 资料，`cache/temp` 为本进程及子工具的 TEMP／TMP，`cache/speech` 为可复用系统语音。启动前明确创建并使用这些目录，不通过 AppData 选择业务库或 WebView 缓存位置；无法访问选定位置时显示启动错误，不退回其他空词库。
 
 0.7.3 安装配置将 Google 和 ECDICT 基础词库作为独立资源写入 `Data/dictionaries`，随包带两份 SQLite、清单和来源说明；升级只替换列明资源，不打包或覆盖 `vocabulary.sqlite3`。发行准备不读取本机日常 Data；standalone 复用同一映射，保留已存在的个人资料。实际 NSIS 包本轮按用户要求未生成，资源流程结果见[记录](../testing/dictionary-packaging-results.md)。
 
@@ -69,10 +69,14 @@ Data 根目录保存 `vocabulary.sqlite3`，以及 media、corpora、jobs、cred
 
 ## 5 jobs 分层与按引用回收（0.26.6）
 
+**0.40.3 补充（FR-01，待评审）**　Windows 首屏后后台逐集处理。核对源视频 SHA-256、所选音轨和待清理的 PGS 轨道，复核文件状态与来源路径。写入新语料并切换数据库引用后，回收该来源目录下生成的整集 M4A、被替换的语料文件以及可由原片提供的摘要命名或 track-编号命名的 SUP。中断后下次启动继续检查。原片缺失或不匹配时跳过。此维护独立于下述 jobs 回收。
+
+新导入的 audioPath 引用原视频。清理后移动或删除原视频会影响新片段的提取，重新选择同一原片可更新位置。已保存至 media 的独立原声不受影响。
+
 | 目录 | 作用和生命周期 |
 | --- | --- |
 | `corpora/source-<来源标识摘要>/corpus-<内容摘要>.json` | 完整语料正文与元数据；新导入在原来源安装事务提交路径，旧语料迁移保留全部 JSON 字段，仅修正 audioPath |
-| 同一来源目录的 `audio-<内容摘要>.<原扩展名>` | 完整整集音轨，按字节摘要发布和复用；从 jobs 复制并核对完成前不改来源路径，不覆盖已有不同内容 |
+| 同一来源目录的 `audio-<内容摘要>.<原扩展名>` | 兼容旧整集音轨，桌面新导入只引用原视频 |
 | `media` | 已收录例句的完整原声片段，沿用原资产及例句关联，不参加本轮回收 |
 | `jobs/task-<任务 UUID>/video-<导入指纹>` | 新导入的字幕提取、OCR 图片、转写输入和临时音轨／语料；发布为长期资料后，任务终态且无引用时回收整个任务工作目录 |
 | `cache/speech` | 系统朗读和复习生成的可复用语音；生成过程临时文件进入任务工作目录，不再与长期音轨混放。缓存本身不参与本轮 jobs 删除 |

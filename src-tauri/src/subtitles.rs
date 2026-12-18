@@ -319,6 +319,17 @@ pub(crate) fn prepare_imported(
             ));
             continue;
         };
+        if image_track {
+            // mpv can select the embedded track by ff-index. OCR input is temporary.
+            let id = vocabulary::digest(format!("embedded:{hash}:{}", track.index).as_bytes());
+            bundle.assets.push(SubtitleAsset {
+                id, language: lang.into(), title, origin: "embedded".into(),
+                stream_index: Some(track.index), format: track.codec_name.clone(),
+                relative_path: String::new(), sha256: String::new(),
+                cues: vec![], time_offset_ms: 0, provenance: None,
+            });
+            continue;
+        }
         let result = (|| {
             let path = staged_track(&directory, extension)?;
             if let Some(raw) = prepared.and_then(|p| p.tracks.get(&track.index)) {
@@ -342,25 +353,7 @@ pub(crate) fn prepare_imported(
                     flag,
                 )?;
             }
-            let track_asset = if image_track {
-                if std::fs::metadata(&path)?.len() == 0 {
-                    return Err(AppError::new("invalid_data", "未取得图片字幕数据。"));
-                }
-                let sha256 = crate::corpus::file_hash(&path)?;
-                SubtitleAsset {
-                    id: vocabulary::digest(format!("embedded:{}:{sha256}", track.index).as_bytes()),
-                    language: lang.into(),
-                    title,
-                    origin: "embedded".into(),
-                    stream_index: Some(track.index),
-                    format: track.codec_name.clone(),
-                    sha256,
-                    relative_path: String::new(),
-                    cues: vec![],
-                    time_offset_ms: 0,
-                    provenance: None,
-                }
-            } else if let Some(batch) = prepared.filter(|p| {
+            let track_asset = if let Some(batch) = prepared.filter(|p| {
                 p.media.text_source == "embedded_text"
                     && p.media.subtitle_stream == Some(track.index)
             }) {
@@ -390,15 +383,7 @@ pub(crate) fn prepare_imported(
             Ok::<_, AppError>((path, track_asset))
         })();
         match result {
-            Ok(a) => {
-                staged_assets.push(a);
-                if image_track {
-                    bundle.warnings.push(format!(
-                        "图片字幕轨 {} 已保留原资产；未取得文字，播放暂停时可 OCR 核对。",
-                        track.index
-                    ));
-                }
-            }
+            Ok(a) => staged_assets.push(a),
             Err(e) if e.code == "cancelled" => return Err(e),
             Err(e) => bundle
                 .warnings
@@ -597,9 +582,19 @@ impl Store {
             {
                 return Err(AppError::new("invalid_data", "字幕资源路径无效。"));
             }
-            Ok(serde_json::from_reader(std::fs::File::open(
+            let mut bundle: SubtitleBundle = serde_json::from_reader(std::fs::File::open(
                 self.root().join(relative),
-            )?)?)
+            )?)?;
+            // Older bundles reference extracted images. The original track is authoritative.
+            for a in &mut bundle.assets {
+                if a.origin == "embedded" && a.stream_index.is_some()
+                    && track_output(&a.format).is_some_and(|(_, _, image)| image)
+                    && !self.root().join(&a.relative_path).is_file()
+                {
+                    a.relative_path.clear();
+                }
+            }
+            Ok(bundle)
         })
         .transpose()
     }

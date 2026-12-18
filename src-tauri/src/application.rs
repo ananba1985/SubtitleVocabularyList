@@ -1289,7 +1289,7 @@ fn stage_name(stage: &str) -> &str {
         "probe" => "检查音轨与字幕",
         "subtitles" => "正在取得本地中英字幕",
         "audio" => "提取原声音轨",
-        "demux" => "提取原声与字幕",
+        "demux" => "提取字幕",
         "pgs_ocr" => "识别图片字幕",
         "pgs_repair" => "仅补识图片字幕缺失的片段",
         "speech_fallback" => "未取得可用英文字幕，正在转写整集语音",

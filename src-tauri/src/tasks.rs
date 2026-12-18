@@ -178,6 +178,13 @@ impl TaskManager {
         })
     }
 
+    #[cfg(all(windows, feature = "desktop"))]
+    pub(crate) fn compact_episodes(&self, tools: &crate::media::MediaTools, shutdown: &AtomicBool) {
+        if let Err(error) = crate::job_storage::compact::run(&self.store, tools, &self.files, shutdown) {
+            eprintln!("[episode-storage] 剧集清理已延后：{error}");
+        }
+    }
+
     /// Event-driven maintenance: startup and workspace-producing task completion.
     /// An active worker defers the scan; its completion retries without polling.
     pub(crate) fn request_file_maintenance(&self) {

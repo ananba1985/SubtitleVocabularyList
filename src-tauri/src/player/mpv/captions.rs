@@ -24,6 +24,42 @@ impl Rect {
     }
 }
 
+// mpv can advance the video output between two screenshot commands even
+// when video-pts has not changed. Outside the subtitle bands, the decoded
+// pixels should match. Reject motion before it can become a giant text box.
+pub(super) fn same_background(a: &Screenshot, b: &Screenshot) -> bool {
+    if a.width != b.width || a.height != b.height {
+        return false;
+    }
+    let stride = a.width * 4;
+    let mut changed_rows = 0;
+    for (left, right) in a.pixels.chunks_exact(stride).zip(b.pixels.chunks_exact(stride)) {
+        if left != right {
+            changed_rows += 1;
+            if changed_rows * 2 > a.height {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+// Only use this fallback when neither subtitle frame has an exact background
+// match. Reject moving edges and shadows, keeping stable bright glyph interiors.
+pub(super) fn retain_stable_ink(plain: &Screenshot, first: &mut Screenshot, last: &Screenshot) {
+    for ((a, b), c) in plain.pixels.chunks_exact(4)
+        .zip(first.pixels.chunks_exact_mut(4))
+        .zip(last.pixels.chunks_exact(4))
+    {
+        if b[0].max(b[1]).max(b[2]) < 170
+            || (0..3).any(|i| b[i].abs_diff(c[i]) > 5)
+            || (0..3).all(|i| b[i].abs_diff(a[i]) < 42)
+        {
+            b.copy_from_slice(a);
+        }
+    }
+}
+
 // A row of captions can contain two speakers. Project each band onto the
 // horizontal axis, bridging spaces between words but leaving wide gaps open.
 fn subtitle_lines(plain: &Screenshot, caption: &Screenshot, picture: Rect) -> Vec<Rect> {

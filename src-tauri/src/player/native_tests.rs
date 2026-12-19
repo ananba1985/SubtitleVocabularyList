@@ -356,6 +356,30 @@ fn playing_with_local_translation() {
 }
 
 #[test]
+#[ignore = "requires isolated output and a moving clip with a lower-left bitmap subtitle"]
+fn playing_bitmap_translation_position() {
+    with_isolated_player(|actor, receiver, store, root, path| {
+        let line = "Sample dialogue.";
+        let translation = "这是第一行译文。\n这是第二行译文。";
+        store.save_sentence_translation(line, translation, "local", "fixture").unwrap();
+        actor.receive(Message::Viewport(960, 600, true));
+        actor.open(store.watch_target(Some(path), None).unwrap()).unwrap();
+        wait(actor, receiver, |a| a.state.loaded && a.state.playing && a.media.is_some());
+        actor.media.as_mut().unwrap().examples.push(crate::corpus::CandidateExample {
+            id: "fixture".into(), text: line.into(), start_ms: 4046, end_ms: 7758,
+            decision: None, revision: 1,
+        });
+        control(actor, "playback_translation", Some(1.0), None);
+        wait(actor, receiver, |a| a.live_translation.displayed == translation);
+        assert!(actor.state.playing);
+        actor.engine.capture(&root.join("playing.png")).unwrap();
+        control(actor, "pause", None, None);
+        wait(actor, receiver, |a| a.overlay == translation);
+        actor.engine.capture(&root.join("paused.png")).unwrap();
+    });
+}
+
+#[test]
 #[ignore = "requires a fresh output directory and silent video with burned-in English"]
 fn paused_translation_over_burned_in_english() {
     with_isolated_player(|actor, receiver, store, root, path| {

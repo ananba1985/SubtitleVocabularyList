@@ -16,7 +16,7 @@ pub(super) struct LiveTranslation {
     translation: String,
     pub(super) displayed: String,
     size: (i32, i32),
-    retry_layout: bool,
+    layout_retries: u8,
 }
 
 impl Actor {
@@ -86,16 +86,19 @@ impl Actor {
         let (width, height, _) = self.viewport;
         // Consecutive cues can share a translation but have different positions.
         let reposition = changed || live.size != (width, height);
-        if text != live.displayed || (!text.is_empty() && (reposition || live.retry_layout)) {
+        if text != live.displayed || (!text.is_empty() && (reposition || live.layout_retries > 0)) {
+            if reposition {
+                live.layout_retries = 0;
+            }
             if text.is_empty() {
                 self.engine.clear_translation()?;
-            } else if !self.engine.playing_translation(text, width, height, live.retry_layout && !reposition)? {
+            } else if !self.engine.playing_translation(text, width, height, live.layout_retries >= 3)? {
                 live.displayed.clear();
                 live.size = (width, height);
-                live.retry_layout = true;
+                live.layout_retries += 1;
                 return Ok(());
             }
-            live.retry_layout = false;
+            live.layout_retries = 0;
             live.displayed = text.to_owned();
             live.size = (width, height);
         }

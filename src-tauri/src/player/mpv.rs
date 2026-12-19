@@ -389,13 +389,27 @@ impl Engine {
             .map_err(|e| error(format!("无法保存暂停帧：{e}")))?;
         Ok((width, height))
     }
-    // Ignore pairs spanning a frame change: motion is not subtitle ink.
     fn subtitle_layout(&self, width: i32, height: i32) -> captions::Layout {
-        let pts = self.number("video-pts");
+        let mut caption = self.screenshot("subtitles").ok();
         let plain = self.screenshot("video").ok();
-        let caption = self.screenshot("subtitles").ok();
-        let frames = plain.as_ref().zip(caption.as_ref()).filter(|(a, b)| {
-            a.width == b.width && a.height == b.height && pts == self.number("video-pts")
+        let frames = plain.as_ref().zip(caption.as_mut()).and_then(|(a, b)| {
+            if a.width != b.width || a.height != b.height {
+                return None;
+            }
+            if !captions::same_background(a, b) {
+                // Bracket the plain frame with two subtitle frames. Text stays
+                // in place across frames even when the underlying video moves.
+                let next = self.screenshot("subtitles").ok()?;
+                if next.width != a.width || next.height != a.height {
+                    return None;
+                }
+                if captions::same_background(a, &next) {
+                    *b = next;
+                } else {
+                    captions::retain_stable_ink(a, b, &next);
+                }
+            }
+            Some((a, &*b))
         });
         let aspect = self
             .number("video-out-params/dw")
@@ -525,11 +539,11 @@ impl Engine {
         Ok(near_top)
     }
 
-    pub fn playing_translation(&self, text: &str, width: i32, height: i32, retry: bool) -> Result<bool, AppError> {
+    pub fn playing_translation(&self, text: &str, width: i32, height: i32, allow_fallback: bool) -> Result<bool, AppError> {
         let layout = self.subtitle_layout(width, height);
-        // The native renderer can lag the cue clock. Allow one more tick
+        // The native renderer can lag the cue clock. Allow a few ticks
         // before using the fallback for subtitles baked into the picture.
-        if !layout.measured && !retry {
+        if !layout.measured && !allow_fallback {
             self.clear_translation()?;
             return Ok(false);
         }

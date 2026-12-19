@@ -154,3 +154,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --no-default-features --locked --
 ## 选集即播放（2026-12-15，0.40.2，前端开发验证通过）
 
 FR-25。在隔离 Edge 中挂载 WatchView，以模拟的 Tauri 接口提供两季示例。选择剧名、第二季及其第一集，确认 watch_open 只收到一次 S02E01，标题更新，选集面板收起。未实测原生播放器。
+
+## 播放和暂停的译文定位（0.40.4，原生样片验证通过）
+
+FR-27、FR-31。playing_with_local_translation 使用隔离的 Windows 原生播放器和右上方带英文 ASS 字幕的合成短片。960×600 合成帧中，英文亮字区域纵向为 102–132 像素，播放和暂停的中文均为 151–173 像素。未在用户原片、实体全屏窗口或发行安装版验收。

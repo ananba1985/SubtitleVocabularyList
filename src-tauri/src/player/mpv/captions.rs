@@ -1,4 +1,4 @@
-//! Layout in physical video coordinates, measured once per paused frame or resize.
+//! Layout in physical video coordinates, measured on cue changes, pause or resize.
 use super::Screenshot;
 
 #[derive(Clone, Copy)]
@@ -82,6 +82,7 @@ pub(super) struct Layout {
     height: f64,
     font: f64,
     blocks: Vec<Rect>,
+    pub(super) measured: bool,
 }
 
 impl Layout {
@@ -103,15 +104,9 @@ impl Layout {
         let lines = frames
             .map(|(a, b)| subtitle_lines(a, b, picture))
             .unwrap_or_default();
-        // Share one type size across speakers. Absolute pixel caps make the
-        // translation disproportionately small after entering fullscreen.
-        let mut heights: Vec<_> = lines.iter().map(|r| r.bottom - r.top).collect();
-        heights.sort_by(f64::total_cmp);
-        let base = heights
-            .get(heights.len() / 2)
-            .map_or(h * 0.046, |v| v * 1.15)
-            .clamp(h * 0.04, h * 0.057)
-            .max(22.0);
+        // Keep the playback size even when a large bitmap subtitle is detected.
+        let base = (h * 0.046).max(22.0);
+        let measured = !lines.is_empty();
         let mut blocks: Vec<Rect> = Vec::new();
         for line in lines {
             // Keep wrapped lines of one speaker together, even with ragged edges.
@@ -137,6 +132,7 @@ impl Layout {
             width,
             height,
             font: base * 1.25,
+            measured,
             blocks,
         }
     }

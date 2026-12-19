@@ -389,14 +389,14 @@ impl Engine {
             .map_err(|e| error(format!("无法保存暂停帧：{e}")))?;
         Ok((width, height))
     }
-    // Compare the same frozen frame with/without the player's own subtitle layer.
-    // This locates rendered ASS/PGS text even when it follows a character, without
-    // changing subtitle visibility on screen or guessing positions from plain text.
+    // Ignore pairs spanning a frame change: motion is not subtitle ink.
     fn subtitle_layout(&self, width: i32, height: i32) -> captions::Layout {
+        let pts = self.number("video-pts");
         let plain = self.screenshot("video").ok();
         let caption = self.screenshot("subtitles").ok();
-        let frames = plain.as_ref().zip(caption.as_ref())
-            .filter(|(a, b)| a.width == b.width && a.height == b.height);
+        let frames = plain.as_ref().zip(caption.as_ref()).filter(|(a, b)| {
+            a.width == b.width && a.height == b.height && pts == self.number("video-pts")
+        });
         let aspect = self
             .number("video-out-params/dw")
             .zip(self.number("video-out-params/dh"))
@@ -525,13 +525,16 @@ impl Engine {
         Ok(near_top)
     }
 
-    pub fn playing_translation(&self, text: &str, width: i32, height: i32) -> Result<(), AppError> {
-        // Use a stable position above the native subtitle region without capturing video frames.
-        let aspect = self.number("video-out-params/dw").zip(self.number("video-out-params/dh"))
-            .filter(|(w, h)| *w > 0.0 && *h > 0.0)
-            .map_or(width as f64 / height as f64, |(w, h)| w / h);
-        let layout = captions::Layout::new(width, height, aspect, None);
-        self.render_translation(&layout, text, width, height)
+    pub fn playing_translation(&self, text: &str, width: i32, height: i32, retry: bool) -> Result<bool, AppError> {
+        let layout = self.subtitle_layout(width, height);
+        // The native renderer can lag the cue clock. Allow one more tick
+        // before using the fallback for subtitles baked into the picture.
+        if !layout.measured && !retry {
+            self.clear_translation()?;
+            return Ok(false);
+        }
+        self.render_translation(&layout, text, width, height)?;
+        Ok(true)
     }
 
     fn render_translation(&self, layout: &captions::Layout, text: &str, width: i32, height: i32) -> Result<(), AppError> {

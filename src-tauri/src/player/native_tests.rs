@@ -349,6 +349,9 @@ fn playing_with_local_translation() {
         assert!(actor.state.playing && actor.state.context.is_none());
         assert_eq!(actor.engine.property("sub-text").as_str(), Some(line));
         actor.engine.capture(&root.join("playing.png")).unwrap();
+        control(actor, "pause", None, None);
+        wait(actor, receiver, |a| a.overlay == translation);
+        actor.engine.capture(&root.join("paused.png")).unwrap();
     });
 }
 

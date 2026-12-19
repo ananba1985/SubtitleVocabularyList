@@ -366,12 +366,13 @@ fn playing_bitmap_translation_position() {
         actor.open(store.watch_target(Some(path), None).unwrap()).unwrap();
         wait(actor, receiver, |a| a.state.loaded && a.state.playing && a.media.is_some());
         actor.media.as_mut().unwrap().examples.push(crate::corpus::CandidateExample {
-            id: "fixture".into(), text: line.into(), start_ms: 4046, end_ms: 7758,
+            id: "fixture".into(), text: line.into(), start_ms: 6924, end_ms: 9135,
             decision: None, revision: 1,
         });
         control(actor, "playback_translation", Some(1.0), None);
         wait(actor, receiver, |a| a.live_translation.displayed == translation);
         assert!(actor.state.playing);
+        assert!(!actor.subtitle_bounds().is_empty(), "PGS coordinates unavailable: {}", actor.engine.property("track-list"));
         actor.engine.capture(&root.join("playing.png")).unwrap();
         control(actor, "pause", None, None);
         wait(actor, receiver, |a| a.overlay == translation);

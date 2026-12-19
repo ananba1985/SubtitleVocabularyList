@@ -17,6 +17,7 @@ pub(super) struct LiveTranslation {
     pub(super) displayed: String,
     size: (i32, i32),
     layout_retries: u8,
+    bounds: Vec<pgs::Bounds>,
 }
 
 impl Actor {
@@ -26,6 +27,8 @@ impl Actor {
             return Ok(());
         }
         live.next = Some(now + Duration::from_millis(50));
+        let bounds = self.subtitle_bounds().to_vec();
+        let live = &mut self.live_translation;
         let mut cue = None;
         let mut visible_chinese = Vec::new();
         let media = self.media.as_ref();
@@ -85,14 +88,15 @@ impl Actor {
         };
         let (width, height, _) = self.viewport;
         // Consecutive cues can share a translation but have different positions.
-        let reposition = changed || live.size != (width, height);
+        let reposition = changed || live.size != (width, height) || live.bounds != bounds;
+        live.bounds = bounds;
         if text != live.displayed || (!text.is_empty() && (reposition || live.layout_retries > 0)) {
             if reposition {
                 live.layout_retries = 0;
             }
             if text.is_empty() {
                 self.engine.clear_translation()?;
-            } else if !self.engine.playing_translation(text, width, height, live.layout_retries >= 3)? {
+            } else if !self.engine.playing_translation(text, width, height, &live.bounds, live.layout_retries >= 3)? {
                 live.displayed.clear();
                 live.size = (width, height);
                 live.layout_retries += 1;

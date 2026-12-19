@@ -127,6 +127,7 @@ impl Layout {
         height: i32,
         aspect: f64,
         frames: Option<(&Screenshot, &Screenshot)>,
+        bounds: &[crate::player::pgs::Bounds],
     ) -> Self {
         let (width, height) = (width as f64, height as f64);
         let w = width.min(height * aspect);
@@ -139,7 +140,12 @@ impl Layout {
         };
         let lines = frames
             .map(|(a, b)| subtitle_lines(a, b, picture))
-            .unwrap_or_default();
+            .unwrap_or_else(|| bounds.iter().map(|&[x, y, bw, bh]| Rect {
+                left: picture.left + x * w,
+                top: picture.top + y * h,
+                right: picture.left + (x + bw) * w,
+                bottom: picture.top + (y + bh) * h,
+            }).collect());
         // Keep the playback size even when a large bitmap subtitle is detected.
         let base = (h * 0.046).max(22.0);
         let measured = !lines.is_empty();
@@ -222,17 +228,16 @@ impl Layout {
                 (self.width - margin - half).max(margin + half),
             );
             let h = font * 1.35 * wrapped.lines().count() as f64;
-            let below = source.top < self.height * 0.5;
             let mut rect = Rect {
                 left: x - half,
                 right: x + half,
                 top: 0.0,
                 bottom: h,
             };
-            // Prefer the side toward the centre, moving past any other cue or
+            // Prefer the space above the original, moving past any other cue or
             // translation in the same column before trying the opposite side.
             let mut align = 2;
-            for down in [below, !below] {
+            for down in [false, true] {
                 align = if down { 8 } else { 2 };
                 let mut top = if down {
                     source.bottom + gap

@@ -1,6 +1,7 @@
 mod cursor;
 mod episode_import;
 mod live_translation;
+mod pgs;
 pub(crate) mod files;
 mod menu;
 mod mpv;
@@ -728,6 +729,7 @@ struct Actor {
     poll_at: Instant,
     last_publish: String,
     restore: Option<WatchProgress>,
+    pgs: pgs::Track,
     bound_sid: Option<i64>,
     subtitle_manual: bool,
     last_subtitle_id: Option<i64>,
@@ -837,6 +839,7 @@ impl Actor {
             poll_at: Instant::now(),
             last_publish: String::new(),
             restore: None,
+            pgs: Default::default(),
             bound_sid: None,
             subtitle_manual: false,
             last_subtitle_id: None,
@@ -1518,6 +1521,7 @@ impl Actor {
         self.state.tracks.clear();
         self.media = None;
         self.progress = None;
+        self.pgs = Default::default();
         self.bound_sid = None;
         self.subtitle_manual = false;
         self.last_subtitle_id = None;
@@ -2148,6 +2152,7 @@ impl Actor {
                 self.state.loaded = false;
                 self.state.playing = false;
                 self.state.title.clear();
+                self.pgs = Default::default();
                 self.state.path.clear();
                 self.state.source_id = None;
                 self.state.import_status = None;
@@ -2567,6 +2572,7 @@ impl Actor {
         }
         // Bitmap and burned-in subtitles can be visible without any sub-text.
         // The pause overlay only supplies the translation, never the source cue.
+        let bounds = self.subtitle_bounds().to_vec();
         let mut chinese = self.overlay.as_str();
         for prefix in ["", "secondary-"] {
             if !self.engine.flag(&format!("{prefix}sub-visibility")) {
@@ -2582,7 +2588,7 @@ impl Actor {
             }
         }
         self.state.pause_menu_below =
-            self.engine.translation(chinese.trim(), self.viewport.0, self.viewport.1)?;
+            self.engine.translation(chinese.trim(), self.viewport.0, self.viewport.1, &bounds)?;
         Ok(())
     }
     fn present_context(&mut self, context: WatchContext) -> Result<(), AppError> {

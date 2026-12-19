@@ -389,9 +389,9 @@ impl Engine {
             .map_err(|e| error(format!("无法保存暂停帧：{e}")))?;
         Ok((width, height))
     }
-    fn subtitle_layout(&self, width: i32, height: i32) -> captions::Layout {
-        let mut caption = self.screenshot("subtitles").ok();
-        let plain = self.screenshot("video").ok();
+    fn subtitle_layout(&self, width: i32, height: i32, bounds: &[super::pgs::Bounds]) -> captions::Layout {
+        let mut caption = bounds.is_empty().then(|| self.screenshot("subtitles").ok()).flatten();
+        let plain = caption.as_ref().and_then(|_| self.screenshot("video").ok());
         let frames = plain.as_ref().zip(caption.as_mut()).and_then(|(a, b)| {
             if a.width != b.width || a.height != b.height {
                 return None;
@@ -419,7 +419,7 @@ impl Engine {
             .unwrap_or_else(|| frames.map_or(width as f64 / height as f64, |(a, _)| {
                 a.width as f64 / a.height as f64
             }));
-        captions::Layout::new(width, height, aspect, frames)
+        captions::Layout::new(width, height, aspect, frames, bounds)
     }
     pub fn number(&self, name: &str) -> Option<f64> {
         unsafe {
@@ -524,8 +524,8 @@ impl Engine {
         Ok(())
     }
     /// Return true when the action menu should avoid subtitles near the top.
-    pub fn translation(&self, text: &str, width: i32, height: i32) -> Result<bool, AppError> {
-        let layout = self.subtitle_layout(width, height);
+    pub fn translation(&self, text: &str, width: i32, height: i32, bounds: &[super::pgs::Bounds]) -> Result<bool, AppError> {
+        let layout = self.subtitle_layout(width, height, bounds);
         let near_top = layout.near_top();
         if text.is_empty() {
             // A native track may already show the translation. Keep its display
@@ -539,8 +539,8 @@ impl Engine {
         Ok(near_top)
     }
 
-    pub fn playing_translation(&self, text: &str, width: i32, height: i32, allow_fallback: bool) -> Result<bool, AppError> {
-        let layout = self.subtitle_layout(width, height);
+    pub fn playing_translation(&self, text: &str, width: i32, height: i32, bounds: &[super::pgs::Bounds], allow_fallback: bool) -> Result<bool, AppError> {
+        let layout = self.subtitle_layout(width, height, bounds);
         // The native renderer can lag the cue clock. Allow a few ticks
         // before using the fallback for subtitles baked into the picture.
         if !layout.measured && !allow_fallback {

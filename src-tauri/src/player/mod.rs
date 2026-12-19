@@ -874,6 +874,23 @@ impl Actor {
                         if let Err(error) = self.show_menu() {
                             self.state.error = Some(error.message);
                         }
+                    } else if matches!(key.as_str(), "n" | "N" | "b" | "B")
+                        && self.state.loaded
+                        && !self.engine.flag("user-data/mpv/console/open")
+                    {
+                        let action = if key.eq_ignore_ascii_case("n") {
+                            "playlist_next"
+                        } else {
+                            "playlist_previous"
+                        };
+                        if let Err(error) = self.control(WatchControl {
+                            action: action.into(),
+                            value: None,
+                            text: None,
+                            expected_revision: None,
+                        }) {
+                            self.state.error = Some(error.message);
+                        }
                     } else if matches!(key.as_str(), "q" | "Q")
                         && !self.engine.flag("user-data/mpv/console/open")
                     {

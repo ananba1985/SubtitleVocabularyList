@@ -136,8 +136,8 @@ fn items(s: &PlayerSnapshot, fullscreen: bool) -> Vec<Item> {
         group(
             "剧集",
             vec![
-                action("上一集", "playlist_previous", None, None),
-                action("下一集", "playlist_next", None, None),
+                action("上一集\tB", "playlist_previous", None, None),
+                action("下一集\tN", "playlist_next", None, None),
                 checked(
                     action(
                         "自动连播",

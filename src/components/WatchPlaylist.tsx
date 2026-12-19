@@ -55,12 +55,14 @@ export function WatchPlaylist({
               disabled={
                 busy || !state.loaded || (state.playlistIndex ?? 0) <= 0
               }
+              title="上一集（B）"
               onClick={() => void change("previous")}
             >
               上一集
             </button>
             <button
               disabled={busy || !state.loaded || state.playlistIndex === null}
+              title="下一集（N）"
               onClick={() => void change("next")}
             >
               下一集

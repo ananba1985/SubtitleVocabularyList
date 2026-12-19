@@ -305,6 +305,13 @@ export function WatchView({
         menu.current?.querySelector('[aria-expanded="true"]')
       )
         return;
+      if (state?.loaded && (event.code === "KeyN" || event.code === "KeyB")) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat)
+          void control(event.code === "KeyN" ? "playlist_next" : "playlist_previous");
+        return;
+      }
       const enterOnVideo =
         event.key === "Enter" &&
         !event.shiftKey &&
@@ -751,7 +758,7 @@ export function WatchView({
         className="watch-stage"
         ref={video}
         tabIndex={state?.loaded ? 0 : -1}
-        aria-label="视频画面，单击或空格播放和暂停，双击或回车切换全屏，左右键跳转，右键打开播放设置"
+        aria-label="视频画面，单击或空格播放和暂停，双击或回车切换全屏，左右键跳转，N 下一集，B 上一集，右键打开播放设置"
       >
         {!state?.loaded && (
           <div className="watch-empty">

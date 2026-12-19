@@ -454,6 +454,23 @@ fn pause_collection_preferences() {
 
 #[test]
 #[ignore = "requires a fresh output directory and a silent synthetic video"]
+fn episode_shortcuts() {
+    with_isolated_player(|actor, receiver, store, root, sample| {
+        let first = root.join("Demo S01E01.mkv");
+        let next = root.join("Demo S01E02.mkv");
+        std::fs::copy(sample, &first).unwrap();
+        std::fs::copy(sample, &next).unwrap();
+        actor.open(store.watch_target(first.to_str(), None).unwrap()).unwrap();
+        wait(actor, receiver, |a| a.state.loaded && a.state.playing && a.state.path == first.to_string_lossy());
+        for (key, target) in [("n", next), ("b", first)] {
+            actor.receive(Message::Key(Some(key.into())));
+            wait(actor, receiver, |a| a.state.loaded && a.state.playing && a.state.path == target.to_string_lossy());
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires a fresh output directory and a silent synthetic video"]
 fn series_queue_and_manual_order() {
     with_isolated_player(|actor, receiver, store, root, sample| {
         let paths = ["Demo Show S01E9", "Demo Show S01E10", "Demo.Show.S01E11"].map(|stem| {

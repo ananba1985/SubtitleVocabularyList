@@ -113,12 +113,12 @@ fn subtitle_lines(plain: &Screenshot, caption: &Screenshot, picture: Rect) -> Ve
     lines
 }
 
-pub(super) struct Layout {
+pub(in crate::player) struct Layout {
     width: f64,
     height: f64,
     font: f64,
     blocks: Vec<Rect>,
-    pub(super) measured: bool,
+    pub(in crate::player) measured: bool,
 }
 
 impl Layout {

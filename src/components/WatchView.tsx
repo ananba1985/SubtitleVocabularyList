@@ -713,6 +713,19 @@ export function WatchView({
               />
               播放时显示中文译文
             </label>
+            {state?.playback.preferences.showTranslationWhilePlaying && (
+              <label title="中文比原字幕晚出现、晚消失，暂停时立即显示当前句译文。">
+                译文延时
+                <select
+                  value={state.playback.preferences.translationDelayMs}
+                  onChange={(e) => void control("translation_delay", Number(e.target.value))}
+                >
+                  {[0, 500, 1000, 1500, 2000, 2500, 3000].map((ms) => (
+                    <option key={ms} value={ms}>{ms ? `${ms / 1000} 秒` : "立即显示"}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             {autoCollect}
             <SubtitleSettings
               key={state?.loaded ? (state.sourceId ?? "") : selected}

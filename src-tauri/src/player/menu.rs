@@ -177,6 +177,11 @@ fn items(s: &PlayerSnapshot, fullscreen: bool) -> Vec<Item> {
                     ),
                     p.show_translation_while_playing,
                 ),
+                group("译文延时", (0..=6).map(|step| {
+                    let ms = step * 500;
+                    let title = if ms == 0 { "立即显示".into() } else { format!("{} 秒", ms as f64 / 1000.0) };
+                    checked(action(title, "translation_delay", Some(ms as f64), None), p.translation_delay_ms == ms)
+                }).collect()),
                 group("主字幕", tracks(s, "sub", "subtitle", false)),
                 group("第二字幕", tracks(s, "sub", "secondary_subtitle", true)),
                 action("加载外置字幕…", "subtitle_dialog", None, None),

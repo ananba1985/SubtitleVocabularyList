@@ -356,6 +356,28 @@ fn playing_with_local_translation() {
 }
 
 #[test]
+#[ignore = "requires adjacent English cues First. (0.5–1.1s) and Second. (1.1–4s)"]
+fn delayed_translation_across_cues() {
+    with_isolated_player(|actor, receiver, store, _, path| {
+        for (line, translation) in [("First.", "第一句。"), ("Second.", "第二句。")] {
+            store.save_sentence_translation(line, translation, "local", "fixture").unwrap();
+        }
+        actor.receive(Message::Viewport(960, 600, true));
+        control(actor, "translation_delay", Some(1000.0), None);
+        control(actor, "playback_translation", Some(1.0), None);
+        actor.open(store.watch_target(Some(path), None).unwrap()).unwrap();
+        wait(actor, receiver, |a| a.engine.property("sub-text") == "First.");
+        assert!(actor.live_translation.displayed.is_empty());
+        wait(actor, receiver, |a| a.live_translation.displayed == "第一句。");
+        assert_eq!(actor.engine.property("sub-text"), "Second.");
+        assert!(actor.engine.number("time-pos").unwrap() >= 1.4);
+        wait(actor, receiver, |a| a.live_translation.displayed == "第二句。");
+        assert!(actor.engine.number("time-pos").unwrap() >= 2.0);
+        assert_eq!(store.playback_state().unwrap().preferences.translation_delay_ms, 1000);
+    });
+}
+
+#[test]
 #[ignore = "requires isolated output and a moving clip with a lower-left bitmap subtitle"]
 fn playing_bitmap_translation_position() {
     with_isolated_player(|actor, receiver, store, root, path| {

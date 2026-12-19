@@ -1822,6 +1822,15 @@ impl Actor {
                     control.value.unwrap_or(0.0) != 0.0
                 ]))?;
             }
+            "translation_delay" => {
+                let delay = control.value.unwrap_or_default().clamp(0.0, 3000.0) as u32;
+                self.state.playback.preferences.translation_delay_ms = delay;
+                self.application.store.save_playback_state(&self.state.playback)?;
+                if self.state.playing {
+                    self.live_translation = Default::default();
+                    self.engine.clear_translation()?;
+                }
+            }
             "playback_translation" => {
                 let enabled = control.value == Some(1.0);
                 self.state.playback.preferences.show_translation_while_playing = enabled;

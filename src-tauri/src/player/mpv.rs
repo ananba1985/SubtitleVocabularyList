@@ -1,6 +1,7 @@
 //! libmpv client API with mpv-owned native Windows video output and rendering threads.
 #![allow(unsafe_op_in_unsafe_fn)]
 mod captions;
+pub(super) use captions::Layout;
 
 use crate::error::AppError;
 use libloading::Library;
@@ -389,7 +390,7 @@ impl Engine {
             .map_err(|e| error(format!("无法保存暂停帧：{e}")))?;
         Ok((width, height))
     }
-    fn subtitle_layout(&self, width: i32, height: i32, bounds: &[super::pgs::Bounds]) -> captions::Layout {
+    pub(super) fn subtitle_layout(&self, width: i32, height: i32, bounds: &[super::pgs::Bounds]) -> captions::Layout {
         let mut caption = bounds.is_empty().then(|| self.screenshot("subtitles").ok()).flatten();
         let plain = caption.as_ref().and_then(|_| self.screenshot("video").ok());
         let frames = plain.as_ref().zip(caption.as_mut()).and_then(|(a, b)| {
@@ -539,19 +540,7 @@ impl Engine {
         Ok(near_top)
     }
 
-    pub fn playing_translation(&self, text: &str, width: i32, height: i32, bounds: &[super::pgs::Bounds], allow_fallback: bool) -> Result<bool, AppError> {
-        let layout = self.subtitle_layout(width, height, bounds);
-        // The native renderer can lag the cue clock. Allow a few ticks
-        // before using the fallback for subtitles baked into the picture.
-        if !layout.measured && !allow_fallback {
-            self.clear_translation()?;
-            return Ok(false);
-        }
-        self.render_translation(&layout, text, width, height)?;
-        Ok(true)
-    }
-
-    fn render_translation(&self, layout: &captions::Layout, text: &str, width: i32, height: i32) -> Result<(), AppError> {
+    pub(super) fn render_translation(&self, layout: &captions::Layout, text: &str, width: i32, height: i32) -> Result<(), AppError> {
         let data = layout.events(text, |part| {
             self.command(json!(["escape-ass", part]))
                 .map(|value| value.as_str().unwrap_or(part).to_owned())

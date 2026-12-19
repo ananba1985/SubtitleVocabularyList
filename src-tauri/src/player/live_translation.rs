@@ -1,5 +1,15 @@
 //! Playback never enters the pause, OCR or collection state machine.
 use super::*;
+use std::collections::VecDeque;
+
+// Capture placement while the original is visible. A clear is queued just
+// like a caption, so even a cue shorter than the delay gets its full turn.
+struct Change {
+    due: Instant,
+    text: String,
+    layout: Option<mpv::Layout>,
+    size: (i32, i32),
+}
 use crate::subtitles::{chinese_text, english_text};
 
 #[derive(PartialEq)]
@@ -15,6 +25,8 @@ pub(super) struct LiveTranslation {
     cue: Option<Cue>,
     translation: String,
     pub(super) displayed: String,
+    queued_text: String,
+    changes: VecDeque<Change>,
     size: (i32, i32),
     layout_retries: u8,
     bounds: Vec<pgs::Bounds>,
@@ -27,12 +39,17 @@ impl Actor {
             return Ok(());
         }
         live.next = Some(now + Duration::from_millis(50));
+        if self.engine.flag("seeking") {
+            *live = Default::default();
+            return self.engine.clear_translation();
+        }
+        let delay = Duration::from_millis(self.state.playback.preferences.translation_delay_ms.min(3000) as u64);
         let bounds = self.subtitle_bounds().to_vec();
         let live = &mut self.live_translation;
         let mut cue = None;
         let mut visible_chinese = Vec::new();
         let media = self.media.as_ref();
-        if !self.engine.flag("seeking") && let Some(position) = self.engine.number("time-pos") {
+        if let Some(position) = self.engine.number("time-pos") {
             for prefix in ["", "secondary-"] {
                 let raw = self.engine.property(&format!("{prefix}sub-text"));
                 let Some(text) = raw.as_str() else { continue };
@@ -90,21 +107,42 @@ impl Actor {
         // Consecutive cues can share a translation but have different positions.
         let reposition = changed || live.size != (width, height) || live.bounds != bounds;
         live.bounds = bounds;
-        if text != live.displayed || (!text.is_empty() && (reposition || live.layout_retries > 0)) {
-            if reposition {
+        if text != live.queued_text || (!text.is_empty() && (reposition || live.layout_retries > 0)) {
+            if reposition || text.is_empty() {
                 live.layout_retries = 0;
             }
-            if text.is_empty() {
-                self.engine.clear_translation()?;
-            } else if !self.engine.playing_translation(text, width, height, &live.bounds, live.layout_retries >= 3)? {
-                live.displayed.clear();
-                live.size = (width, height);
-                live.layout_retries += 1;
-                return Ok(());
-            }
-            live.layout_retries = 0;
-            live.displayed = text.to_owned();
             live.size = (width, height);
+            let layout = (!text.is_empty()).then(|| self.engine.subtitle_layout(width, height, &live.bounds));
+            // Refresh the same queued cue if the native subtitle arrives a few ticks late.
+            let retry = live.layout_retries > 0;
+            live.layout_retries = if layout.as_ref().is_some_and(|l| !l.measured) && live.layout_retries < 3 {
+                live.layout_retries + 1
+            } else {
+                0
+            };
+            if delay.is_zero() && live.layout_retries > 0 {
+                live.displayed.clear();
+                return self.engine.clear_translation();
+            }
+            if retry && let Some(last) = live.changes.back_mut() {
+                last.layout = layout;
+            } else {
+                live.changes.push_back(Change {
+                    due: now + delay,
+                    text: text.to_owned(),
+                    layout,
+                    size: live.size,
+                });
+            }
+            live.queued_text = text.to_owned();
+        }
+        while let Some(change) = live.changes.pop_front_if(|c| c.due <= now) {
+            if let Some(layout) = change.layout {
+                self.engine.render_translation(&layout, &change.text, change.size.0, change.size.1)?;
+            } else {
+                self.engine.clear_translation()?;
+            }
+            live.displayed = change.text;
         }
         Ok(())
     }

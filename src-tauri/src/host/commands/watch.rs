@@ -128,7 +128,7 @@ pub(crate) async fn watch_control(
         let player = handle.state::<NativePlayer>();
         if matches!(
             control.action.as_str(),
-            "speed" | "volume" | "mute" | "auto_next" | "playback_translation"
+            "speed" | "volume" | "mute" | "auto_next" | "playback_translation" | "translation_delay"
         ) {
             player.control_ready(&handle, control)
         } else {
